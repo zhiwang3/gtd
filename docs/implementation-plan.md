@@ -1,0 +1,110 @@
+# GTD 任务管理系统分期实施计划
+
+## 1. 变更总览与交付顺序
+
+本计划基于 [brief.md](file:///e:/Antigravity/agennt_gtd/docs/brief.md) 与修订定稿后的 [architecture.md](file:///e:/Antigravity/agennt_gtd/docs/architecture.md)，从零搭建全栈 TypeScript GTD 任务管理系统，共拆分为 6 个可独立验证的 PR。全部 PR 落地顺序如下。
+
+1. `PR-01`，工程脚手架与运行环境准备。
+2. `PR-02`，Phase 1 纯领域核与确定性状态机验证。
+3. `PR-03`，Phase 2 SQLite WAL 持久化、并发事务、冲突恢复与无损导出。
+4. `PR-04`，Phase 3 本地守护进程 API 与确定性提醒引擎。
+5. `PR-05`，Phase 4a 轻量 CLI 薄壳（需人工审阅门控）。
+6. `PR-06`，Phase 4b 键盘优先 Web UI（需人工审阅门控）。
+
+## 2. PR 依赖图与并行边界
+
+`PR-01` 从主干起步并完成前置环境与工作区初始化；`PR-02`、`PR-03`、`PR-04` 依次串联收敛内层核心；`PR-05` 与 `PR-06` 均只依赖 `PR-04` 暴露的稳定应用与 HTTP 契约，触碰互不重叠的 `apps/cli` 与 `apps/web` 目录，可在 `PR-04` 合入后并行交付。
+
+```mermaid
+flowchart LR
+	PR01["PR-01 工程脚手架"] --> PR02["PR-02 纯领域核"]
+	PR02 --> PR03["PR-03 存储与应用层"]
+	PR03 --> PR04["PR-04 守护进程与提醒"]
+	PR04 --> PR05["PR-05 轻量 CLI"]
+	PR04 --> PR06["PR-06 Web UI"]
+```
+
+| PR 编号 | 上游依赖 | 是否从主干独立分支 | 允许修改的文件范围 | 是否人工审阅门控 |
+| :--- | :--- | :--- | :--- | :--- |
+| `PR-01` | 无 | 是（自当前主干拉出） | `.gitignore`, `package.json`, `tsconfig.base.json`, `vitest.config.ts`, `packages/*/package.json`, `apps/*/package.json` | 否 |
+| `PR-02` | `PR-01` | 否（等待 `PR-01`） | `packages/domain/**` | 否 |
+| `PR-03` | `PR-02` | 否（等待 `PR-02`） | `packages/storage/**`, `packages/app/**` | 否 |
+| `PR-04` | `PR-03` | 否（等待 `PR-03`） | `apps/daemon/**` | 否 |
+| `PR-05` | `PR-04` | 否（等待 `PR-04`，与 `PR-06` 并行） | `apps/cli/**` | 是（终端交互变更） |
+| `PR-06` | `PR-04` | 否（等待 `PR-04`，与 `PR-05` 并行） | `apps/web/**` | 是（图形界面交互变更） |
+
+---
+
+## 3. 分期 PR 检查清单
+
+### PR-01 工程脚手架与运行环境准备
+
+- [ ] 依赖：无（本仓首次工程初始化）。
+- [ ] 涉及文件：`.gitignore`、`package.json`、`tsconfig.base.json`、`vitest.config.ts`，以及 `packages/domain`、`packages/storage`、`packages/app`、`apps/daemon`、`apps/cli`、`apps/web` 六个子包的最小 `package.json` 与 `tsconfig.json`。
+- [ ] 单一变更目标：在当前 Windows 主机安装 Node.js 22+ LTS，初始化 Git 仓库、严格模式 TypeScript 工作区（开启 `strict`、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`）与 Vitest 测试基础设施。
+- [ ] 可见结果：运行 `npm run typecheck` 与 `npm test` 均零错误退出，工作区各子包边界可被 TypeScript Project References 正确解析。
+- [ ] Unit：执行 `npm run typecheck` 与 `npm test`，确认空工作区类型检查与测试运行器正常退出码为 0。
+- [ ] Live：在本机执行 `node --version` 与 `node -e "import('node:sqlite').then(m => console.log(typeof m.DatabaseSync))"`，通过标准为版本号不低于 `v22.0.0` 且控制台打印 `function`。
+- [ ] Perf：记录空白工作区首次冷运行 `npm run typecheck` 耗时作为基线；若空工作区全量类型检查耗时大于 `5000 ms` 则判为失败。
+
+### PR-02 Phase 1 纯领域核与确定性状态机验证
+
+- [ ] 依赖：`PR-01` 已合入。
+- [ ] 涉及文件：`packages/domain/src/**`、`packages/domain/test/**`。
+- [ ] 单一变更目标：实现 [architecture.md](file:///e:/Antigravity/agennt_gtd/docs/architecture.md) 第 4 至 8 节定义的全部品牌类型、8 态 `TaskLifecycle`（含 `timeboxBaselineAt` 及 `InProgress`/`Waiting` 跳过重复实例迁出边）、5 态 `computeAvailability`、全量项目与上游重开守卫、DAG 环检测、三类重复（含锚点与月底截断规则）、锚定时区 DST 算术、三类注意力窗、`ResolveConflict` 与 `evaluateAlertTick` 唤醒聚合策略。
+- [ ] 可见结果：`packages/domain` 零运行时外部依赖导出完整领域 API，包含全量默认阈值常量，所有状态迁移、跨时区 DST 边界、冲突隔离与重复任务推进行为均可被纯函数测试直接驱动验证。
+- [ ] Unit：执行 `npm test --workspace=@gtd/domain`，覆盖全部存储态迁移、项目 `Completed`/`Dropped`/`OnHold` 处置策略、上游重开降级下游 `InProgress`、INV-01 至 INV-10 全量不变量、三类重复（含提前完成、`FromCompletion` 跳过、删除与重开冲突）、`America/New_York` 及午夜 DST 跳空折叠、东西跨时区旅行以及 `alertEpoch` 递增测试。
+- [ ] Live：运行仓内基于 Node/TS 编写的有界状态空间 BFS 模型检查脚本，直接驱动真实 `@gtd/domain` 状态迁移函数探索全部可达状态图；通过标准为零死锁、零非法态、INV-01 至 INV-10 在所有可达节点 100% 成立，且输出状态与变迁计数报告。
+- [ ] Perf：先测量 10,000 条合成任务下空循环基线，再以基准脚本连续测量 50 轮 `computeAvailability`、`buildTodayWindow`、`buildLookaheadWindow` 与 `buildReviewWindow`；若合并计算 p95 延迟大于 `30 ms` 则判为失败。
+
+### PR-03 Phase 2 SQLite WAL 持久化、并发事务、冲突恢复与无损导出
+
+- [ ] 依赖：`PR-02` 已合入。
+- [ ] 涉及文件：`packages/storage/src/**`、`packages/storage/test/**`、`packages/app/src/**`、`packages/app/test/**`。
+- [ ] 单一变更目标：基于 `node:sqlite` 落地连接初始化秩序（先 `busy_timeout = 5000` 再 `WAL` 与 `foreign_keys = ON`）、`PRAGMA user_version` 增量迁移器、锁内取快照与取时钟的 `BEGIN IMMEDIATE` 单事务命令执行器、同事务 `domain_events` 追加写入、局部唯一索引 `idx_tasks_recurrence_occurrence` 与 `idx_tasks_recurrence_single_open`、`packages/app` 冲突副本生成与 `ResolveConflict` 用例、以及带版本头与 `PRAGMA defer_foreign_keys = ON` 的唯一临时文件原子 JSONL 导入导出器。
+- [ ] 可见结果：任意任务或项目变更在锁内原子读取快照与时间并落盘，并发版本冲突生成保留标签的独立冲突副本，导出再导入到全新库或安全替换非空库后全表实体与 `domain_events.seq` 行级一致。
+- [ ] Unit：执行 `npm test --workspace=@gtd/storage --workspace=@gtd/app`，验证双进程并发建环与同时推进/重开下的写偏斜防护、事务中途抛错全量回滚、重复任务版本过时写入生成 `conflict_of` 不撞唯一索引、软删除与恢复不重用 `occurrenceIndex`、删除活跃 `Area` 同步清理焦点配置，以及非空库导入前自动安全备份机制。
+- [ ] Live：运行端到端存储脚本连接真实临时 SQLite 库，依次执行捕获、分诊、建依赖、完成重复任务、并发版本冲突、解决冲突与软删除，随后导出为 `.jsonl` 文件并导入至全新空库以及执行一次非空库 `--replace` 安全替换；通过标准为新旧两库所有 9 张业务/日志表与 `domain_events.seq` 行级比对 100% 一致，且无 `.tmp` 临时文件残留。
+- [ ] Perf：预置 10,000 条任务与 2,000 条依赖边于真实 SQLite WAL 库，先测空查询基线，再测 `Today`、`Lookahead`、`Review` 窗口查询与全量 JSONL 导出耗时；若窗口查询 p95 大于 `50 ms` 或 10,000 条全量导出耗时大于 `1500 ms` 则判为失败。
+
+### PR-04 Phase 3 本地守护进程 API 与确定性提醒引擎
+
+- [ ] 依赖：`PR-03` 已合入。
+- [ ] 涉及文件：`apps/daemon/src/**`、`apps/daemon/test/**`。
+- [ ] 单一变更目标：实现仅监听 `127.0.0.1` 的 HTTP JSON 服务、OS 级 `daemon.lock` 与端口发现文件、可配置心跳周期（`ALERT_TICK_INTERVAL_MS` 默认 `15000`，测试可配 `1000`）、分离式 `alert_states` 与 `alert_deliveries`（含 `delivery_status` 失败重试与唤醒聚合）、`AlertChannel` 接口以及异步非阻塞 Windows 原生桌面通知适配器 `OsDesktopAlertChannel`（UTF-16LE `-EncodedCommand`、XML 转义、`Critical` 附加 `scenario="alarm"`）。
+- [ ] 可见结果：守护进程在后台稳定暴露 REST/JSON 接口与运行健康检查，锁文件准确标识存活状态，到期提醒经非阻塞队列分发并在重启或休眠恢复后执行唤醒聚合而不重复发送已确认或已发射阶梯。
+- [ ] Unit：执行 `npm test --workspace=@gtd/daemon`，覆盖 HTTP 边界反序列化校验、`alert_states` 与 `alert_deliveries` 分离、`delivery_status = 'failed'` 重试与 `system_alert` 审计日志、`Critical` 穿透 `activeAreaId` 与 `vacationMode`、唤醒聚合折叠逾期阶梯、冲突副本屏蔽、`Ack`/`Snooze`/`Reopen` 后重新触发行为。
+- [ ] Live：以 `ALERT_TICK_INTERVAL_MS=1000` 启动真实 `apps/daemon` 进程，通过 HTTP 接口写入一条 `vacationMode = true` 下 5 秒后到期的中文特殊字符标题 `Critical` 任务；通过标准为 `OsDesktopAlertChannel` 发送子进程返回 0、`alert_deliveries.delivery_status = 'sent'` 且在真实 Windows 桌面弹出通知（记录系统 Focus Assist 可能静音的已知环境前提），中途杀掉并重启守护进程后同一阶梯不重复触发，调用 `Ack` 接口后后续阶梯停止。
+- [ ] Perf：先记录守护进程空载基线 RSS 内存，再向库中写入 5,000 条活跃任务连续运行 1,000 次 `evaluateAlertTick` 心跳（包含模拟发送队列调度）；若单次心跳计算 p95 耗时大于 `25 ms` 或进程常驻 RSS 超过 `120 MB` 则判为失败。
+
+### PR-05 Phase 4a 轻量 CLI 薄壳
+
+- [ ] 依赖：`PR-04` 已合入，与 `PR-06` 互不阻塞。
+- [ ] 涉及文件：`apps/cli/src/**`、`apps/cli/test/**`。
+- [ ] 单一变更目标：交付终端薄壳命令 `add`、`inbox`、`today`、`done`、`skip`、`drop`、`wait`、`ack`、`review`、`conflicts`、`export` 与 `import`，严格遵循 `daemon.lock` 路由策略（锁文件存在时只走 HTTP 重试而绝不退回直连 SQLite；`import --replace` 在守护进程存活时拒绝直接覆写）。
+- [ ] 可见结果：用户在终端可通过单行命令在 5 秒内完成零结构字段快记、查看今日与回顾窗、处理冲突副本或确认提醒，在线与离线双路径共享同一套领域不变量校验。
+- [ ] Unit：执行 `npm test --workspace=@gtd/cli`，覆盖全部子命令参数解析、冲突合并命令、`daemon.lock` 存在且守护进程短暂忙碌时不发生分叉直连的逻辑、以及非法参数提示。
+- [ ] Live：分别在守护进程运行态与关闭态下执行真实 CLI 闭环命令序列（快记 `gtd add`、分诊到项目、拉入今日、完成触发下一周期、触发 `ack`、查看 `conflicts` 与 `export`），通过标准为两种模式均返回 0 退出码且与数据库最终状态完全吻合。
+- [ ] Perf：先测量 `node -e ""` 冷启动基线，再连续执行 10 次冷启动 `gtd add "perf probe"` 记录挂钟时间；若中位数耗时大于 `250 ms` 则判为失败。
+- [ ] 人工审阅门控：命令语法、冲突交互、终端表格密度与错误提示文案须经操作者实操审阅后方可合入。
+
+### PR-06 Phase 4b 键盘优先 Web UI
+
+- [ ] 依赖：`PR-04` 已合入，与 `PR-05` 互不阻塞。
+- [ ] 涉及文件：`apps/web/src/**`、`apps/web/test/**`、`apps/web/index.html`、`apps/web/vite.config.ts`。
+- [ ] 单一变更目标：构建键盘优先的 Vite React 前端，交付全局 5 秒快记弹窗（`c` 与 `Ctrl+K`）、收件箱批量分诊视图、拉动式今日执行窗（含软 WIP 上限提示、跨时区提前承诺标记与低羞耻批量逾期分诊）、未来预览窗（含项目缓冲消耗条）、周期回顾窗（区分 `Stalled` 与 `WaitingOnly`、展示 `BlockedBySomeday`、`DependencyBroken` 与 `UnresolvedConflicts` 冲突合并入口及超龄项）、项目 DAG 视图及焦点配置面板（暴露默认阈值设置）。
+- [ ] 可见结果：浏览器打开本地地址即可通过键盘流完成每日捕获、分诊、执行、冲突合并与回顾全周期，且页面状态刷新后 100% 与后端持久化一致。
+- [ ] Unit：执行 `npm test --workspace=@gtd/web`，覆盖快记快捷键分发、批量分诊表单、软 WIP 警告显隐、`DependencyBroken` 与 `ResolveConflict` 交互逻辑以及阈值配置表单校验。
+- [ ] Live：同时启动真实 `apps/daemon` 与 `apps/web`，驱动真实无头或桌面浏览器完整走通全流程（键盘快记 2 条任务、收件箱分诊、拉入今日触发软 WIP 提示、构造跨天逾期任务执行批量重置、完成重复任务核对新实例生成、在预览窗验证项目缓冲天数、解决一条冲突副本、确认一条 `Critical` 提醒并刷新页面），通过标准为所有可见 DOM 断言与跨刷新持久性全部成立且控制台零未捕获异常。
+- [ ] Perf：先测量空白页加载基线，再在数据库预置 1,000 条任务时测量打开今日执行窗与切换回顾窗的完整请求加渲染耗时；若可交互渲染耗时大于 `200 ms` 则判为失败。
+- [ ] 人工审阅门控：前端键盘快捷键映射、视觉信息密度、冲突合并与逾期分诊流交互体验须经操作者实操审阅后方可合入。
+
+---
+
+## 4. 待证明与未覆盖项
+
+本计划落盘时以下事项仍待后续对应 PR 验证或属于二期范围，当前未做实验证明。
+
+- **离桌物理级 `Break-Glass` 强推送送达**。依据决策 3B，一期仅实现本机桌面通知；手机端推送到达率、锁屏穿透与远程回执需在二期接入外部 `AlertChannel` 适配器后实测。
+- **本机 Node.js 22+ `node:sqlite` 与 Windows 原生通知链路**。当前主机尚未安装 Node.js 运行时，实际二进制兼容、WinRT AUMID 注册与 Windows Focus Assist 下的真实弹窗行为将在 `PR-01` 与 `PR-04` 实机验证。
+- **多端网络实时同步传输层**。一期仅提供冲突安全数据底座（`version`、`conflict_of`、`deleted_at`、`ResolveConflict`）与 JSONL 全量导出导入，跨设备增量同步协议未纳入本期验证范围。
