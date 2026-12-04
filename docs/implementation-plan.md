@@ -59,13 +59,13 @@ flowchart LR
 
 ### PR-03 Phase 2 SQLite WAL 持久化、并发事务、冲突恢复与无损导出
 
-- [ ] 依赖：`PR-02` 已合入。
-- [ ] 涉及文件：`packages/storage/src/**`、`packages/storage/test/**`、`packages/app/src/**`、`packages/app/test/**`。
-- [ ] 单一变更目标：基于 `node:sqlite` 落地连接初始化秩序（先 `busy_timeout = 5000` 再 `WAL` 与 `foreign_keys = ON`）、`PRAGMA user_version` 增量迁移器、锁内取快照与取时钟的 `BEGIN IMMEDIATE` 单事务命令执行器、同事务 `domain_events` 追加写入、局部唯一索引 `idx_tasks_recurrence_occurrence` 与 `idx_tasks_recurrence_single_open`、`packages/app` 冲突副本生成与 `ResolveConflict` 用例、以及带版本头与 `PRAGMA defer_foreign_keys = ON` 的唯一临时文件原子 JSONL 导入导出器。
-- [ ] 可见结果：任意任务或项目变更在锁内原子读取快照与时间并落盘，并发版本冲突生成保留标签的独立冲突副本，导出再导入到全新库或安全替换非空库后全表实体与 `domain_events.seq` 行级一致。
-- [ ] Unit：执行 `npm test --workspace=@gtd/storage --workspace=@gtd/app`，验证双进程并发建环与同时推进/重开下的写偏斜防护、事务中途抛错全量回滚、重复任务版本过时写入生成 `conflict_of` 不撞唯一索引、软删除与恢复不重用 `occurrenceIndex`、删除活跃 `Area` 同步清理焦点配置，以及非空库导入前自动安全备份机制。
-- [ ] Live：运行端到端存储脚本连接真实临时 SQLite 库，依次执行捕获、分诊、建依赖、完成重复任务、并发版本冲突、解决冲突与软删除，随后导出为 `.jsonl` 文件并导入至全新空库以及执行一次非空库 `--replace` 安全替换；通过标准为新旧两库所有 9 张业务/日志表与 `domain_events.seq` 行级比对 100% 一致，且无 `.tmp` 临时文件残留。
-- [ ] Perf：预置 10,000 条任务与 2,000 条依赖边于真实 SQLite WAL 库，先测空查询基线，再测 `Today`、`Lookahead`、`Review` 窗口查询与全量 JSONL 导出耗时；若窗口查询 p95 大于 `50 ms` 或 10,000 条全量导出耗时大于 `1500 ms` 则判为失败。
+- [x] 依赖：`PR-02` 已合入。
+- [x] 涉及文件：`packages/storage/src/**`、`packages/storage/test/**`、`packages/storage/tsconfig.json`、`packages/app/src/**`、`packages/app/test/**`、`packages/app/scripts/**`、`packages/app/tsconfig.json`。
+- [x] 单一变更目标：基于 `node:sqlite` 落地连接初始化秩序（先 `busy_timeout = 5000` 再 `WAL` 与 `foreign_keys = ON`）、`PRAGMA user_version` 增量迁移器、锁内取快照与取时钟的 `BEGIN IMMEDIATE` 单事务命令执行器、同事务 `domain_events` 追加写入、局部唯一索引 `idx_tasks_recurrence_occurrence` 与 `idx_tasks_recurrence_single_open`、`packages/app` 冲突副本生成与 `ResolveConflict` 用例、以及带版本头与 `PRAGMA defer_foreign_keys = ON` 的唯一临时文件原子 JSONL 导入导出器。
+- [x] 可见结果：任意任务或项目变更在锁内原子读取快照与时间并落盘，并发版本冲突生成保留标签的独立冲突副本，导出再导入到全新库或安全替换非空库后全表实体与 `domain_events.seq` 行级一致。
+- [x] Unit：执行 `npm run typecheck` 与 `npm test --workspace=@gtd/storage --workspace=@gtd/app`，`@gtd/storage` 6 项测试（911 ms）与 `@gtd/app` 9 项测试（1.38 s）共 15 项全绿，验证双进程并发建环与同时推进/重开下的写偏斜防护、事务中途抛错全量回滚、重复任务版本过时写入生成 `conflict_of` 不撞唯一索引、软删除与恢复不重用 `occurrenceIndex`、删除活跃 `Area` 同步清理焦点配置，以及非空库导入前自动安全备份机制。
+- [x] Live：运行 `node packages/app/scripts/live-e2e-storage.mjs` 连接真实临时 SQLite 库，依次执行捕获、分诊、建依赖、完成重复任务、并发版本冲突、解决冲突与软删除，随后导出为 `.jsonl` 文件并导入至全新空库以及执行一次非空库 `replace: true` 安全替换；实测生成安全备份 `.jsonl` 且新旧两库全部 10 张表（`areas: 1`、`projects: 1`、`recurrence_rules: 1`、`tasks: 6`、`task_tags: 5`、`task_dependencies: 1`、`domain_events: 18` 含 `seq`、`alert_states: 1`、`alert_deliveries: 1`、`user_settings: 1`）行级比对 100% 一致，且 `tmpResiduals: 0`。
+- [x] Perf：运行 `node packages/app/scripts/perf-storage-bench.mjs` 预置 10,000 条任务、200 个项目、4 个领域与 2,000 条依赖边于真实 SQLite WAL 库，空查询 `SELECT 1`（100 轮）p50/p95 均为 `0.001 ms`；30 轮窗口查询实测 `getTodayWindow` p95 `38.065 ms`、`getLookaheadWindow` p95 `37.645 ms`、`getReviewWindow` p95 `36.245 ms`（均低于 `50 ms` 阈值，0 错误）；5 轮 10,000 条全量 JSONL 导出（32,206 行，8,964,061 字节）p50 `103.301 ms`、p95 `109.282 ms`（远低于 `1500 ms` 阈值，0 错误、0 临时文件残留）。
 
 ### PR-04 Phase 3 本地守护进程 API 与确定性提醒引擎
 
