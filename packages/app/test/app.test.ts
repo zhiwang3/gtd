@@ -22,7 +22,12 @@ import {
 	openDatabase,
 } from "@gtd/storage";
 import { afterEach, describe, expect, it } from "vitest";
-import { GtdAppService } from "../src/index.js";
+import {
+	GtdAppService,
+	createClockProvider,
+	defaultClockProvider,
+	resolveConfiguredTimeZone,
+} from "../src/index.js";
 
 function must<T>(
 	res:
@@ -767,6 +772,82 @@ try {
 			expect(checkDomainInvariants(app.getSnapshot()).ok).toBe(true);
 		} finally {
 			db.close();
+		}
+	});
+
+	it("resolves configured time zone with explicit precedence and throws StorageError instead of UTC fallback on invalid GTD_TZ", () => {
+		const prevGtdTz = process.env["GTD_TZ"];
+		const prevTz = process.env["TZ"];
+
+		try {
+			// 1. Explicit option wins over GTD_TZ and TZ
+			expect(
+				resolveConfiguredTimeZone({
+					timeZone: "Asia/Tokyo",
+					env: { GTD_TZ: "America/New_York", TZ: "Europe/London" },
+				}),
+			).toBe("Asia/Tokyo");
+
+			// 2. Blank option falls back to GTD_TZ; blank GTD_TZ falls back to TZ
+			expect(
+				resolveConfiguredTimeZone({
+					timeZone: "   ",
+					env: { GTD_TZ: "America/New_York", TZ: "Europe/London" },
+				}),
+			).toBe("America/New_York");
+			expect(
+				resolveConfiguredTimeZone({
+					env: { GTD_TZ: " ", TZ: "Europe/London" },
+				}),
+			).toBe("Europe/London");
+
+			// 3. Invalid GTD_TZ throws StorageError naming the invalid value and advising GTD_TZ (no UTC fallback)
+			expect(() =>
+				resolveConfiguredTimeZone({
+					env: { GTD_TZ: "Mars/Olympus", TZ: "UTC" },
+				}),
+			).toThrowError(StorageError);
+
+			try {
+				resolveConfiguredTimeZone({ env: { GTD_TZ: "Mars/Olympus" } });
+				throw new Error("Expected StorageError");
+			} catch (error) {
+				expect(error).toBeInstanceOf(StorageError);
+				const storageErr = error as StorageError;
+				expect(storageErr.code).toBe("INVALID_DATABASE_STATE");
+				expect(storageErr.message).toContain("Mars/Olympus");
+				expect(storageErr.message).toContain("GTD_TZ");
+			}
+
+			// 4. createClockProvider validates eagerly at creation and honors GTD_TZ override
+			expect(() => createClockProvider({ timeZone: "Not/A_Zone" })).toThrowError(StorageError);
+			const fixedDate = new Date("2026-06-15T23:30:00Z");
+			const tokyoClock = createClockProvider({
+				env: { GTD_TZ: "Asia/Tokyo" },
+				now: () => fixedDate,
+			});
+			const tokyoCtx = tokyoClock();
+			expect(tokyoCtx.tz).toBe("Asia/Tokyo");
+			expect(tokyoCtx.localDate).toBe("2026-06-16");
+			expect(tokyoCtx.localTimeHM).toBe("08:30");
+
+			// 5. defaultClockProvider picks up valid GTD_TZ and throws on invalid GTD_TZ
+			process.env["GTD_TZ"] = "America/Los_Angeles";
+			expect(defaultClockProvider().tz).toBe("America/Los_Angeles");
+
+			process.env["GTD_TZ"] = "Invalid/Zone";
+			expect(() => defaultClockProvider()).toThrowError(StorageError);
+		} finally {
+			if (prevGtdTz === undefined) {
+				delete process.env["GTD_TZ"];
+			} else {
+				process.env["GTD_TZ"] = prevGtdTz;
+			}
+			if (prevTz === undefined) {
+				delete process.env["TZ"];
+			} else {
+				process.env["TZ"] = prevTz;
+			}
 		}
 	});
 });

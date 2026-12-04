@@ -69,13 +69,13 @@ flowchart LR
 
 ### PR-04 Phase 3 本地守护进程 API 与确定性提醒引擎
 
-- [ ] 依赖：`PR-03` 已合入。
-- [ ] 涉及文件：`apps/daemon/src/**`、`apps/daemon/test/**`。
-- [ ] 单一变更目标：实现仅监听 `127.0.0.1` 的 HTTP JSON 服务、OS 级 `daemon.lock` 与端口发现文件、可配置心跳周期（`ALERT_TICK_INTERVAL_MS` 默认 `15000`，测试可配 `1000`）、分离式 `alert_states` 与 `alert_deliveries`（含 `delivery_status` 失败重试与唤醒聚合）、`AlertChannel` 接口以及异步非阻塞 Windows 原生桌面通知适配器 `OsDesktopAlertChannel`（UTF-16LE `-EncodedCommand`、XML 转义、`Critical` 附加 `scenario="alarm"`）。
-- [ ] 可见结果：守护进程在后台稳定暴露 REST/JSON 接口与运行健康检查，锁文件准确标识存活状态，到期提醒经非阻塞队列分发并在重启或休眠恢复后执行唤醒聚合而不重复发送已确认或已发射阶梯。
-- [ ] Unit：执行 `npm test --workspace=@gtd/daemon`，覆盖 HTTP 边界反序列化校验、`alert_states` 与 `alert_deliveries` 分离、`delivery_status = 'failed'` 重试与 `system_alert` 审计日志、`Critical` 穿透 `activeAreaId` 与 `vacationMode`、唤醒聚合折叠逾期阶梯、冲突副本屏蔽、`Ack`/`Snooze`/`Reopen` 后重新触发行为。
-- [ ] Live：以 `ALERT_TICK_INTERVAL_MS=1000` 启动真实 `apps/daemon` 进程，通过 HTTP 接口写入一条 `vacationMode = true` 下 5 秒后到期的中文特殊字符标题 `Critical` 任务；通过标准为 `OsDesktopAlertChannel` 发送子进程返回 0、`alert_deliveries.delivery_status = 'sent'` 且在真实 Windows 桌面弹出通知（记录系统 Focus Assist 可能静音的已知环境前提），中途杀掉并重启守护进程后同一阶梯不重复触发，调用 `Ack` 接口后后续阶梯停止。
-- [ ] Perf：先记录守护进程空载基线 RSS 内存，再向库中写入 5,000 条活跃任务连续运行 1,000 次 `evaluateAlertTick` 心跳（包含模拟发送队列调度）；若单次心跳计算 p95 耗时大于 `25 ms` 或进程常驻 RSS 超过 `120 MB` 则判为失败。
+- [x] 依赖：`PR-03` 已合入。
+- [x] 涉及文件：`apps/daemon/src/**`、`apps/daemon/test/**`、`apps/daemon/scripts/**`、`apps/daemon/tsconfig.json`，以及 `packages/app/src/service.ts`、`packages/app/src/index.ts`、`packages/app/test/app.test.ts`（显式时区校验修复，消除静默回退 UTC）。
+- [x] 单一变更目标：实现仅监听 `127.0.0.1` 的 HTTP JSON 服务、OS 级 `daemon.lock` 与端口发现文件、可配置心跳周期（`ALERT_TICK_INTERVAL_MS` 默认 `15000`，测试可配 `1000`）、分离式 `alert_states` 与 `alert_deliveries`（含 `delivery_status` 失败重试与唤醒聚合）、`AlertChannel` 接口以及异步非阻塞 Windows 原生桌面通知适配器 `OsDesktopAlertChannel`（UTF-16LE `-EncodedCommand`、XML 转义、`Critical` 附加 `scenario="alarm"`），并修复 `packages/app` 中 `defaultClockProvider` 静默回退 UTC 的时区配置边界。
+- [x] 可见结果：守护进程在后台稳定暴露 REST/JSON 接口与运行健康检查，锁文件准确标识存活状态，到期提醒经非阻塞队列分发并在重启或休眠恢复后执行唤醒聚合而不重复发送已确认或已发射阶梯。
+- [x] Unit：执行 `npm run typecheck` 与 `npm test`（9 个测试文件共 49 项测试全绿，其中 `@gtd/daemon` 4 个文件 11 项、`@gtd/app` 10 项），覆盖 HTTP 边界反序列化与状态码校验、`daemon.lock` 互斥与陈旧锁恢复、`alert_states` 与 `alert_deliveries` 分离、`delivery_status = 'failed'` 重试与 `system_alert` 审计日志、`Critical` 穿透 `activeAreaId` 与 `vacationMode`、唤醒聚合折叠逾期阶梯、冲突副本屏蔽、`Ack`/`Snooze`/`Reopen` 重新触发、`OsDesktopAlertChannel` XML/UTF-16LE 编码与真实异步调用，以及 `GTD_TZ` 非法时区显式报错。
+- [x] Live：运行 `node apps/daemon/scripts/live-daemon-alert.mjs` 以 `ALERT_TICK_INTERVAL_MS=1000` 启动真实 `apps/daemon/dist/main.js` 进程，经 HTTP 开启 `vacationMode = true` 并写入中文特殊字符标题 `紧急报税 <A&B> "核对" '确认'` 的 `Critical` 任务；实测 `OsDesktopAlertChannel` WinRT 发送返回退出码 `0`、`deliveryStatus: "sent"`、`lastError: null`（Windows Focus Assist 可能按系统通知设置静音横幅），强杀并重启守护进程后第 `0` 阶梯未重复发送（`attemptCount` 保持 `1`），调用 `POST /alerts/ack` 后 `ackedAt` 落盘且后续阶梯停止，优雅关闭后 `daemon.lock` 与 `daemon.port` 清理完毕。
+- [x] Perf：运行 `node apps/daemon/scripts/perf-daemon-bench.mjs` 先测空载基线 RSS `51.98 MB` 与 `SELECT 1` 空查询基线 `0.001 ms` p50/p95，再预置 5,000 条活跃任务连续运行 1,000 次 `AlertEngine.runTick()` 心跳（952 次静默、48 次触发、271 次异步投递落盘、0 错误）；实测单次心跳 p50 `3.179 ms`、p95 `4.484 ms`（远低于 `25 ms` 阈值），峰值 RSS `99.75 MB`、结束 RSS `98.59 MB`（低于 `120 MB` 阈值）。
 
 ### PR-05 Phase 4a 轻量 CLI 薄壳
 

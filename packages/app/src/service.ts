@@ -403,16 +403,68 @@ export interface SettingsOutcome {
 	readonly bundle: MutationBundle;
 }
 
+export interface ResolveTimeZoneOptions {
+	readonly timeZone?: string | undefined;
+	readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+}
+
+export interface CreateClockProviderOptions extends ResolveTimeZoneOptions {
+	readonly now?: (() => Date) | undefined;
+}
+
+function pickNonBlankString(value: string | undefined): string | undefined {
+	if (value === undefined) {
+		return undefined;
+	}
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function resolveConfiguredTimeZone(options?: ResolveTimeZoneOptions): IanaTimeZone {
+	const env = options?.env ?? process.env;
+	const candidate =
+		pickNonBlankString(options?.timeZone) ??
+		pickNonBlankString(env["GTD_TZ"]) ??
+		pickNonBlankString(env["TZ"]) ??
+		pickNonBlankString(Intl.DateTimeFormat().resolvedOptions().timeZone);
+
+	if (candidate === undefined) {
+		throw new StorageError(
+			"INVALID_DATABASE_STATE",
+			"No configured or system IANA time zone is available. Set GTD_TZ to a valid IANA time zone (for example, \"UTC\" or \"America/New_York\").",
+		);
+	}
+
+	const tzRes = parseIanaTimeZone(candidate, "clock.tz");
+	if (!tzRes.ok) {
+		throw new StorageError(
+			"INVALID_DATABASE_STATE",
+			`Invalid configured time zone "${candidate}". Set GTD_TZ to a valid IANA time zone (for example, "UTC" or "America/New_York").`,
+		);
+	}
+	return tzRes.value;
+}
+
+export function createClockProvider(options?: CreateClockProviderOptions): () => ClockContext {
+	const tz = resolveConfiguredTimeZone(options);
+	const nowFn = options?.now ?? (() => new Date());
+	return () => {
+		const rawIso = nowFn().toISOString();
+		const nowRes = parseIsoUtc(rawIso, "clock.nowUtc");
+		if (!nowRes.ok) {
+			throw new StorageError("INVALID_DATABASE_STATE", nowRes.error.message);
+		}
+		return createClockContext(nowRes.value, tz);
+	};
+}
+
 export function defaultClockProvider(): ClockContext {
 	const rawIso = new Date().toISOString();
 	const nowRes = parseIsoUtc(rawIso, "clock.nowUtc");
 	if (!nowRes.ok) {
 		throw new StorageError("INVALID_DATABASE_STATE", nowRes.error.message);
 	}
-	const systemTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-	const tzRes = parseIanaTimeZone(systemTz, "clock.tz");
-	const utcRes = parseIanaTimeZone("UTC", "clock.tz");
-	const tz: IanaTimeZone = tzRes.ok ? tzRes.value : (utcRes as { readonly ok: true; readonly value: IanaTimeZone }).value;
+	const tz = resolveConfiguredTimeZone();
 	return createClockContext(nowRes.value, tz);
 }
 

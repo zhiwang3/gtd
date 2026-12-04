@@ -2,7 +2,9 @@ export type { AppError } from "./errors.js";
 
 export {
 	GtdAppService,
+	createClockProvider,
 	defaultClockProvider,
+	resolveConfiguredTimeZone,
 	type AnchoredDeadlineInput,
 	type AppImportJsonlOptions,
 	type AreaOutcome,
@@ -12,6 +14,7 @@ export {
 	type CommitForTodayInput,
 	type ConfirmProposalInput,
 	type CreateAreaInput,
+	type CreateClockProviderOptions,
 	type CreateProjectInput,
 	type CreateRecurrenceSeriesInput,
 	type DependencyMutationInput,
@@ -25,6 +28,7 @@ export {
 	type RecurrenceSeriesOutcome,
 	type ResolveConflictOutcome,
 	type ResolveTaskConflictInput,
+	type ResolveTimeZoneOptions,
 	type RestoreTaskInput,
 	type ReviewSomedayTaskInput,
 	type SettingsOutcome,
