@@ -1,0 +1,857 @@
+import { describe, expect, it } from "vitest";
+import {
+	applyAreaCommand,
+	applyProjectCommand,
+	applyRecurrenceCommand,
+	applySettingsCommand,
+	applyTaskCommand,
+	buildLookaheadWindow,
+	buildReviewWindow,
+	buildTodayWindow,
+	checkDomainInvariants,
+	computeNextOccurrence,
+	createClockContext,
+	createEmptySnapshot,
+	evaluateAlertTick,
+	parseAreaId,
+	parseIanaTimeZone,
+	parseIsoUtc,
+	parsePlainDate,
+	parseProjectId,
+	parseRecurrenceRuleId,
+	parseTaskId,
+	type AlertDelivery,
+	type AlertState,
+} from "../src/index.js";
+
+function must<T>(
+	res:
+		| { readonly ok: true; readonly value: T }
+		| { readonly ok: false; readonly error: { readonly message: string; readonly code: string } },
+): T {
+	if (!res.ok) {
+		throw new Error(`${res.error.code}: ${res.error.message}`);
+	}
+	return res.value;
+}
+
+const UTC = must(parseIanaTimeZone("UTC"));
+const NY = must(parseIanaTimeZone("America/New_York"));
+
+describe("Three-mode recurrence & INV-07 series guards", () => {
+	it("preserves rule anchorDate day across month-end clamp (Jan 31 -> Feb 28/29 -> Mar 31) in StrictCalendar", () => {
+		const jan31Clock = createClockContext(must(parseIsoUtc("2026-01-31T10:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+		const ruleId = must(parseRecurrenceRuleId("r-rent"));
+		const t1 = must(parseTaskId("rent-1"));
+
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId,
+					firstTaskId: t1,
+					title: "Pay rent",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-01-31")),
+					every: 1,
+					unit: "month",
+				},
+				jan31Clock,
+			),
+		).snapshot;
+
+		// Complete Jan 31 -> Feb 28
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: t1, targetStatus: "Done" }, jan31Clock),
+		).snapshot;
+		const occ2 = snap.tasks.find((t) => t.occurrenceIndex === 2)!;
+		expect(occ2.scheduled).toBe("2026-02-28");
+
+		// Complete Feb 28 -> Mar 31 (NOT Mar 28!)
+		const feb28Clock = createClockContext(must(parseIsoUtc("2026-02-28T10:00:00Z")), UTC);
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: occ2.id, targetStatus: "Done" },
+				feb28Clock,
+			),
+		).snapshot;
+		const occ3 = snap.tasks.find((t) => t.occurrenceIndex === 3)!;
+		expect(occ3.scheduled).toBe("2026-03-31");
+
+		// Leap year 2024: Jan 31 -> Feb 29 -> Mar 31
+		const leapRule = {
+			...snap.recurrenceRules[0]!,
+			anchorDate: must(parsePlainDate("2024-01-31")),
+		};
+		const leapSpec = computeNextOccurrence(
+			leapRule,
+			{ ...occ2, scheduled: must(parsePlainDate("2024-01-31")) },
+			"Done",
+			must(parsePlainDate("2024-01-31")),
+		);
+		expect(leapSpec.scheduled).toBe("2024-02-29");
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+	});
+
+	it("handles CatchUpCalendar early completion (> max(anchor, today)) and overdue jumps", () => {
+		const clock = createClockContext(must(parseIsoUtc("2026-01-08T10:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+		const ruleId = must(parseRecurrenceRuleId("r-weekly"));
+		const t1 = must(parseTaskId("w-1"));
+
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId,
+					firstTaskId: t1,
+					title: "Weekly sync",
+					mode: "CatchUpCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-01-10")),
+					every: 1,
+					unit: "week",
+				},
+				clock,
+			),
+		).snapshot;
+
+		// Early completion on Jan 8 (anchor is Jan 10): next must be Jan 17, NOT Jan 10 again!
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: t1, targetStatus: "Done" }, clock),
+		).snapshot;
+		const occ2 = snap.tasks.find((t) => t.occurrenceIndex === 2)!;
+		expect(occ2.scheduled).toBe("2026-01-17");
+
+		// Overdue completion on Feb 02: skips Jan 24 and Jan 31, lands strictly > Feb 02 on Feb 07!
+		const lateClock = createClockContext(must(parseIsoUtc("2026-02-02T10:00:00Z")), UTC);
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: occ2.id, targetStatus: "Done" },
+				lateClock,
+			),
+		).snapshot;
+		const occ3 = snap.tasks.find((t) => t.occurrenceIndex === 3)!;
+		expect(occ3.scheduled).toBe("2026-02-07");
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+	});
+
+	it("handles FromCompletion on Done (completion local date) vs Skipped (todayLocal) and anchorField variants", () => {
+		const clock = createClockContext(must(parseIsoUtc("2026-01-10T10:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+		const ruleId = must(parseRecurrenceRuleId("r-filter"));
+		const t1 = must(parseTaskId("f-1"));
+
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId,
+					firstTaskId: t1,
+					title: "Replace filter",
+					mode: "FromCompletion",
+					anchorField: "deferUntil",
+					anchorDate: must(parsePlainDate("2026-01-10")),
+					every: 10,
+					unit: "day",
+				},
+				clock,
+			),
+		).snapshot;
+
+		const rule = snap.recurrenceRules[0]!;
+		const resolvedDone = {
+			...snap.tasks[0]!,
+			lifecycle: { status: "Done" as const, completedAt: must(parseIsoUtc("2026-01-12T10:00:00Z")) },
+		};
+		// Done at Jan 12 with todayLocal Jan 15 -> 2026-01-22
+		const doneNext = computeNextOccurrence(
+			rule,
+			resolvedDone,
+			"Done",
+			must(parsePlainDate("2026-01-15")),
+		);
+		expect(doneNext.deferUntil).toBe("2026-01-22");
+
+		// Skipped with todayLocal Jan 15 -> 2026-01-25
+		const skippedNext = computeNextOccurrence(
+			rule,
+			snap.tasks[0]!,
+			"Skipped",
+			must(parsePlainDate("2026-01-15")),
+		);
+		expect(skippedNext.deferUntil).toBe("2026-01-25");
+
+		// Live InProgress -> Skipped transition advances series
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: t1, targetStatus: "InProgress" },
+				clock,
+			),
+		).snapshot;
+		const skipClock = createClockContext(must(parseIsoUtc("2026-01-15T10:00:00Z")), UTC);
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: t1, targetStatus: "Skipped" },
+				skipClock,
+			),
+		).snapshot;
+		const occ2 = snap.tasks.find((t) => t.occurrenceIndex === 2)!;
+		expect(occ2.deferUntil).toBe("2026-01-25");
+
+		// HardDeadline anchorField with instant time preserved
+		const deadlineSpecRule = {
+			...rule,
+			mode: "StrictCalendar" as const,
+			anchorField: "hardDeadline" as const,
+			anchorDate: must(parsePlainDate("2026-03-07")),
+			every: 1,
+			unit: "day" as const,
+			deadlineSpec: { kind: "instant" as const, localTimeHMS: "09:00:00", originTz: NY },
+		};
+		const nextDeadlineSpec = computeNextOccurrence(
+			deadlineSpecRule,
+			{
+				...occ2,
+				hardDeadline: {
+					kind: "instant",
+					utc: must(parseIsoUtc("2026-03-07T14:00:00Z")),
+					originTz: NY,
+				},
+			},
+			"Done",
+			must(parsePlainDate("2026-03-07")),
+		);
+		// 2026-03-08 is NY spring-forward (EDT -04:00 at 09:00 -> 13:00Z, NOT 14:00Z!)
+		expect(nextDeadlineSpec.hardDeadline).toEqual({
+			kind: "instant",
+			utc: "2026-03-08T13:00:00.000Z",
+			originTz: NY,
+		});
+	});
+
+	it("enforces seriesAction on Drop/SoftDelete and supersedeOpenSuccessor on Reopen without reusing occurrenceIndex", () => {
+		const clock = createClockContext(must(parseIsoUtc("2026-01-10T10:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+		const ruleId = must(parseRecurrenceRuleId("r-guard"));
+		const t1 = must(parseTaskId("g-1"));
+
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId,
+					firstTaskId: t1,
+					title: "Series",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-01-10")),
+					every: 1,
+					unit: "day",
+				},
+				clock,
+			),
+		).snapshot;
+
+		// Dropping open recurring task without seriesAction fails
+		const dropMissing = applyTaskCommand(
+			snap,
+			{ kind: "TransitionTask", taskId: t1, targetStatus: "Dropped", dropReason: "cancelled" },
+			clock,
+		);
+		expect(dropMissing.ok).toBe(false);
+		if (!dropMissing.ok) {
+			expect(dropMissing.error.code).toBe("SERIES_ACTION_REQUIRED");
+		}
+
+		// Dropping with advance_next spawns occ #2
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: t1,
+					targetStatus: "Dropped",
+					dropReason: "cancelled",
+					seriesAction: "advance_next",
+				},
+				clock,
+			),
+		).snapshot;
+		const occ2 = snap.tasks.find((t) => t.occurrenceIndex === 2)!;
+		expect(occ2.scheduled).toBe("2026-01-11");
+
+		// Reopening occ #1 without supersedeOpenSuccessor fails
+		const reopenBlocked = applyTaskCommand(
+			snap,
+			{ kind: "TransitionTask", taskId: t1, targetStatus: "Active" },
+			clock,
+		);
+		expect(reopenBlocked.ok).toBe(false);
+		if (!reopenBlocked.ok) {
+			expect(reopenBlocked.error.code).toBe("SUCCESSOR_CONFLICT");
+		}
+
+		// Reopening with supersedeOpenSuccessor marks occ #2 Dropped(superseded) and activates occ #1
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: t1,
+					targetStatus: "Active",
+					supersedeOpenSuccessor: true,
+				},
+				clock,
+			),
+		).snapshot;
+		const occ2After = snap.tasks.find((t) => t.id === occ2.id)!;
+		expect(occ2After.lifecycle.status).toBe("Dropped");
+		if (occ2After.lifecycle.status === "Dropped") {
+			expect(occ2After.lifecycle.dropReason).toBe("superseded");
+		}
+
+		// SoftDeleteTask on open recurring task without seriesAction fails, with end_series ends rule
+		const delMissing = applyTaskCommand(snap, { kind: "SoftDeleteTask", taskId: t1 }, clock);
+		expect(delMissing.ok).toBe(false);
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "SoftDeleteTask", taskId: t1, seriesAction: "end_series" },
+				clock,
+			),
+		).snapshot;
+		expect(snap.recurrenceRules[0]!.active).toBe(false);
+
+		// RestoreTask restores occ #1 while rule stays at lastOccurrenceIndex === 2 (never reused)
+		snap = must(applyTaskCommand(snap, { kind: "RestoreTask", taskId: t1 }, clock)).snapshot;
+		expect(snap.recurrenceRules[0]!.lastOccurrenceIndex).toBe(2);
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+	});
+});
+
+describe("Attention windows (Today, Lookahead, Review) & BatchOverdueTriage", () => {
+	it("computes Today WIP warning, scheduled suggestions, overdue triage, Lookahead, and all 8 Review lists", () => {
+		const d0 = createClockContext(must(parseIsoUtc("2026-01-01T10:00:00Z")), UTC);
+		const d10 = createClockContext(must(parseIsoUtc("2026-01-10T10:00:00Z")), UTC);
+		const d40 = createClockContext(must(parseIsoUtc("2026-02-15T10:00:00Z")), UTC);
+
+		let snap = createEmptySnapshot();
+		const pStalled = must(parseProjectId("p-stalled"));
+		const pWaitOnly = must(parseProjectId("p-wait-only"));
+		const pHold = must(parseProjectId("p-hold"));
+		const tInbox = must(parseTaskId("t-inbox"));
+		const tBrokenUp = must(parseTaskId("t-broken-up"));
+		const tBrokenDown = must(parseTaskId("t-broken-down"));
+		const tSomedayUp = must(parseTaskId("t-someday-up"));
+		const tBlockedBySomeday = must(parseTaskId("t-blocked-someday"));
+		const tAgingIp = must(parseTaskId("t-aging-ip"));
+		const tAgingWait = must(parseTaskId("t-aging-wait"));
+		const tHoldWait = must(parseTaskId("t-hold-wait"));
+		const tWaitProj = must(parseTaskId("t-wait-proj"));
+		const tWarn = must(parseTaskId("t-warn"));
+		const tSched = must(parseTaskId("t-sched"));
+		const tOverdue = must(parseTaskId("t-overdue"));
+
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: pStalled, title: "Stalled" }, d0),
+		).snapshot;
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{
+					kind: "CreateProject",
+					id: pWaitOnly,
+					title: "WaitOnly",
+					internalTargetDate: must(parsePlainDate("2026-02-18")),
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-02-22")), tz: UTC },
+				},
+				d0,
+			),
+		).snapshot;
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{ kind: "CreateProject", id: pHold, title: "Held", status: "OnHold" },
+				d0,
+			),
+		).snapshot;
+
+		// Inbox count
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tInbox, title: "Inbox item" }, d0),
+		).snapshot;
+
+		// DependencyBroken
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tBrokenUp, title: "Dropped up" }, d0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: tBrokenUp, targetStatus: "Dropped", dropReason: "cancelled" },
+				d0,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tBrokenDown, title: "Broken down" }, d0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tBrokenDown, targetStatus: "Active" }, d0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "AddDependency", upstreamTaskId: tBrokenUp, downstreamTaskId: tBrokenDown },
+				d0,
+			),
+		).snapshot;
+
+		// Blocked by Someday (and Someday aging >= 30d)
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tSomedayUp, title: "Someday up" }, d0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tSomedayUp, targetStatus: "Someday" }, d0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "CaptureTask", id: tBlockedBySomeday, title: "Blocked by someday" },
+				d0,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: tBlockedBySomeday, targetStatus: "Active" },
+				d0,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "AddDependency", upstreamTaskId: tSomedayUp, downstreamTaskId: tBlockedBySomeday },
+				d0,
+			),
+		).snapshot;
+
+		// Aging InProgress
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tAgingIp, title: "Aging IP" }, d0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tAgingIp, targetStatus: "Active" }, d0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: tAgingIp, targetStatus: "InProgress" },
+				d0,
+			),
+		).snapshot;
+
+		// Aging Waiting (standalone) + OnHold Waiting (suppressed from aging!) + WaitOnly project Waiting
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tAgingWait, title: "Aging wait" }, d0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: tAgingWait, targetStatus: "Waiting", waitingOn: "Bob" },
+				d0,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "CaptureTask", id: tHoldWait, title: "Hold wait", projectId: pHold },
+				d0,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: tHoldWait, targetStatus: "Waiting", waitingOn: "Legal" },
+				d0,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "CaptureTask", id: tWaitProj, title: "Proj wait", projectId: pWaitOnly },
+				d0,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: tWaitProj,
+					targetStatus: "Waiting",
+					waitingOn: "Alice",
+					followUpAt: must(parseIsoUtc("2026-02-20T12:00:00Z")),
+				},
+				d0,
+			),
+		).snapshot;
+
+		// Lookahead warningLead & scheduled & overdue committed
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tWarn,
+					title: "Tax prep",
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-02-25")), tz: UTC },
+					warningLeadDays: 12,
+				},
+				d10,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tWarn, targetStatus: "Active" }, d10),
+		).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "CaptureTask", id: tSched, title: "Sched today", scheduled: d40.localDate },
+				d10,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tSched, targetStatus: "Active" }, d10),
+		).snapshot;
+
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tOverdue, title: "Overdue" }, d10),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tOverdue, targetStatus: "Active" }, d10),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "CommitForToday", taskId: tOverdue, committedForDate: d10.localDate },
+				d10,
+			),
+		).snapshot;
+
+		const review = buildReviewWindow(snap, d40);
+		expect(review.stalledProjects.map((p) => p.id)).toEqual([pStalled]);
+		expect(review.waitingOnlyProjects.map((w) => w.project.id)).toEqual([pWaitOnly]);
+		expect(review.waitingOnlyProjects[0]!.earliestFollowUpAt).toBe("2026-02-20T12:00:00Z");
+		expect(review.dependencyBrokenTasks.map((t) => t.id)).toEqual([tBrokenDown]);
+		expect(review.blockedBySomedayTasks.map((t) => t.id)).toEqual([tBlockedBySomeday]);
+		expect(review.agingInProgressTasks.map((a) => a.task.id)).toEqual([tAgingIp]);
+		expect(review.agingWaitingTasks.map((a) => a.task.id)).toContain(tAgingWait);
+		expect(review.agingWaitingTasks.map((a) => a.task.id)).not.toContain(tHoldWait);
+		expect(review.dueSomedayTasks.map((a) => a.task.id)).toEqual([tSomedayUp]);
+		expect(review.inboxCount).toBe(1);
+
+		const lookahead = buildLookaheadWindow(snap, d40);
+		expect(lookahead.warningLeadItems.map((w) => w.task.id)).toEqual([tWarn]);
+		expect(lookahead.warningLeadItems[0]!.isActiveNow).toBe(true);
+		expect(lookahead.hardDeadlineItems.map((h) => h.task.id)).toEqual([tWarn]);
+		expect(lookahead.scheduledItems.map((s) => s.task.id)).toEqual([tSched]);
+		expect(lookahead.waitingFollowUpItems.map((f) => f.task.id)).toEqual([tWaitProj]);
+		expect(lookahead.projectBuffers).toHaveLength(1);
+		expect(lookahead.projectBuffers[0]!.projectId).toBe(pWaitOnly);
+
+		const todayWin = buildTodayWindow(snap, d40);
+		expect(todayWin.scheduledDueItems.map((s) => s.task.id)).toEqual([tSched]);
+		expect(todayWin.overdueTriageItems.map((o) => o.task.id)).toEqual([tOverdue]);
+
+		// BatchOverdueTriage clears overdue commit
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "BatchOverdueTriage",
+					items: [{ taskId: tOverdue, action: { kind: "reschedule", committedForDate: d40.localDate } }],
+				},
+				d40,
+			),
+		).snapshot;
+		expect(buildTodayWindow(snap, d40).overdueTriageItems).toHaveLength(0);
+
+		// Soft WIP warning when Today count > todayWipCap
+		snap = must(applySettingsCommand(snap, { kind: "UpdateSettings", todayWipCap: 1 }, d40)).snapshot;
+		const wipWin = buildTodayWindow(snap, d40);
+		expect(wipWin.wipCount).toBe(2);
+		expect(wipWin.wipExceeded).toBe(true);
+	});
+});
+
+describe("Deterministic alert tick, alertEpoch, and Wake Coalescing", () => {
+	it("fires Critical ladder, coalesces missed steps after sleep, and resets on Ack / alertEpoch bump", () => {
+		const aWork = must(parseAreaId("a-work"));
+		const aLife = must(parseAreaId("a-life"));
+		const tCrit = must(parseTaskId("t-crit"));
+		const tNudge = must(parseTaskId("t-nudge"));
+		const tSomeday = must(parseTaskId("t-someday"));
+
+		const tStart = createClockContext(must(parseIsoUtc("2026-01-10T08:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+		snap = must(applyAreaCommand(snap, { kind: "CreateArea", id: aWork, name: "Work" }, tStart)).snapshot;
+		snap = must(applyAreaCommand(snap, { kind: "CreateArea", id: aLife, name: "Life" }, tStart)).snapshot;
+		// Enable vacationMode AND focus on aWork while Critical task is in aLife -> Critical must STILL pierce!
+		snap = must(
+			applySettingsCommand(
+				snap,
+				{ kind: "UpdateSettings", activeAreaId: aWork, vacationMode: true },
+				tStart,
+			),
+		).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tCrit,
+					title: "Critical Server Cert",
+					areaId: aLife,
+					alertLevel: "Critical",
+					hardDeadline: {
+						kind: "instant",
+						utc: must(parseIsoUtc("2026-01-10T10:00:00Z")),
+						originTz: UTC,
+					},
+				},
+				tStart,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tCrit, targetStatus: "Active" }, tStart),
+		).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tNudge,
+					title: "Call dentist",
+					areaId: aWork,
+					alertLevel: "Nudge",
+					scheduled: must(parsePlainDate("2026-01-10")),
+				},
+				tStart,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tNudge, targetStatus: "Active" }, tStart),
+		).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tSomeday,
+					title: "Someday nudge suppressed",
+					areaId: aWork,
+					alertLevel: "Nudge",
+					scheduled: must(parsePlainDate("2026-01-10")),
+				},
+				tStart,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: tSomeday, targetStatus: "Someday" },
+				tStart,
+			),
+		).snapshot;
+
+		// At 10:00:00Z -> step 0 Critical pierces vacationMode & activeAreaId! Nudge suppressed by vacationMode.
+		const c1000 = createClockContext(must(parseIsoUtc("2026-01-10T10:00:00Z")), UTC);
+		const d0 = evaluateAlertTick(snap, [], c1000);
+		expect(d0).toHaveLength(1);
+		expect(d0[0]!.taskId).toBe(tCrit);
+		expect(d0[0]!.escalationStep).toBe(0);
+		expect(d0[0]!.piercesSuppression).toBe(true);
+
+		const deliveries: AlertDelivery[] = [
+			{
+				taskId: tCrit,
+				triggerKind: "HardDeadline",
+				alertEpoch: 0,
+				anchorKey: d0[0]!.anchorKey,
+				snoozeCount: 0,
+				escalationStep: 0,
+				deliveryStatus: "sent",
+				attemptCount: 1,
+				sentAt: must(parseIsoUtc("2026-01-10T10:00:00Z")),
+				lastError: null,
+			},
+		];
+
+		// Simulate device sleep until 10:45:00Z (steps 1 (+5m), 2 (+15m), 3 (+30m) all missed!):
+		// Wake Coalescing collapses [1, 2, 3] into a SINGLE step 3 dispatch with coalescedSteps=[1,2],
+		// and schedules next step 4 (+30m delta from 10:45 -> 11:15:00Z)!
+		const c1045 = createClockContext(must(parseIsoUtc("2026-01-10T10:45:00Z")), UTC);
+		const dWake = evaluateAlertTick(snap, [], c1045, deliveries);
+		expect(dWake).toHaveLength(1);
+		expect(dWake[0]!.escalationStep).toBe(3);
+		expect(dWake[0]!.coalescedSteps).toEqual([1, 2]);
+		expect(dWake[0]!.nextStepDueAtUtc).toBe("2026-01-10T11:15:00.000Z");
+
+		// Record step 3 sent at 10:45 -> at 11:00 (only 15m after wake), step 4 is NOT yet due!
+		deliveries.push({
+			taskId: tCrit,
+			triggerKind: "HardDeadline",
+			alertEpoch: 0,
+			anchorKey: dWake[0]!.anchorKey,
+			snoozeCount: 0,
+			escalationStep: 3,
+			deliveryStatus: "sent",
+			attemptCount: 1,
+			sentAt: must(parseIsoUtc("2026-01-10T10:45:00Z")),
+			lastError: null,
+		});
+		const c1100 = createClockContext(must(parseIsoUtc("2026-01-10T11:00:00Z")), UTC);
+		expect(evaluateAlertTick(snap, [], c1100, deliveries)).toHaveLength(0);
+
+		// At 11:15:00Z -> step 4 fires; Ack silences epoch 0; Done -> Active bumps alertEpoch to 1 -> fires again!
+		const c1115 = createClockContext(must(parseIsoUtc("2026-01-10T11:15:00Z")), UTC);
+		const dStep4 = evaluateAlertTick(snap, [], c1115, deliveries);
+		expect(dStep4).toHaveLength(1);
+		expect(dStep4[0]!.escalationStep).toBe(4);
+
+		const ackedStates: AlertState[] = [
+			{
+				taskId: tCrit,
+				triggerKind: "HardDeadline",
+				alertEpoch: 0,
+				anchorKey: dStep4[0]!.anchorKey,
+				ackedAt: must(parseIsoUtc("2026-01-10T11:16:00Z")),
+				snoozedUntil: null,
+				snoozeCount: 0,
+			},
+		];
+		expect(evaluateAlertTick(snap, ackedStates, c1115, deliveries)).toHaveLength(0);
+
+		// Complete and reopen -> alertEpoch increments from 0 to 1 -> old Ack no longer silences!
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tCrit, targetStatus: "Done" }, c1115),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tCrit, targetStatus: "Active" }, c1115),
+		).snapshot;
+		expect(snap.tasks.find((t) => t.id === tCrit)!.alertEpoch).toBe(1);
+		const dReopened = evaluateAlertTick(snap, ackedStates, c1115, deliveries);
+		expect(dReopened).toHaveLength(1);
+		expect(dReopened[0]!.alertEpoch).toBe(1);
+
+		// Turn off vacationMode -> Nudge fires inside 09:00..21:00, suppressed at 22:00, Someday still suppressed
+		snap = must(
+			applySettingsCommand(snap, { kind: "UpdateSettings", vacationMode: false }, c1115),
+		).snapshot;
+		const dNudgeIn = evaluateAlertTick(snap, ackedStates, c1115, deliveries);
+		expect(dNudgeIn.some((d) => d.taskId === tNudge && d.triggerKind === "ScheduledDue")).toBe(true);
+		expect(dNudgeIn.some((d) => d.taskId === tSomeday)).toBe(false);
+
+		const c2200 = createClockContext(must(parseIsoUtc("2026-01-10T22:00:00Z")), UTC);
+		const dNudgeOut = evaluateAlertTick(snap, ackedStates, c2200, deliveries);
+		expect(dNudgeOut.some((d) => d.taskId === tNudge)).toBe(false);
+
+		// Snooze silences until snoozedUntil, then restarts escalation cleanly under snoozeCount=1
+		const snoozeState: AlertState[] = [
+			{
+				taskId: tCrit,
+				triggerKind: "HardDeadline",
+				alertEpoch: 1,
+				anchorKey: dReopened[0]!.anchorKey,
+				ackedAt: null,
+				snoozedUntil: must(parseIsoUtc("2026-01-10T12:00:00Z")),
+				snoozeCount: 1,
+			},
+		];
+		expect(evaluateAlertTick(snap, snoozeState, c1115, deliveries).some((d) => d.taskId === tCrit)).toBe(false);
+		const c1200 = createClockContext(must(parseIsoUtc("2026-01-10T12:00:00Z")), UTC);
+		const dAfterSnooze = evaluateAlertTick(snap, snoozeState, c1200, deliveries).filter(
+			(d) => d.taskId === tCrit,
+		);
+		expect(dAfterSnooze).toHaveLength(1);
+		expect(dAfterSnooze[0]!.snoozeCount).toBe(1);
+		expect(dAfterSnooze[0]!.escalationStep).toBe(0);
+	});
+
+	it("handles Project closing recurrenceDisposition detach & end_series", () => {
+		const clock = createClockContext(must(parseIsoUtc("2026-01-10T10:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+		const pId = must(parseProjectId("proj-rec"));
+		const rId = must(parseRecurrenceRuleId("rule-proj"));
+		const t1 = must(parseTaskId("t-rec-1"));
+
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: pId, title: "Ops" }, clock),
+		).snapshot;
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId: rId,
+					firstTaskId: t1,
+					title: "Ops audit",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-01-10")),
+					every: 1,
+					unit: "week",
+					projectId: pId,
+				},
+				clock,
+			),
+		).snapshot;
+
+		// Closing project without recurrenceDisposition must fail
+		const missingRec = applyProjectCommand(
+			snap,
+			{
+				kind: "TransitionProject",
+				projectId: pId,
+				targetStatus: "Completed",
+				childDisposition: "complete_remaining",
+			},
+			clock,
+		);
+		expect(missingRec.ok).toBe(false);
+
+		// Detaching rule while completing project leaves rule active standalone & next occurrence detached
+		const detachedRes = must(
+			applyProjectCommand(
+				snap,
+				{
+					kind: "TransitionProject",
+					projectId: pId,
+					targetStatus: "Completed",
+					childDisposition: "complete_remaining",
+					recurrenceDisposition: "detach",
+				},
+				clock,
+			),
+		);
+		expect(detachedRes.snapshot.recurrenceRules[0]!.projectId).toBeNull();
+		const occ2 = detachedRes.snapshot.tasks.find((t) => t.occurrenceIndex === 2)!;
+		expect(occ2.projectId).toBeNull();
+		expect(checkDomainInvariants(detachedRes.snapshot).ok).toBe(true);
+	});
+});

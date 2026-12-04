@@ -1,0 +1,546 @@
+import {
+	computeAvailability,
+	getEffectiveAreaId,
+	isOpenLifecycleStatus,
+} from "./availability.js";
+import {
+	addCalendarDays,
+	computeProjectBuffer,
+	deadlineBreachEntry,
+	deadlineBreachUtc,
+	deadlineWarningStartEntry,
+	diffCalendarDays,
+	getDeadlineAnchorLocalDate,
+	resolveLocalDateTimeInTz,
+	utcToLocalDateTimeInTz,
+} from "./time.js";
+import type {
+	AgingTaskEntry,
+	AnchoredDeadline,
+	ClockContext,
+	DerivedAvailability,
+	DomainSnapshot,
+	IsoUtc,
+	LookaheadDeadlineItem,
+	LookaheadFollowUpItem,
+	LookaheadScheduledItem,
+	LookaheadWarningItem,
+	LookaheadWindow,
+	Priority,
+	Project,
+	ProjectBuffer,
+	ProjectId,
+	ReviewWindow,
+	Task,
+	TaskId,
+	TodayOverdueItem,
+	TodayScheduledSuggestion,
+	TodayWindow,
+	TodayWindowItem,
+	WaitingOnlyProjectEntry,
+} from "./types.js";
+
+const EMPTY_TASKS: readonly Task[] = [];
+
+export function formatPriorityRank(priority: Priority): number {
+	switch (priority) {
+		case "P1":
+			return 1;
+		case "P2":
+			return 2;
+		case "P3":
+			return 3;
+	}
+}
+
+export function formatAvailabilityLabel(availability: DerivedAvailability): string {
+	switch (availability) {
+		case "Ready":
+			return "Ready";
+		case "Deferred":
+			return "Deferred";
+		case "Blocked":
+			return "Blocked";
+		case "DependencyBroken":
+			return "Dependency Broken";
+		case "ProjectOnHold":
+			return "Project On Hold";
+	}
+}
+
+export function formatDeadlineSummary(deadline: AnchoredDeadline, clock: ClockContext): string {
+	const breachUtc = deadlineBreachUtc(deadline);
+	const anchorDate = getDeadlineAnchorLocalDate(deadline);
+	const tz = deadline.kind === "date" ? deadline.tz : deadline.originTz;
+	const localInClock = utcToLocalDateTimeInTz(breachUtc, clock.tz);
+	if (deadline.kind === "date") {
+		return `${anchorDate} (${tz})`;
+	}
+	return `${localInClock.date} ${localInClock.timeHM} (${clock.tz}, origin ${tz})`;
+}
+
+export function formatProjectBufferSummary(buffer: ProjectBuffer): string {
+	if (buffer.isOverdue) {
+		return `Overdue (${buffer.remainingBufferDays}d, anchor ${buffer.referenceDateInAnchorTz} vs ${buffer.anchorDeadlineDate} ${buffer.anchorTz})`;
+	}
+	if (buffer.plannedBufferDays !== null) {
+		return `${buffer.remainingBufferDays}d/${buffer.plannedBufferDays}d remaining (anchor ${buffer.referenceDateInAnchorTz} ${buffer.anchorTz})`;
+	}
+	return `${buffer.remainingBufferDays}d remaining (anchor ${buffer.referenceDateInAnchorTz} ${buffer.anchorTz})`;
+}
+
+interface SnapshotMaps {
+	readonly projectById: Map<ProjectId, Project>;
+	readonly taskById: Map<TaskId, Task>;
+	readonly upstreamsByTaskId: Map<TaskId, Task[]>;
+}
+
+function buildSnapshotMaps(snapshot: DomainSnapshot): SnapshotMaps {
+	const projectById = new Map<ProjectId, Project>();
+	for (let i = 0; i < snapshot.projects.length; i += 1) {
+		const p = snapshot.projects[i];
+		if (p !== undefined) {
+			projectById.set(p.id, p);
+		}
+	}
+
+	const taskById = new Map<TaskId, Task>();
+	for (let i = 0; i < snapshot.tasks.length; i += 1) {
+		const t = snapshot.tasks[i];
+		if (t !== undefined) {
+			taskById.set(t.id, t);
+		}
+	}
+
+	const upstreamsByTaskId = new Map<TaskId, Task[]>();
+	for (let i = 0; i < snapshot.dependencies.length; i += 1) {
+		const dep = snapshot.dependencies[i];
+		if (dep === undefined) {
+			continue;
+		}
+		const up = taskById.get(dep.upstreamTaskId);
+		if (up === undefined) {
+			continue;
+		}
+		let list = upstreamsByTaskId.get(dep.downstreamTaskId);
+		if (list === undefined) {
+			list = [];
+			upstreamsByTaskId.set(dep.downstreamTaskId, list);
+		}
+		list.push(up);
+	}
+
+	return { projectById, taskById, upstreamsByTaskId };
+}
+
+export function buildTodayWindow(snapshot: DomainSnapshot, clock: ClockContext): TodayWindow {
+	const todayLocal = clock.localDate;
+	const { projectById, upstreamsByTaskId } = buildSnapshotMaps(snapshot);
+
+	const items: TodayWindowItem[] = [];
+	const scheduledDueItems: TodayScheduledSuggestion[] = [];
+	const overdueTriageItems: TodayOverdueItem[] = [];
+
+	for (let i = 0; i < snapshot.tasks.length; i += 1) {
+		const task = snapshot.tasks[i];
+		if (
+			task === undefined ||
+			task.deletedAt !== null ||
+			task.conflictOf !== null ||
+			!isOpenLifecycleStatus(task.lifecycle.status)
+		) {
+			continue;
+		}
+
+		const project = task.projectId !== null ? (projectById.get(task.projectId) ?? null) : null;
+		const effectiveAreaId = getEffectiveAreaId(task, project);
+		const matchesActiveArea =
+			snapshot.settings.activeAreaId === null ||
+			effectiveAreaId === snapshot.settings.activeAreaId;
+
+		const isCommittedTodayOrFuture =
+			task.committedForDate !== null && task.committedForDate >= todayLocal;
+		const isInProgress = task.lifecycle.status === "InProgress";
+		const inToday = isInProgress || isCommittedTodayOrFuture;
+
+		if (task.committedForDate !== null && task.committedForDate < todayLocal) {
+			const upstreams = upstreamsByTaskId.get(task.id) ?? EMPTY_TASKS;
+			const availability = computeAvailability(task, project, upstreams, todayLocal);
+			overdueTriageItems.push({
+				task,
+				committedForDate: task.committedForDate,
+				daysOverdue: diffCalendarDays(todayLocal, task.committedForDate),
+				availability,
+				effectiveAreaId,
+			});
+		}
+
+		if (inToday) {
+			const upstreams = upstreamsByTaskId.get(task.id) ?? EMPTY_TASKS;
+			const availability = computeAvailability(task, project, upstreams, todayLocal);
+			items.push({
+				task,
+				availability,
+				effectiveAreaId,
+				matchesActiveArea,
+				isAdvanceCommitment: task.committedForDate !== null && task.committedForDate > todayLocal,
+			});
+			continue;
+		}
+
+		if (
+			task.lifecycle.status === "Active" &&
+			task.scheduled !== null &&
+			task.scheduled <= todayLocal
+		) {
+			const upstreams = upstreamsByTaskId.get(task.id) ?? EMPTY_TASKS;
+			const availability = computeAvailability(task, project, upstreams, todayLocal);
+			if (availability === "Ready") {
+				scheduledDueItems.push({
+					task,
+					effectiveAreaId,
+					matchesActiveArea,
+					isPastDue: task.scheduled < todayLocal,
+				});
+			}
+		}
+	}
+
+	items.sort((a, b) => {
+		const aIp = a.task.lifecycle.status === "InProgress" ? 0 : 1;
+		const bIp = b.task.lifecycle.status === "InProgress" ? 0 : 1;
+		if (aIp !== bIp) {
+			return aIp - bIp;
+		}
+		const pDiff = formatPriorityRank(a.task.priority) - formatPriorityRank(b.task.priority);
+		if (pDiff !== 0) {
+			return pDiff;
+		}
+		return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0;
+	});
+
+	scheduledDueItems.sort((a, b) => {
+		const pDiff = formatPriorityRank(a.task.priority) - formatPriorityRank(b.task.priority);
+		if (pDiff !== 0) {
+			return pDiff;
+		}
+		return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0;
+	});
+
+	overdueTriageItems.sort((a, b) => {
+		if (a.daysOverdue !== b.daysOverdue) {
+			return b.daysOverdue - a.daysOverdue;
+		}
+		return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0;
+	});
+
+	const wipCount = items.length;
+	const wipCap = snapshot.settings.todayWipCap;
+
+	return {
+		localDate: todayLocal,
+		activeAreaId: snapshot.settings.activeAreaId,
+		items,
+		scheduledDueItems,
+		overdueTriageItems,
+		wipCount,
+		wipCap,
+		wipExceeded: wipCount > wipCap,
+	};
+}
+
+export function buildLookaheadWindow(
+	snapshot: DomainSnapshot,
+	clock: ClockContext,
+): LookaheadWindow {
+	const nowMs = Date.parse(clock.nowUtc);
+	const horizonEndDate = addCalendarDays(clock.localDate, snapshot.settings.lookaheadHorizonDays);
+	const horizonEndMs = Date.parse(resolveLocalDateTimeInTz(horizonEndDate, "23:59:59", clock.tz));
+
+	const warningLeadItems: LookaheadWarningItem[] = [];
+	const scheduledItems: LookaheadScheduledItem[] = [];
+	const hardDeadlineItems: LookaheadDeadlineItem[] = [];
+	const waitingFollowUpItems: LookaheadFollowUpItem[] = [];
+	const projectBuffers: ProjectBuffer[] = [];
+
+	for (let i = 0; i < snapshot.tasks.length; i += 1) {
+		const task = snapshot.tasks[i];
+		if (
+			task === undefined ||
+			task.deletedAt !== null ||
+			task.conflictOf !== null ||
+			!isOpenLifecycleStatus(task.lifecycle.status) ||
+			task.lifecycle.status === "Someday"
+		) {
+			continue;
+		}
+
+		if (task.hardDeadline !== null) {
+			const leadDays = task.warningLeadDays !== null && task.warningLeadDays > 0 ? task.warningLeadDays : 0;
+			const skipFarDate =
+				task.hardDeadline.kind === "date" &&
+				diffCalendarDays(task.hardDeadline.date, horizonEndDate) > leadDays + 2;
+			if (!skipFarDate) {
+				const breach = deadlineBreachEntry(task.hardDeadline);
+				if (breach.ms <= horizonEndMs) {
+					hardDeadlineItems.push({
+						task,
+						breachUtc: breach.utc,
+						anchorDate: getDeadlineAnchorLocalDate(task.hardDeadline),
+						isOverdue: breach.ms < nowMs,
+					});
+				}
+				if (leadDays > 0 && breach.ms >= nowMs) {
+					const warn = deadlineWarningStartEntry(task.hardDeadline, leadDays, breach);
+					if (warn.ms <= horizonEndMs) {
+						warningLeadItems.push({
+							task,
+							warningStartUtc: warn.utc,
+							breachUtc: breach.utc,
+							isActiveNow: nowMs >= warn.ms,
+						});
+					}
+				}
+			}
+		}
+
+		if (task.scheduled !== null && task.scheduled <= horizonEndDate) {
+			scheduledItems.push({
+				task,
+				scheduled: task.scheduled,
+				isPastDue: task.scheduled < clock.localDate,
+			});
+		}
+
+		if (
+			task.lifecycle.status === "Waiting" &&
+			!task.waitingProjectHoldPaused &&
+			task.lifecycle.followUpAt !== null
+		) {
+			const followUpMs = Date.parse(task.lifecycle.followUpAt);
+			if (followUpMs <= horizonEndMs) {
+				waitingFollowUpItems.push({
+					task,
+					followUpAt: task.lifecycle.followUpAt,
+					isDueNow: followUpMs <= nowMs,
+				});
+			}
+		}
+	}
+
+	for (let i = 0; i < snapshot.projects.length; i += 1) {
+		const project = snapshot.projects[i];
+		if (
+			project === undefined ||
+			project.deletedAt !== null ||
+			project.conflictOf !== null ||
+			(project.status !== "Active" && project.status !== "OnHold") ||
+			project.hardDeadline === null
+		) {
+			continue;
+		}
+		const buffer = computeProjectBuffer(project, clock);
+		if (buffer !== null) {
+			projectBuffers.push(buffer);
+		}
+	}
+
+	warningLeadItems.sort((a, b) =>
+		a.warningStartUtc < b.warningStartUtc ? -1 : a.warningStartUtc > b.warningStartUtc ? 1 : 0,
+	);
+	scheduledItems.sort((a, b) =>
+		a.scheduled < b.scheduled ? -1 : a.scheduled > b.scheduled ? 1 : 0,
+	);
+	hardDeadlineItems.sort((a, b) =>
+		a.breachUtc < b.breachUtc ? -1 : a.breachUtc > b.breachUtc ? 1 : 0,
+	);
+	waitingFollowUpItems.sort((a, b) =>
+		a.followUpAt < b.followUpAt ? -1 : a.followUpAt > b.followUpAt ? 1 : 0,
+	);
+	projectBuffers.sort((a, b) => a.remainingMs - b.remainingMs);
+
+	return {
+		localDate: clock.localDate,
+		horizonEndDate,
+		warningLeadItems,
+		scheduledItems,
+		hardDeadlineItems,
+		waitingFollowUpItems,
+		projectBuffers,
+	};
+}
+
+export function buildReviewWindow(snapshot: DomainSnapshot, clock: ClockContext): ReviewWindow {
+	const nowMs = Date.parse(clock.nowUtc);
+	const { projectById, upstreamsByTaskId } = buildSnapshotMaps(snapshot);
+
+	const tasksByProjectId = new Map<ProjectId, Task[]>();
+	const readyTaskIds = new Set<TaskId>();
+
+	const stalledProjects: Project[] = [];
+	const waitingOnlyProjects: WaitingOnlyProjectEntry[] = [];
+	const dependencyBrokenTasks: Task[] = [];
+	const blockedBySomedayTasks: Task[] = [];
+	const agingInProgressTasks: AgingTaskEntry[] = [];
+	const agingWaitingTasks: AgingTaskEntry[] = [];
+	const dueSomedayTasks: AgingTaskEntry[] = [];
+	const unresolvedConflicts: Task[] = [];
+	let inboxCount = 0;
+
+	const inProgressThresholdMs = snapshot.settings.inProgressAgingDays * 86_400_000;
+	const waitingThresholdMs = snapshot.settings.waitingAgingDays * 86_400_000;
+	const somedayThresholdMs = snapshot.settings.somedayReviewDays * 86_400_000;
+
+	for (let i = 0; i < snapshot.tasks.length; i += 1) {
+		const task = snapshot.tasks[i];
+		if (task === undefined || task.deletedAt !== null) {
+			continue;
+		}
+
+		// INV-10: conflict copies go exclusively to unresolvedConflicts.
+		if (task.conflictOf !== null) {
+			unresolvedConflicts.push(task);
+			continue;
+		}
+
+		if (task.projectId !== null) {
+			let list = tasksByProjectId.get(task.projectId);
+			if (list === undefined) {
+				list = [];
+				tasksByProjectId.set(task.projectId, list);
+			}
+			list.push(task);
+		}
+
+		const status = task.lifecycle.status;
+		if (status === "Inbox") {
+			inboxCount += 1;
+			continue;
+		}
+
+		if (isOpenLifecycleStatus(status)) {
+			const upstreams = upstreamsByTaskId.get(task.id);
+			if (upstreams !== undefined) {
+				for (let u = 0; u < upstreams.length; u += 1) {
+					const up = upstreams[u];
+					if (
+						up !== undefined &&
+						up.deletedAt === null &&
+						up.conflictOf === null &&
+						up.lifecycle.status === "Someday"
+					) {
+						blockedBySomedayTasks.push(task);
+						break;
+					}
+				}
+			}
+		}
+
+		if (status === "Active") {
+			const project = task.projectId !== null ? (projectById.get(task.projectId) ?? null) : null;
+			const upstreams = upstreamsByTaskId.get(task.id) ?? EMPTY_TASKS;
+			const avail = computeAvailability(task, project, upstreams, clock.localDate);
+			if (avail === "DependencyBroken") {
+				dependencyBrokenTasks.push(task);
+			} else if (avail === "Ready") {
+				readyTaskIds.add(task.id);
+			}
+		} else if (status === "InProgress") {
+			const startedAt = task.firstStartedAt ?? task.lifecycle.stateEnteredAt;
+			const elapsedMs = nowMs - Date.parse(startedAt);
+			if (elapsedMs >= inProgressThresholdMs) {
+				agingInProgressTasks.push({
+					task,
+					ageDays: Math.floor(elapsedMs / 86_400_000),
+					thresholdDays: snapshot.settings.inProgressAgingDays,
+				});
+			}
+		} else if (status === "Waiting") {
+			const project = task.projectId !== null ? (projectById.get(task.projectId) ?? null) : null;
+			const projectPaused =
+				task.waitingProjectHoldPaused || (project !== null && project.status !== "Active");
+			if (!projectPaused) {
+				const elapsedMs = nowMs - Date.parse(task.lifecycle.waitingSince);
+				if (elapsedMs >= waitingThresholdMs) {
+					agingWaitingTasks.push({
+						task,
+						ageDays: Math.floor(elapsedMs / 86_400_000),
+						thresholdDays: snapshot.settings.waitingAgingDays,
+					});
+				}
+			}
+		} else if (status === "Someday") {
+			const refAt = task.lifecycle.lastReviewedAt ?? task.lifecycle.parkedAt;
+			const elapsedMs = nowMs - Date.parse(refAt);
+			if (elapsedMs >= somedayThresholdMs) {
+				dueSomedayTasks.push({
+					task,
+					ageDays: Math.floor(elapsedMs / 86_400_000),
+					thresholdDays: snapshot.settings.somedayReviewDays,
+				});
+			}
+		}
+	}
+
+	for (let i = 0; i < snapshot.projects.length; i += 1) {
+		const project = snapshot.projects[i];
+		if (
+			project === undefined ||
+			project.deletedAt !== null ||
+			project.conflictOf !== null ||
+			project.status !== "Active"
+		) {
+			continue;
+		}
+		const children = tasksByProjectId.get(project.id) ?? EMPTY_TASKS;
+		let hasInProgressOrReady = false;
+		const waitingTasks: Task[] = [];
+		let earliestFollowUpAt: IsoUtc | null = null;
+
+		for (let c = 0; c < children.length; c += 1) {
+			const child = children[c];
+			if (child === undefined) {
+				continue;
+			}
+			if (child.lifecycle.status === "InProgress" || readyTaskIds.has(child.id)) {
+				hasInProgressOrReady = true;
+				break;
+			}
+			if (child.lifecycle.status === "Waiting") {
+				waitingTasks.push(child);
+				const followUpAt = child.lifecycle.followUpAt;
+				if (
+					followUpAt !== null &&
+					(earliestFollowUpAt === null || followUpAt < earliestFollowUpAt)
+				) {
+					earliestFollowUpAt = followUpAt;
+				}
+			}
+		}
+
+		if (!hasInProgressOrReady) {
+			if (waitingTasks.length > 0) {
+				waitingOnlyProjects.push({
+					project,
+					waitingTasks,
+					earliestFollowUpAt,
+				});
+			} else {
+				stalledProjects.push(project);
+			}
+		}
+	}
+
+	return {
+		localDate: clock.localDate,
+		stalledProjects,
+		waitingOnlyProjects,
+		dependencyBrokenTasks,
+		blockedBySomedayTasks,
+		agingInProgressTasks,
+		agingWaitingTasks,
+		dueSomedayTasks,
+		unresolvedConflicts,
+		inboxCount,
+	};
+}

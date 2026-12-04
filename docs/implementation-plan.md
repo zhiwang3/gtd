@@ -49,13 +49,13 @@ flowchart LR
 
 ### PR-02 Phase 1 纯领域核与确定性状态机验证
 
-- [ ] 依赖：`PR-01` 已合入。
-- [ ] 涉及文件：`packages/domain/src/**`、`packages/domain/test/**`。
-- [ ] 单一变更目标：实现 [architecture.md](file:///e:/Antigravity/agennt_gtd/docs/architecture.md) 第 4 至 8 节定义的全部品牌类型、8 态 `TaskLifecycle`（含 `timeboxBaselineAt` 及 `InProgress`/`Waiting` 跳过重复实例迁出边）、5 态 `computeAvailability`、全量项目与上游重开守卫、DAG 环检测、三类重复（含锚点与月底截断规则）、锚定时区 DST 算术、三类注意力窗、`ResolveConflict` 与 `evaluateAlertTick` 唤醒聚合策略。
-- [ ] 可见结果：`packages/domain` 零运行时外部依赖导出完整领域 API，包含全量默认阈值常量，所有状态迁移、跨时区 DST 边界、冲突隔离与重复任务推进行为均可被纯函数测试直接驱动验证。
-- [ ] Unit：执行 `npm test --workspace=@gtd/domain`，覆盖全部存储态迁移、项目 `Completed`/`Dropped`/`OnHold` 处置策略、上游重开降级下游 `InProgress`、INV-01 至 INV-10 全量不变量、三类重复（含提前完成、`FromCompletion` 跳过、删除与重开冲突）、`America/New_York` 及午夜 DST 跳空折叠、东西跨时区旅行以及 `alertEpoch` 递增测试。
-- [ ] Live：运行仓内基于 Node/TS 编写的有界状态空间 BFS 模型检查脚本，直接驱动真实 `@gtd/domain` 状态迁移函数探索全部可达状态图；通过标准为零死锁、零非法态、INV-01 至 INV-10 在所有可达节点 100% 成立，且输出状态与变迁计数报告。
-- [ ] Perf：先测量 10,000 条合成任务下空循环基线，再以基准脚本连续测量 50 轮 `computeAvailability`、`buildTodayWindow`、`buildLookaheadWindow` 与 `buildReviewWindow`；若合并计算 p95 延迟大于 `30 ms` 则判为失败。
+- [x] 依赖：`PR-01` 已合入。
+- [x] 涉及文件：`packages/domain/src/**`、`packages/domain/test/**`、`packages/domain/scripts/**`。
+- [x] 单一变更目标：实现 [architecture.md](file:///e:/Antigravity/agennt_gtd/docs/architecture.md) 第 4 至 8 节定义的全部品牌类型、8 态 `TaskLifecycle`（含 `timeboxBaselineAt` 及 `InProgress`/`Waiting` 跳过重复实例迁出边）、5 态 `computeAvailability`、全量项目与上游重开守卫、DAG 环检测、三类重复（含锚点与月底截断规则）、锚定时区 DST 算术、三类注意力窗、`ResolveConflict` 与 `evaluateAlertTick` 唤醒聚合策略。
+- [x] 可见结果：`packages/domain` 零运行时外部依赖导出完整领域 API，包含全量默认阈值常量，所有状态迁移、跨时区 DST 边界、冲突隔离与重复任务推进行为均可被纯函数测试直接驱动验证。
+- [x] Unit：执行 `npm run typecheck` 与 `npm test --workspace=@gtd/domain`，3 个测试文件共 22 项测试全部通过（204 ms），覆盖全部存储态迁移、项目 `Completed`/`Dropped`/`OnHold` 处置策略、上游重开降级下游 `InProgress`、INV-01 至 INV-10 全量不变量、三类重复（含提前完成、`FromCompletion` 跳过、删除与重开冲突）、`America/New_York` 及 `America/Havana` 午夜 DST 跳空折叠、东西跨时区旅行以及 `alertEpoch` 递增测试。
+- [x] Live：运行 `node packages/domain/scripts/live-bfs.mjs`，直接驱动编译后 `@gtd/domain` 探索 4,000 个可达状态、9,975 条转移边（9,852 接受、123 守卫拒绝），实测 0 死锁、0 非法态、0 条 INV-01 至 INV-10 违例。
+- [x] Perf：在 10,000 条合成任务（含 200 项目与 993 依赖边）下先测空循环基线 p50 `0.0305 ms`，再连续测量 50 轮 `computeAvailability` + `buildTodayWindow` + `buildLookaheadWindow` + `buildReviewWindow`（冷首轮 `16.493 ms`），合并计算 min `5.114 ms`、p50 `5.974 ms`、p95 `7.382 ms`、max `9.401 ms`，远低于 `30 ms` 失败阈值（0 错误）。
 
 ### PR-03 Phase 2 SQLite WAL 持久化、并发事务、冲突恢复与无损导出
 
