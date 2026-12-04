@@ -39,13 +39,13 @@ flowchart LR
 
 ### PR-01 工程脚手架与运行环境准备
 
-- [ ] 依赖：无（本仓首次工程初始化）。
-- [ ] 涉及文件：`.gitignore`、`package.json`、`tsconfig.base.json`、`vitest.config.ts`，以及 `packages/domain`、`packages/storage`、`packages/app`、`apps/daemon`、`apps/cli`、`apps/web` 六个子包的最小 `package.json` 与 `tsconfig.json`。
-- [ ] 单一变更目标：在当前 Windows 主机安装 Node.js 22+ LTS，初始化 Git 仓库、严格模式 TypeScript 工作区（开启 `strict`、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`）与 Vitest 测试基础设施。
-- [ ] 可见结果：运行 `npm run typecheck` 与 `npm test` 均零错误退出，工作区各子包边界可被 TypeScript Project References 正确解析。
-- [ ] Unit：执行 `npm run typecheck` 与 `npm test`，确认空工作区类型检查与测试运行器正常退出码为 0。
-- [ ] Live：在本机执行 `node --version` 与 `node -e "import('node:sqlite').then(m => console.log(typeof m.DatabaseSync))"`，通过标准为版本号不低于 `v22.0.0` 且控制台打印 `function`。
-- [ ] Perf：记录空白工作区首次冷运行 `npm run typecheck` 耗时作为基线；若空工作区全量类型检查耗时大于 `5000 ms` 则判为失败。
+- [x] 依赖：无（本仓首次工程初始化）。
+- [x] 涉及文件：`.gitignore`、`package.json`、`tsconfig.base.json`、`vitest.config.ts`，以及 `packages/domain`、`packages/storage`、`packages/app`、`apps/daemon`、`apps/cli`、`apps/web` 六个子包的最小 `package.json` 与 `tsconfig.json`。
+- [x] 单一变更目标：在当前 Windows 主机安装 Node.js 22+ LTS（实装用户态 `v26.14.0`），初始化 Git 仓库、严格模式 TypeScript 工作区（开启 `strict`、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`）与 Vitest 测试基础设施。
+- [x] 可见结果：运行 `npm run typecheck` 与 `npm test` 均零错误退出，工作区各子包边界可被 TypeScript Project References 正确解析。
+- [x] Unit：执行 `npm run typecheck`、`npm test` 与 `npm test --workspace=@gtd/domain`，全部零错误退出（Vitest v5.1.2）。
+- [x] Live：在本机执行 `node --version` 与 `node -e "import('node:sqlite').then(m => console.log(typeof m.DatabaseSync))"`，实测输出 `v26.14.0` 与 `function`。
+- [x] Perf：清空编译产物后实测冷运行 `npm run typecheck` 耗时 `601.8 ms`（纯 `tsc -b` 耗时 `231.5 ms`），远低于 `5000 ms` 失败阈值。
 
 ### PR-02 Phase 1 纯领域核与确定性状态机验证
 

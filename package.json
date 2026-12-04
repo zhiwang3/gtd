@@ -1,0 +1,23 @@
+{
+  "name": "gtd-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc -b",
+    "typecheck:cold": "tsc -b --force",
+    "clean": "node -e \"import('node:fs').then(fs => { for (const p of ['packages/domain/dist','packages/domain/tsconfig.tsbuildinfo','packages/storage/dist','packages/storage/tsconfig.tsbuildinfo','packages/app/dist','packages/app/tsconfig.tsbuildinfo','apps/daemon/dist','apps/daemon/tsconfig.tsbuildinfo','apps/cli/dist','apps/cli/tsconfig.tsbuildinfo','apps/web/dist','apps/web/tsconfig.tsbuildinfo']) fs.rmSync(p, { recursive: true, force: true }); })\"",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

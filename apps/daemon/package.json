@@ -1,0 +1,20 @@
+{
+  "name": "@gtd/daemon",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@gtd/domain": "*",
+    "@gtd/storage": "*",
+    "@gtd/app": "*"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests"
+  }
+}
