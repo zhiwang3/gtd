@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
 	addCalendarDays,
 	resolveLocalDateTimeInTz,
@@ -11,6 +11,7 @@ import {
 	type SeriesEndAction,
 	type Task,
 	type TaskId,
+	type TaskStatus,
 	type TodayOverdueItem,
 	type TodayScheduledSuggestion,
 	type TodayWindow,
@@ -39,7 +40,11 @@ export interface TodayViewProps {
 	readonly clock: ClockContext;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
 	readonly onAddToToday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
-	readonly onRemoveFromToday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
+	readonly onRemoveFromToday: (
+		taskId: TaskId,
+		expectedVersion: number,
+		currentStatus?: TaskStatus,
+	) => Promise<void>;
 	readonly onBatchOverdueTriage: (items: readonly BatchOverdueTriagePayloadItem[]) => Promise<void>;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
@@ -88,6 +93,11 @@ export function TodayView({
 }: TodayViewProps) {
 	const { lang, t } = useI18n();
 	const [areaFilter, setAreaFilter] = useState<string>(today.activeAreaId ?? "__all__");
+
+	useEffect(() => {
+		setAreaFilter(today.activeAreaId ?? "__all__");
+	}, [today.activeAreaId]);
+
 	const [prompt, setPrompt] = useState<PromptKind | null>(null);
 	const [waitFollowUp, setWaitFollowUp] = useState<IsoUtc | "">("");
 	const [seriesAction, setSeriesAction] = useState<SeriesEndAction>("advance_next");
@@ -650,7 +660,7 @@ export function TodayView({
 											<span className="task-title">{task.title}</span>
 											{isWaiting ? (
 												<span className="badge badge-warn">{t.taskStatus.Waiting}</span>
-											) : availability !== null ? (
+											) : availability !== null && availability !== "Ready" ? (
 												<span className={`badge badge-avail-${availability.toLowerCase()}`}>
 													{t.availability[availability]}
 												</span>
@@ -711,7 +721,7 @@ export function TodayView({
 											disabled={busy}
 											onClick={() =>
 												void runTaskAction(task.id, () =>
-													onRemoveFromToday(task.id, task.version),
+													onRemoveFromToday(task.id, task.version, task.lifecycle.status),
 												)
 											}
 										>

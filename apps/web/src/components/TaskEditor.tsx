@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
 	computeAvailability,
 	isOpenLifecycleStatus,
+	isTerminalLifecycleStatus,
 	type AlertLevel,
+	type AnchoredDeadline,
 	type AreaId,
 	type ClockContext,
 	type IsoUtc,
@@ -39,18 +41,50 @@ const ALLOWED_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> =
 	Dropped: ["Active"],
 };
 
+function toDisplayStatus(status: TaskStatus): TaskStatus {
+	if (status === "InProgress") return "Active";
+	if (status === "Skipped") return "Dropped";
+	return status;
+}
+
+function deadlinesEqual(a: AnchoredDeadline | null, b: AnchoredDeadline | null): boolean {
+	if (a === null && b === null) return true;
+	if (a === null || b === null) return false;
+	if (a.kind !== b.kind) return false;
+	if (a.kind === "date" && b.kind === "date") {
+		return a.date === b.date && a.tz === b.tz;
+	}
+	if (a.kind === "instant" && b.kind === "instant") {
+		return a.utc === b.utc && a.originTz === b.originTz;
+	}
+	return false;
+}
+
+export interface MutationOptions {
+	readonly skipRefresh?: boolean;
+}
+
 export interface TaskEditorProps {
 	readonly task: Task | null;
 	readonly tasks: readonly Task[];
 	readonly projects: readonly Project[];
 	readonly clock: ClockContext;
 	readonly onClose: () => void;
-	readonly onUpdateTask: (taskId: TaskId, payload: TriageTaskPayload) => Promise<void>;
-	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
+	readonly onUpdateTask: (
+		taskId: TaskId,
+		payload: TriageTaskPayload,
+		options?: MutationOptions,
+	) => Promise<Task | undefined>;
+	readonly onTransitionTask: (
+		taskId: TaskId,
+		payload: TransitionTaskPayload,
+		options?: MutationOptions,
+	) => Promise<Task | undefined>;
 	readonly onSoftDeleteTask: (
 		taskId: TaskId,
 		payload: { readonly expectedVersion?: number; readonly seriesAction?: SeriesEndAction },
 	) => Promise<void>;
+	readonly onRefresh?: (() => Promise<void>) | undefined;
 }
 
 export function TaskEditor({
@@ -62,11 +96,13 @@ export function TaskEditor({
 	onUpdateTask,
 	onTransitionTask,
 	onSoftDeleteTask,
+	onRefresh,
 }: TaskEditorProps) {
 	const { lang, t } = useI18n();
 
 	const [title, setTitle] = useState("");
 	const [notes, setNotes] = useState("");
+	const [selectedStatus, setSelectedStatus] = useState<TaskStatus>("Active");
 	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
 	const [alertLevel, setAlertLevel] = useState<AlertLevel>("Silent");
 	const [scheduled, setScheduled] = useState<PlainDate | "">("");
@@ -76,9 +112,6 @@ export function TaskEditor({
 	);
 	const [followUpAt, setFollowUpAt] = useState<IsoUtc | "">("");
 
-	// Transition controls
-	const [targetStatus, setTargetStatus] = useState<TaskStatus>("Active");
-	const [transFollowUpAt, setTransFollowUpAt] = useState<IsoUtc | "">("");
 	const [seriesAction, setSeriesAction] = useState<SeriesEndAction>("advance_next");
 	const [supersedeSuccessor, setSupersedeSuccessor] = useState(false);
 
@@ -92,14 +125,8 @@ export function TaskEditor({
 
 	const taskId = task?.id ?? null;
 	const taskVersion = task?.version ?? 0;
+	const taskStatus = task?.lifecycle.status ?? null;
 	const prevTaskIdRef = useRef<TaskId | null>(null);
-
-	const allowedTargets = useMemo(() => {
-		if (task === null) {
-			return [] as readonly TaskStatus[];
-		}
-		return ALLOWED_TRANSITIONS[task.lifecycle.status];
-	}, [task]);
 
 	const hasOpenRecurringSuccessor = useMemo(() => {
 		if (task === null || task.recurrenceRuleId === null) {
@@ -117,10 +144,12 @@ export function TaskEditor({
 
 	useEffect(() => {
 		if (task === null) {
+			prevTaskIdRef.current = null;
 			return;
 		}
 		setTitle(task.title);
 		setNotes(task.notes);
+		setSelectedStatus(toDisplayStatus(task.lifecycle.status));
 		setAreaId(task.areaId ?? DEFAULT_AREA_ID);
 		setAlertLevel(task.alertLevel);
 		setScheduled(task.scheduled ?? "");
@@ -130,11 +159,6 @@ export function TaskEditor({
 			task.lifecycle.status === "Waiting" ? (task.lifecycle.followUpAt ?? "") : "",
 		);
 
-		const targets = ALLOWED_TRANSITIONS[task.lifecycle.status];
-		setTargetStatus(targets[0] ?? "Active");
-		setTransFollowUpAt(
-			task.lifecycle.status === "Waiting" ? (task.lifecycle.followUpAt ?? "") : "",
-		);
 		setSeriesAction("advance_next");
 		setSupersedeSuccessor(hasOpenRecurringSuccessor);
 		setConfirmDelete(false);
@@ -144,7 +168,7 @@ export function TaskEditor({
 			setSavedMessage(null);
 			prevTaskIdRef.current = taskId;
 		}
-	}, [taskId, taskVersion]);
+	}, [taskId, taskVersion, taskStatus]);
 
 	if (task === null) {
 		return null;
@@ -154,108 +178,180 @@ export function TaskEditor({
 		task.projectId !== null ? (projects.find((p) => p.id === task.projectId) ?? null) : null;
 	const availability = computeAvailability(task, currentProject, [], clock.localDate);
 	const isConflictCopy = task.conflictOf !== null;
-	const isTerminal =
-		task.lifecycle.status === "Done" ||
-		task.lifecycle.status === "Skipped" ||
-		task.lifecycle.status === "Dropped";
-	const isReadOnly = task.deletedAt !== null || isTerminal;
+	const isTerminal = isTerminalLifecycleStatus(task.lifecycle.status);
+	const currentDisplayStatus = toDisplayStatus(task.lifecycle.status);
+	const isReopeningToActive = isTerminal && selectedStatus === "Active";
+	const isFormReadOnly = task.deletedAt !== null || (isTerminal && !isReopeningToActive);
+	const isStatusSelectDisabled = task.deletedAt !== null || busy;
 	const isProjectBound = task.projectId !== null;
 	const displayedAreaId: AreaId = isProjectBound
 		? (currentProject?.areaId ?? DEFAULT_AREA_ID)
 		: areaId;
 	const needsSeriesAction = isRecurringSeriesEndingCheckNeeded(task);
-	const isReopenTransition = isTerminal && targetStatus === "Active";
+	const showSchedulingFields = selectedStatus === "Active" || selectedStatus === "Someday";
+	const showWarningLeadField = showSchedulingFields && deadline.kind !== "none";
+	const showWaitingFollowUpField = selectedStatus === "Waiting";
 
 	async function handleSave(e: FormEvent): Promise<void> {
 		e.preventDefault();
-		if (task === null || isReadOnly) return;
+		if (task === null || isFormReadOnly) return;
+
 		const trimmedTitle = title.trim();
 		if (trimmedTitle.length === 0) {
 			setError(t.taskEditor.titleRequired);
 			return;
 		}
-		const leadRes = parseOptionalPositiveIntField(warningLeadDays, 0, t.taskEditor.warningLeadLabel, {
-			mustBeInt: t.settings.errors.mustBeInt,
-			minValue: t.settings.errors.minValue,
-		});
-		if (!leadRes.ok) {
-			setError(leadRes.error);
-			return;
+
+		let parsedDeadline: AnchoredDeadline | null = task.hardDeadline;
+		let parsedLead: number | null = task.warningLeadDays;
+		if (showSchedulingFields) {
+			const dlRes = parseDeadlineDraft(deadline, {
+				dateRequired: t.deadline.dateRequiredError,
+				instantRequired: t.deadline.instantRequiredError,
+			});
+			if (!dlRes.ok) {
+				setError(dlRes.error);
+				return;
+			}
+			parsedDeadline = dlRes.value;
+
+			if (deadline.kind !== "none") {
+				const leadRes = parseOptionalPositiveIntField(
+					warningLeadDays,
+					0,
+					t.taskEditor.warningLeadLabel,
+					{
+						mustBeInt: t.settings.errors.mustBeInt,
+						minValue: t.settings.errors.minValue,
+					},
+				);
+				if (!leadRes.ok) {
+					setError(leadRes.error);
+					return;
+				}
+				parsedLead = leadRes.value;
+			} else {
+				parsedLead = null;
+			}
 		}
-		const dlRes = parseDeadlineDraft(deadline, {
-			dateRequired: t.deadline.dateRequiredError,
-			instantRequired: t.deadline.instantRequiredError,
-		});
-		if (!dlRes.ok) {
-			setError(dlRes.error);
-			return;
-		}
+
+		const nextScheduled = scheduled === "" ? null : scheduled;
+		const nextFollowUpAt = followUpAt === "" ? null : followUpAt;
+
+		const statusChanged = selectedStatus !== task.lifecycle.status;
+		const titleChanged = trimmedTitle !== task.title;
+		const notesChanged = notes !== task.notes;
+		const areaChanged = !isProjectBound && areaId !== (task.areaId ?? DEFAULT_AREA_ID);
+		const alertChanged = alertLevel !== task.alertLevel;
+		const scheduledChanged = showSchedulingFields && nextScheduled !== task.scheduled;
+		const deadlineChanged = showSchedulingFields && !deadlinesEqual(parsedDeadline, task.hardDeadline);
+		const leadChanged =
+			showSchedulingFields &&
+			((deadline.kind !== "none" && parsedLead !== task.warningLeadDays) ||
+				(deadline.kind === "none" && task.hardDeadline !== null && task.warningLeadDays !== null));
+		const followUpChanged =
+			!statusChanged &&
+			selectedStatus === "Waiting" &&
+			nextFollowUpAt !== (task.lifecycle.status === "Waiting" ? task.lifecycle.followUpAt : null);
+
+		const hasFieldChanges =
+			titleChanged ||
+			notesChanged ||
+			areaChanged ||
+			alertChanged ||
+			scheduledChanged ||
+			deadlineChanged ||
+			leadChanged ||
+			followUpChanged;
 
 		setError(null);
 		setSavedMessage(null);
 		setBusy(true);
+		let didMutate = false;
 		try {
-			const payload: TriageTaskPayload = {
-				expectedVersion: task.version,
-				title: trimmedTitle,
-				notes,
-				...(!isProjectBound ? { areaId } : {}),
-				alertLevel,
-				scheduled: scheduled === "" ? null : scheduled,
-				hardDeadline: dlRes.value,
-				warningLeadDays: leadRes.value,
-				...(task.lifecycle.status === "Waiting"
-					? {
-							followUpAt: followUpAt === "" ? null : followUpAt,
-						}
-					: {}),
-			};
-			await onUpdateTask(task.id, payload);
+			let currentTask: Task = task;
+
+			if (statusChanged) {
+				const allowedDirect = ALLOWED_TRANSITIONS[task.lifecycle.status].includes(selectedStatus);
+				const steps: readonly TaskStatus[] = allowedDirect
+					? [selectedStatus]
+					: ["Active", selectedStatus];
+
+				for (let i = 0; i < steps.length; i += 1) {
+					const stepTarget = steps[i]!;
+					const hasMoreWork = i < steps.length - 1 || hasFieldChanges;
+					const transitionPayload: TransitionTaskPayload = {
+						targetStatus: stepTarget,
+						expectedVersion: currentTask.version,
+						...(stepTarget === "Waiting"
+							? {
+									waitingOn: DEFAULT_WAITING_ON,
+									followUpAt: nextFollowUpAt,
+								}
+							: {}),
+						...(stepTarget === "Dropped"
+							? {
+									dropReason: "cancelled",
+									...(needsSeriesAction ? { seriesAction } : {}),
+								}
+							: {}),
+						...(isTerminal &&
+						stepTarget === "Active" &&
+						task.recurrenceRuleId !== null &&
+						supersedeSuccessor
+							? { supersedeOpenSuccessor: true }
+							: {}),
+					};
+					const transitioned = await onTransitionTask(
+						task.id,
+						transitionPayload,
+						hasMoreWork ? { skipRefresh: true } : undefined,
+					);
+					didMutate = true;
+					if (transitioned !== undefined) {
+						currentTask = transitioned;
+					}
+				}
+			}
+
+			if (!statusChanged || hasFieldChanges) {
+				const updatePayload: TriageTaskPayload = {
+					expectedVersion: currentTask.version,
+					title: trimmedTitle,
+					notes,
+					...(!isProjectBound ? { areaId } : {}),
+					alertLevel,
+					...(showSchedulingFields
+						? {
+								scheduled: nextScheduled,
+								hardDeadline: parsedDeadline,
+								warningLeadDays: parsedLead,
+							}
+						: {}),
+					...(!statusChanged && selectedStatus === "Waiting"
+						? {
+								followUpAt: nextFollowUpAt,
+							}
+						: {}),
+				};
+				await onUpdateTask(task.id, updatePayload);
+				didMutate = true;
+			}
+
 			setSavedMessage(t.taskEditor.savedNotice);
 		} catch (err) {
 			if (err instanceof TaskConflictError) {
 				onClose();
 				return;
+			}
+			if (didMutate && onRefresh !== undefined) {
+				try {
+					await onRefresh();
+				} catch {
+					// Preserve primary mutation error message below.
+				}
 			}
 			setError(err instanceof Error ? err.message : "Failed to update task.");
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	async function handleTransition(e: FormEvent): Promise<void> {
-		e.preventDefault();
-		if (task === null || task.deletedAt !== null) return;
-		setError(null);
-		setSavedMessage(null);
-		setBusy(true);
-		try {
-			await onTransitionTask(task.id, {
-				targetStatus,
-				expectedVersion: task.version,
-				...(targetStatus === "Waiting"
-					? {
-							waitingOn: DEFAULT_WAITING_ON,
-							followUpAt: transFollowUpAt === "" ? null : transFollowUpAt,
-						}
-					: {}),
-				...(targetStatus === "Dropped"
-					? {
-							dropReason: "cancelled",
-							...(needsSeriesAction ? { seriesAction } : {}),
-						}
-					: {}),
-				...(isReopenTransition && task.recurrenceRuleId !== null && supersedeSuccessor
-					? { supersedeOpenSuccessor: true }
-					: {}),
-			});
-			setSavedMessage(t.taskEditor.savedNotice);
-		} catch (err) {
-			if (err instanceof TaskConflictError) {
-				onClose();
-				return;
-			}
-			setError(err instanceof Error ? err.message : "Transition failed.");
 		} finally {
 			setBusy(false);
 		}
@@ -321,7 +417,7 @@ export function TaskEditor({
 						<span className="badge badge-neutral">
 							{t.taskEditor.statusLabel}: {t.taskStatus[task.lifecycle.status]}
 						</span>
-						{availability !== null ? (
+						{availability !== null && availability !== "Ready" ? (
 							<span className={`badge badge-avail-${availability.toLowerCase()}`}>
 								{t.taskEditor.availabilityLabel}: {t.availability[availability]}
 							</span>
@@ -370,7 +466,7 @@ export function TaskEditor({
 					<div className="alert-inline alert-warn">{t.taskEditor.conflictNotice}</div>
 				) : null}
 
-				{!isConflictCopy && isReadOnly ? (
+				{!isConflictCopy && isFormReadOnly ? (
 					<div className="readonly-banner" role="status" data-testid="task-editor-readonly-notice">
 						{t.taskEditor.readonlyNotice}
 					</div>
@@ -397,7 +493,7 @@ export function TaskEditor({
 								<input
 									id="te-title"
 									type="text"
-									disabled={isReadOnly || busy}
+									disabled={isFormReadOnly || busy}
 									value={title}
 									onChange={(e) => setTitle(e.target.value)}
 								/>
@@ -410,10 +506,56 @@ export function TaskEditor({
 								<textarea
 									id="te-notes"
 									rows={2}
-									disabled={isReadOnly || busy}
+									disabled={isFormReadOnly || busy}
 									value={notes}
 									onChange={(e) => setNotes(e.target.value)}
 								/>
+							</div>
+
+							<div>
+								<label htmlFor="te-status" className="field-label">
+									{t.taskEditor.statusFieldLabel}
+								</label>
+								<select
+									id="te-status"
+									data-testid="task-editor-status"
+									disabled={isStatusSelectDisabled}
+									value={selectedStatus}
+									onChange={(e) => setSelectedStatus(e.target.value as TaskStatus)}
+								>
+									{task.lifecycle.status === "Inbox" ? (
+										<option value="Inbox">{t.taskStatus.Inbox}</option>
+									) : null}
+									<option value="Active">{t.taskStatus.Active}</option>
+									<option value="Someday" disabled={isTerminal && currentDisplayStatus !== "Someday"}>
+										{t.taskStatus.Someday}
+									</option>
+									<option value="Waiting" disabled={isTerminal && currentDisplayStatus !== "Waiting"}>
+										{t.taskStatus.Waiting}
+									</option>
+									<option value="Done" disabled={isTerminal && currentDisplayStatus !== "Done"}>
+										{t.taskStatus.Done}
+									</option>
+									<option value="Dropped" disabled={isTerminal && currentDisplayStatus !== "Dropped"}>
+										{t.taskStatus.Dropped}
+									</option>
+								</select>
+							</div>
+
+							<div>
+								<label htmlFor="te-alert" className="field-label">
+									{t.taskEditor.alertLevelLabel}
+								</label>
+								<select
+									id="te-alert"
+									disabled={isFormReadOnly || busy}
+									value={alertLevel}
+									onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
+								>
+									<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
+									<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
+									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
+								</select>
 							</div>
 
 							<div className="span-2">
@@ -429,7 +571,7 @@ export function TaskEditor({
 								<AreaRadioGroup
 									name="te-area"
 									value={displayedAreaId}
-									disabled={isReadOnly || busy || isProjectBound}
+									disabled={isFormReadOnly || busy || isProjectBound}
 									ariaLabel={t.taskEditor.areaLabel}
 									testIdPrefix="te-area"
 									onChange={(next) => {
@@ -438,37 +580,51 @@ export function TaskEditor({
 								/>
 							</div>
 
-							<div>
-								<label htmlFor="te-alert" className="field-label">
-									{t.taskEditor.alertLevelLabel}
-								</label>
-								<select
-									id="te-alert"
-									disabled={isReadOnly || busy}
-									value={alertLevel}
-									onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
-								>
-									<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-									<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
-								</select>
-							</div>
+							{showSchedulingFields ? (
+								<>
+									<div>
+										<label htmlFor="te-scheduled" className="field-label">
+											{t.taskEditor.scheduledLabel}
+										</label>
+										<DatePicker
+											id="te-scheduled"
+											value={scheduled}
+											referenceDate={clock.localDate}
+											ariaLabel={t.taskEditor.scheduledLabel}
+											disabled={isFormReadOnly || busy}
+											onChange={setScheduled}
+										/>
+									</div>
 
-							<div>
-								<label htmlFor="te-scheduled" className="field-label">
-									{t.taskEditor.scheduledLabel}
-								</label>
-								<DatePicker
-									id="te-scheduled"
-									value={scheduled}
-									referenceDate={clock.localDate}
-									ariaLabel={t.taskEditor.scheduledLabel}
-									disabled={isReadOnly || busy}
-									onChange={setScheduled}
-								/>
-							</div>
+									{showWarningLeadField ? (
+										<div>
+											<label htmlFor="te-lead" className="field-label">
+												{t.taskEditor.warningLeadLabel}
+											</label>
+											<input
+												id="te-lead"
+												type="number"
+												min={0}
+												disabled={isFormReadOnly || busy}
+												value={warningLeadDays}
+												onChange={(e) => setWarningLeadDays(e.target.value)}
+											/>
+										</div>
+									) : null}
 
-							{task.lifecycle.status === "Waiting" ? (
+									<div className="span-2">
+										<DeadlineEditor
+											idPrefix="te-dl"
+											value={deadline}
+											referenceDate={clock.localDate}
+											disabled={isFormReadOnly || busy}
+											onChange={setDeadline}
+										/>
+									</div>
+								</>
+							) : null}
+
+							{showWaitingFollowUpField ? (
 								<div className="span-2">
 									<label htmlFor="te-follow-up" className="field-label">
 										{t.taskEditor.followUpAtLabel}
@@ -479,41 +635,48 @@ export function TaskEditor({
 										tz={DEFAULT_BEIJING_TZ}
 										referenceDate={clock.localDate}
 										ariaLabel={t.taskEditor.followUpAtLabel}
-										disabled={isReadOnly || busy}
+										disabled={isFormReadOnly || busy}
 										onChange={setFollowUpAt}
 									/>
 								</div>
 							) : null}
 
-							<div>
-								<label htmlFor="te-lead" className="field-label">
-									{t.taskEditor.warningLeadLabel}
-								</label>
-								<input
-									id="te-lead"
-									type="number"
-									min={0}
-									disabled={isReadOnly || busy}
-									value={warningLeadDays}
-									onChange={(e) => setWarningLeadDays(e.target.value)}
-								/>
-							</div>
+							{selectedStatus === "Dropped" && selectedStatus !== task.lifecycle.status && needsSeriesAction ? (
+								<div className="span-2">
+									<label htmlFor="te-series-action" className="field-label">
+										{t.taskEditor.seriesAction}
+									</label>
+									<select
+										id="te-series-action"
+										disabled={isStatusSelectDisabled}
+										value={seriesAction}
+										onChange={(e) => setSeriesAction(e.target.value as SeriesEndAction)}
+									>
+										<option value="advance_next">{t.seriesAction.advance_next}</option>
+										<option value="end_series">{t.seriesAction.end_series}</option>
+									</select>
+								</div>
+							) : null}
 
-							<div className="span-2">
-								<DeadlineEditor
-									idPrefix="te-dl"
-									value={deadline}
-									referenceDate={clock.localDate}
-									disabled={isReadOnly || busy}
-									onChange={setDeadline}
-								/>
-							</div>
+							{isReopeningToActive && task.recurrenceRuleId !== null && hasOpenRecurringSuccessor ? (
+								<div className="span-2">
+									<label className="checkbox-label">
+										<input
+											type="checkbox"
+											checked={supersedeSuccessor}
+											disabled={busy}
+											onChange={(e) => setSupersedeSuccessor(e.target.checked)}
+										/>
+										<span>{t.taskEditor.supersedeSuccessor}</span>
+									</label>
+								</div>
+							) : null}
 
 							<div className="span-2 btn-row-end">
 								<button
 									type="submit"
 									className="btn btn-primary"
-									disabled={isReadOnly || busy}
+									disabled={isFormReadOnly || busy}
 									data-testid="task-editor-save"
 								>
 									{busy ? t.taskEditor.saving : t.taskEditor.saveChanges}
@@ -521,91 +684,8 @@ export function TaskEditor({
 							</div>
 						</form>
 
-						{/* Lifecycle Transition */}
-						<form
-							onSubmit={(e) => void handleTransition(e)}
-							className="inline-editor stack-md"
-							data-testid="task-editor-transition-form"
-						>
-							<h3>{t.taskEditor.transitionsHeading}</h3>
-							<div className="detail-grid">
-								<div>
-									<label htmlFor="te-trans-target" className="field-label">
-										{t.taskEditor.transitionTo}
-									</label>
-									<select
-										id="te-trans-target"
-										disabled={task.deletedAt !== null || busy}
-										value={targetStatus}
-										onChange={(e) => setTargetStatus(e.target.value as TaskStatus)}
-									>
-										{allowedTargets.map((st) => (
-											<option key={st} value={st}>
-												{t.taskStatus[st]}
-											</option>
-										))}
-									</select>
-								</div>
-
-								{targetStatus === "Waiting" ? (
-									<div className="span-2">
-										<label htmlFor="te-trans-followup" className="field-label">
-											{t.taskEditor.followUpAtLabel}
-										</label>
-										<DateTimePicker
-											id="te-trans-followup"
-											value={transFollowUpAt}
-											tz={DEFAULT_BEIJING_TZ}
-											referenceDate={clock.localDate}
-											ariaLabel={t.taskEditor.followUpAtLabel}
-											disabled={task.deletedAt !== null || busy}
-											onChange={setTransFollowUpAt}
-										/>
-									</div>
-								) : null}
-
-								{targetStatus === "Dropped" && needsSeriesAction ? (
-									<div>
-										<label htmlFor="te-trans-series" className="field-label">
-											{t.taskEditor.seriesAction}
-										</label>
-										<select
-											id="te-trans-series"
-											disabled={task.deletedAt !== null || busy}
-											value={seriesAction}
-											onChange={(e) => setSeriesAction(e.target.value as SeriesEndAction)}
-										>
-											<option value="advance_next">{t.seriesAction.advance_next}</option>
-											<option value="end_series">{t.seriesAction.end_series}</option>
-										</select>
-									</div>
-								) : null}
-							</div>
-
-							{isReopenTransition && task.recurrenceRuleId !== null && hasOpenRecurringSuccessor ? (
-								<label className="checkbox-label">
-									<input
-										type="checkbox"
-										checked={supersedeSuccessor}
-										onChange={(e) => setSupersedeSuccessor(e.target.checked)}
-									/>
-									<span>{t.taskEditor.supersedeSuccessor}</span>
-								</label>
-							) : null}
-
-							<div className="btn-row-end">
-								<button
-									type="submit"
-									className="btn btn-ghost btn-sm"
-									disabled={task.deletedAt !== null || busy}
-								>
-									{t.taskEditor.applyTransition}
-								</button>
-							</div>
-						</form>
-
 						{/* Soft Delete */}
-						<div className="btn-row-between" data-testid="task-editor-delete-zone">
+						<div className="btn-row-between divider-top" data-testid="task-editor-delete-zone">
 							{!confirmDelete ? (
 								<button
 									type="button"

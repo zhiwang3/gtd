@@ -190,11 +190,13 @@ try {
 	await page.goto(webUrl, { waitUntil: "domcontentloaded" });
 	await page.waitForSelector('main[data-ready="today"]');
 
-	// Assert default zh language, zero native date/time inputs, hidden timezone, hidden InProgress section, and seeded 4 fixed areas
+	// Assert default zh language, zero native date/time inputs, hidden timezone, hidden InProgress/Ready, and seeded 4 fixed areas
 	assert.equal(await page.evaluate(() => document.documentElement.lang), "zh-CN");
 	assert.equal(await page.locator('input[type="date"], input[type="datetime-local"], input[type="time"]').count(), 0);
 	assert.equal(await page.locator('[data-testid="today-inprogress-section"]').count(), 0);
-	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "5项目");
+	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "1新建任务");
+	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "5浏览");
+	assert.equal(await page.locator('[data-testid="open-quick-capture-btn"]').textContent(), "快速新建 (c)");
 	const headerText = await page.locator("header").textContent();
 	assert.ok(headerText && !headerText.includes(daemonTz) && !headerText.includes("Asia/Shanghai"), `Header must hide timezone, got: ${headerText}`);
 
@@ -241,67 +243,82 @@ try {
 	await page.click('[data-testid="settings-form"] button[type="submit"]');
 	await page.waitForSelector('text="设置已保存。"');
 
-	// 3. Switch to Inbox ('1'): verify title "收集箱", no batch form, no triage button, no edit button
+	// 3. Switch to New Task ('1'): verify title "新建任务", 3 creation tabs, no Recycle Bin, no batch/triage/edit buttons
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
-	assert.equal(await page.locator('[data-testid="inbox-view"] h2').textContent(), "收集箱");
+	assert.equal(await page.locator('[data-testid="inbox-view"] h2').textContent(), "新建任务");
 	await page.waitForSelector('text="Live Alpha"');
 	await page.waitForSelector('text="Live Beta"');
+	assert.equal(await page.locator('[data-testid="inbox-recycle-bin"]').count(), 0);
 	assert.equal(await page.locator('[data-testid="inbox-batch-form"]').count(), 0);
 	assert.equal(await page.locator('[data-testid^="edit-task-"]').count(), 0);
 	assert.equal(await page.locator('button:has-text("整理...")').count(), 0);
+	assert.equal(await page.locator('[data-testid^="new-task-mode-"]').count(), 3);
 
-	// Soft-delete Inbox Isolation Probe in TaskEditor -> recall from Trash back to Inbox
+	// Soft-delete Inbox Isolation Probe in TaskEditor -> recall from Browse Trash back to New Task
 	const probeCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Inbox Isolation Probe" });
 	await probeCard.click();
 	const taskEditor = page.locator('[data-testid="task-editor-modal"]');
 	await taskEditor.waitFor({ state: "visible" });
+	assert.equal(await taskEditor.locator('[data-testid="task-editor-transition-form"]').count(), 0);
+	assert.equal(await taskEditor.locator('#te-status option[value="InProgress"], #te-status option[value="Skipped"]').count(), 0);
+	// Inbox status hides scheduled, deadline, leadDays, followUp
+	assert.equal(await taskEditor.locator("#te-scheduled, #te-dl-kind, #te-lead, #te-follow-up").count(), 0);
 	await taskEditor.locator('button:has-text("删除任务")').click();
 	await taskEditor.locator('[data-testid="task-editor-confirm-delete"]').click();
 	await taskEditor.waitFor({ state: "detached" });
 	await probeCard.waitFor({ state: "detached" });
 
-	await page.click('[data-testid="inbox-recycle-bin-toggle"]');
-	const trashBody = page.locator('[data-testid="inbox-recycle-bin-body"]');
+	await page.keyboard.press("5");
+	await page.waitForSelector('main[data-ready="projects"]');
+	await page.click('[data-testid="browse-subtab-trash"]');
+	const trashBody = page.locator('[data-testid="browse-trash-panel"]');
 	await trashBody.waitFor({ state: "visible" });
 	const trashProbeRow = trashBody.locator('[data-testid^="trash-task-"]', { hasText: "Inbox Isolation Probe" });
 	await trashProbeRow.waitFor({ state: "visible" });
 	await trashProbeRow.locator('[data-testid^="recall-task-"]').click();
+	await trashProbeRow.waitFor({ state: "detached" });
+
+	// Clean up probe back in New Task ('1') by abandoning via unified Status selector + Save
+	await page.keyboard.press("1");
+	await page.waitForSelector('main[data-ready="inbox"]');
 	await probeCard.waitFor({ state: "visible" });
-	// Clean up probe by abandoning it via TaskEditor (verifying no dropReason select exists)
 	await probeCard.click();
 	await taskEditor.waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator("#te-trans-drop-reason").count(), 0);
-	await taskEditor.locator("#te-trans-target").selectOption("Dropped");
-	assert.equal(await taskEditor.locator("#te-trans-drop-reason").count(), 0);
-	await taskEditor.locator('[data-testid="task-editor-transition-form"] button[type="submit"]').click();
+	await taskEditor.locator("#te-status").selectOption("Dropped");
+	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 	await probeCard.waitFor({ state: "detached" });
 
-	// Click Live Alpha bar -> open TaskEditor -> verify InProgress omitted -> set scheduled = todayLocal -> Save -> Close -> 转为活跃
+	// Click Live Alpha bar -> switch status to Active -> verify conditional Start Date & Hard Deadline appear (leadDays hidden until deadline set) -> single atomic Save
 	const alphaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Alpha" });
 	await alphaCard.click();
 	await taskEditor.waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator('[data-testid="task-editor-add-today"], #te-project, #te-priority, #te-tags, #te-defer').count(), 0);
-	assert.equal(await taskEditor.locator('#te-trans-target option[value="InProgress"]').count(), 0);
+	await taskEditor.locator("#te-status").selectOption("Active");
+	await taskEditor.locator("#te-scheduled").waitFor({ state: "visible" });
+	assert.equal(await taskEditor.locator("#te-lead").count(), 0);
+	await taskEditor.locator("#te-dl-kind").selectOption("date");
+	await taskEditor.locator("#te-lead").waitFor({ state: "visible" });
+	await taskEditor.locator("#te-dl-kind").selectOption("none");
+	assert.equal(await taskEditor.locator("#te-lead").count(), 0);
 	await pickCalendarDate(page, "#te-scheduled", todayLocal);
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.locator('text="任务修改已保存。"').waitFor({ state: "visible" });
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
-	await alphaCard.locator('button:has-text("转为活跃")').click();
 	await alphaCard.waitFor({ state: "detached" });
 
-	// Click Live Beta bar -> open TaskEditor -> set scheduled = todayLocal -> Save -> Transition to Active in TaskEditor
+	// Click Live Beta bar -> switch status to Active + set scheduled = todayLocal -> single atomic Save
 	const betaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Beta" });
 	await betaCard.click();
 	await taskEditor.waitFor({ state: "visible" });
+	await taskEditor.locator("#te-status").selectOption("Active");
 	await pickCalendarDate(page, "#te-scheduled", todayLocal);
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.locator('text="任务修改已保存。"').waitFor({ state: "visible" });
-	await taskEditor.locator("#te-trans-target").selectOption("Active");
-	await taskEditor.locator('[data-testid="task-editor-transition-form"] button[type="submit"]').click();
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 	await betaCard.waitFor({ state: "detached" });
@@ -338,7 +355,7 @@ try {
 		targetStatus: "Active",
 	});
 
-	// 4. Today ('2'): verify "到期" section shows dueKinds, pull Alpha, Beta, Gamma -> triggers Soft WIP 3 / 2
+	// 4. Today ('2'): verify "到期" section shows "开始到期", hidden Ready, pull Alpha, Beta, Gamma -> triggers Soft WIP 3 / 2, and Focus sync
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	assert.equal(await page.locator('[data-testid="today-inprogress-section"]').count(), 0);
@@ -347,7 +364,7 @@ try {
 
 	const dueSection = page.locator('[data-testid="today-scheduled-section"]');
 	assert.ok((await dueSection.locator("h3").textContent())?.startsWith("到期"));
-	await dueSection.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Live Alpha" }).locator('[data-testid^="due-kind-badge-"]').filter({ hasText: "计划到期" }).waitFor({ state: "visible" });
+	await dueSection.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Live Alpha" }).locator('[data-testid^="due-kind-badge-"]').filter({ hasText: "开始到期" }).waitFor({ state: "visible" });
 	await dueSection.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Today Hard Deadline Candidate" }).locator('[data-testid^="due-kind-badge-"]').filter({ hasText: "硬截止到期" }).waitFor({ state: "visible" });
 
 	for (const title of ["Live Alpha", "Live Beta", "Live Gamma"]) {
@@ -358,6 +375,18 @@ try {
 	const wipBanner = await page.waitForSelector('[data-testid="wip-warning-banner"]');
 	const wipBannerText = await wipBanner.textContent();
 	assert.ok(wipBannerText && wipBannerText.includes("3 / 2"), `Expected WIP 3 / 2 in banner, got: ${wipBannerText}`);
+	const todayMainInitial = await page.locator("main").textContent();
+	assert.ok(todayMainInitial && !/就绪|Ready|计划/.test(todayMainInitial), `Today must hide Ready and 计划, got: ${todayMainInitial}`);
+
+	// Test header Focus auto-filtering in TodayView
+	await page.selectOption(".header-select", "area-work");
+	await page.locator('[data-testid="today-item-' + (await (async () => {
+		const snap = await daemonHttpJson(portInfo, "GET", "/snapshot");
+		return snap.data.tasks.find((t) => t.title === "Live Alpha").id;
+	})()) + '"]').waitFor({ state: "detached" });
+	await page.locator('[data-testid="today-committed-section"]', { hasText: "Live Gamma" }).waitFor({ state: "visible" });
+	await page.selectOption(".header-select", "");
+	await page.locator('[data-testid="today-committed-section"]', { hasText: "Live Alpha" }).waitFor({ state: "visible" });
 
 	// Click Live Alpha bar in Today -> edit notes in TaskEditor
 	const alphaTodayRow = page.locator('[data-testid^="today-item-"]', { hasText: "Live Alpha" });
@@ -423,7 +452,7 @@ try {
 
 	// 5a) Scheduled overdue -> batch Add to Today
 	const overdueSchedRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Expense Report" });
-	await overdueSchedRow.locator('[data-testid^="overdue-kind-badge-"]').filter({ hasText: "计划日期逾期" }).waitFor({ state: "visible" });
+	await overdueSchedRow.locator('[data-testid^="overdue-kind-badge-"]').filter({ hasText: "开始日期逾期" }).waitFor({ state: "visible" });
 	await overdueSchedRow.locator('input[type="checkbox"]').check();
 	await page.selectOption("#overdue-action-kind", "reschedule");
 	await page.selectOption("#overdue-resched-mode", "today");
@@ -459,67 +488,117 @@ try {
 		"Overdue waitingFollowUp Add to Today activates Waiting->Active",
 	);
 
-	// 6. Projects ('5'): verify no DAG, no internalTargetDate, Recurrence toggle & delete, Project soft-delete
-	await page.keyboard.press("5");
-	await page.waitForSelector('main[data-ready="projects"]');
-	assert.equal(await page.locator('[data-testid="dag-section"], [data-testid="add-dependency-form"], #proj-target').count(), 0);
-	assert.equal(await page.locator('[data-testid^="edit-project-"], [data-testid^="edit-task-"]').count(), 0);
+	// 6. Create Project & Recurrence in New Task ('1'), then manage in Browse ('5') + RecurrenceEditor
+	await page.keyboard.press("1");
+	await page.waitForSelector('main[data-ready="inbox"]');
+
+	// 6a) Create Recurrence Rules in New Task -> New Recurrence mode
+	await page.click('[data-testid="new-task-mode-recurrence"]');
+	await page.waitForSelector('[data-testid="create-recurrence-form"]');
 	assert.equal(await page.locator("#rec-alert").inputValue(), "Silent");
 	assert.equal(await page.locator('#rec-anchor-field option[value="deferUntil"]').count(), 0);
 
 	await page.fill("#rec-title", "Daily Filter Check");
+	await page.fill("#rec-notes", "Filter check routine");
 	await page.selectOption("#rec-mode", "StrictCalendar");
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
 	await page.fill("#rec-every", "1");
 	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
+	await page.locator('text="重复任务系列已创建。"').waitFor({ state: "visible" });
 
-	const recRuleCard = page.locator('[data-testid^="recurrence-rule-"]', { hasText: "Daily Filter Check" });
-	await recRuleCard.waitFor({ state: "visible" });
-	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "活跃" }).waitFor({ state: "visible" });
-	await recRuleCard.locator('[data-testid^="toggle-rule-"]').click();
-	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "非活跃" }).waitFor({ state: "visible" });
-	await recRuleCard.locator('[data-testid^="toggle-rule-"]').click();
-	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "活跃" }).waitFor({ state: "visible" });
-
-	// Create and soft-delete a temporary recurrence rule
 	await page.fill("#rec-title", "Disposable Rule");
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
 	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
-	const dispRuleCard = page.locator('[data-testid^="recurrence-rule-"]', { hasText: "Disposable Rule" });
-	await dispRuleCard.waitFor({ state: "visible" });
-	await dispRuleCard.locator('[data-testid^="delete-rule-"]').click();
-	await dispRuleCard.locator('[data-testid^="confirm-delete-rule-"]').click();
-	await dispRuleCard.waitFor({ state: "detached" });
+	await page.locator('text="重复任务系列已创建。"').waitFor({ state: "visible" });
 
-	const occ1Row = page.locator('[data-testid^="explorer-task-"]', {
-		hasText: "Daily Filter Check",
-	}).filter({ hasText: "#1" });
-	await occ1Row.waitFor({ state: "visible" });
-	await occ1Row.locator('button:has-text("完成")').click();
-
-	const occ2Row = page.locator('[data-testid^="explorer-task-"]', {
-		hasText: "Daily Filter Check",
-	}).filter({ hasText: "#2" });
-	await occ2Row.waitFor({ state: "visible" });
-
-	// Click occ2Row bar -> opens TaskEditor
-	await occ2Row.click();
-	await taskEditor.waitFor({ state: "visible" });
-	await page.keyboard.press("Escape");
-	await taskEditor.waitFor({ state: "detached" });
-
-	// Create Project (no internalTargetDate, area-work radio)
+	// 6b) Create Projects in New Task -> New Project mode
+	await page.click('[data-testid="new-task-mode-project"]');
+	await page.waitForSelector('[data-testid="create-project-form"]');
 	await page.fill("#proj-title", "Buffer Launch");
 	await page.click('[data-testid="proj-create-area-area-work"]');
 	await page.selectOption("#proj-dl-kind", "date");
 	await pickCalendarDate(page, "#proj-dl-date", deadlineDate);
 	await page.click('[data-testid="create-project-form"] button[type="submit"]');
+	await page.locator('text="项目已创建。"').waitFor({ state: "visible" });
 
+	await page.fill("#proj-title", "Disposable Project");
+	await page.click('[data-testid="create-project-form"] button[type="submit"]');
+	await page.locator('text="项目已创建。"').waitFor({ state: "visible" });
+
+	// 6c) Switch to Browse ('5') -> verify 5 sub-tabs, Search & Sort, RecurrenceEditor, Projects, Closed, Trash
+	await page.keyboard.press("5");
+	await page.waitForSelector('main[data-ready="projects"]');
+	assert.equal(await page.locator('[data-testid="dag-section"], [data-testid="add-dependency-form"], #proj-target').count(), 0);
+	assert.equal(await page.locator('[data-testid^="edit-project-"], [data-testid^="edit-task-"]').count(), 0);
+	const browseTextInitial = await page.locator("main").textContent();
+	assert.ok(browseTextInitial && !/就绪|Ready/.test(browseTextInitial), `Browse must hide Ready, got: ${browseTextInitial}`);
+
+	// Recurrences sub-tab: open RecurrenceEditor, toggle active->inactive->active, delete Disposable Rule
+	await page.click('[data-testid="browse-subtab-recurrences"]');
+	const recPanel = page.locator('[data-testid="browse-recurrences-panel"]');
+	await recPanel.waitFor({ state: "visible" });
+	const recRuleCard = recPanel.locator('[data-testid^="recurrence-rule-"]', { hasText: "Daily Filter Check" });
+	await recRuleCard.waitFor({ state: "visible" });
+	await recRuleCard.click();
+	const recEditor = page.locator('[data-testid="recurrence-editor-modal"]');
+	await recEditor.waitFor({ state: "visible" });
+	await recEditor.locator('[data-testid="recurrence-editor-active"]').selectOption("false");
+	await recEditor.locator('[data-testid="recurrence-editor-save"]').click();
+	await recEditor.locator('text="重复规则修改已保存。"').waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await recEditor.waitFor({ state: "detached" });
+	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "非活跃" }).waitFor({ state: "visible" });
+
+	// Verify inactive rule also appears in Closed sub-tab
+	await page.click('[data-testid="browse-subtab-closed"]');
+	await page.locator('[data-testid="browse-closed-panel"] [data-testid^="closed-rule-"]', { hasText: "Daily Filter Check" }).waitFor({ state: "visible" });
+
+	await page.click('[data-testid="browse-subtab-recurrences"]');
+	await recRuleCard.click();
+	await recEditor.waitFor({ state: "visible" });
+	await recEditor.locator('[data-testid="recurrence-editor-active"]').selectOption("true");
+	await recEditor.locator('[data-testid="recurrence-editor-save"]').click();
+	await recEditor.locator('text="重复规则修改已保存。"').waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await recEditor.waitFor({ state: "detached" });
+	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "活跃" }).waitFor({ state: "visible" });
+
+	const dispRuleCard = recPanel.locator('[data-testid^="recurrence-rule-"]', { hasText: "Disposable Rule" });
+	await dispRuleCard.waitFor({ state: "visible" });
+	await dispRuleCard.click();
+	await recEditor.waitFor({ state: "visible" });
+	await recEditor.locator('[data-testid="recurrence-editor-delete"]').click();
+	await recEditor.locator('[data-testid="recurrence-editor-confirm-delete"]').click();
+	await recEditor.waitFor({ state: "detached" });
+	await dispRuleCard.waitFor({ state: "detached" });
+
+	// Tasks sub-tab: search & complete occurrence #1 via TaskEditor -> occurrence #2 generated
+	await page.click('[data-testid="browse-subtab-tasks"]');
+	await page.fill('[data-testid="browse-search-input"]', "Daily Filter Check");
+	const occ1Row = page.locator('[data-testid^="browse-task-"]', {
+		hasText: "Daily Filter Check",
+	}).filter({ hasText: "#1" });
+	await occ1Row.waitFor({ state: "visible" });
+	await occ1Row.click();
+	await taskEditor.waitFor({ state: "visible" });
+	await taskEditor.locator("#te-status").selectOption("Done");
+	await taskEditor.locator('[data-testid="task-editor-save"]').click();
+	await page.keyboard.press("Escape");
+	await taskEditor.waitFor({ state: "detached" });
+
+	const occ2Row = page.locator('[data-testid^="browse-task-"]', {
+		hasText: "Daily Filter Check",
+	}).filter({ hasText: "#2" });
+	await occ2Row.waitFor({ state: "visible" });
+	await page.fill('[data-testid="browse-search-input"]', "");
+
+	// Projects sub-tab: select Buffer Launch, add Launch Task 1, complete via TaskEditor (verify read-only & reopen unlock), rename project, delete Disposable Project
+	await page.click('[data-testid="browse-subtab-projects"]');
+	await page.selectOption('[data-testid="browse-sort-select"]', "name");
 	const projCard = page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch" });
 	await projCard.waitFor({ state: "visible" });
 	await projCard.click();
 
-	// Add task directly under Buffer Launch -> complete it -> verify Completed task stays in project list & is read-only
 	await page.fill('[data-testid="project-new-task-input"]', "Launch Task 1");
 	await page.click('[data-testid="project-new-task-submit"]');
 	const projTaskRow = page.locator('[data-testid^="project-task-"]', { hasText: "Launch Task 1" });
@@ -529,10 +608,13 @@ try {
 	await taskEditor.waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator('[data-testid="te-area-area-work"]').isChecked(), true);
 	assert.equal(await taskEditor.locator('[data-testid="te-area-area-work"]').isDisabled(), true);
-	await taskEditor.locator("#te-trans-target").selectOption("Done");
-	await taskEditor.locator('[data-testid="task-editor-transition-form"] button[type="submit"]').click();
+	await taskEditor.locator("#te-status").selectOption("Done");
+	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.locator('[data-testid="task-editor-readonly-notice"]').waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator("#te-title").isDisabled(), true);
+	// Switching Status selector to Active unlocks title field!
+	await taskEditor.locator("#te-status").selectOption("Active");
+	assert.equal(await taskEditor.locator("#te-title").isDisabled(), false);
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 
@@ -552,9 +634,7 @@ try {
 	await projectEditor.waitFor({ state: "detached" });
 	await page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch v2" }).waitFor({ state: "visible" });
 
-	// Create and soft-delete a disposable project
-	await page.fill("#proj-title", "Disposable Project");
-	await page.click('[data-testid="create-project-form"] button[type="submit"]');
+	// Soft-delete Disposable Project
 	const dispProjCard = page.locator('[data-testid^="project-card-"]', { hasText: "Disposable Project" });
 	await dispProjCard.waitFor({ state: "visible" });
 	await dispProjCard.click();
@@ -669,18 +749,20 @@ try {
 	const ackedRow = alertsAfterAck.data.states.find((s) => s.taskId === critTask.id);
 	assert.ok(ackedRow && ackedRow.ackedAt !== null, "Expected ackedAt persisted in daemon DB");
 
-	// 10. Switch language to English -> assert ZERO 年|月|日 and Round 3 semantic labels
+	// 10. Switch language to English -> assert ZERO 年|月|日, ZERO Ready, and Round 4 semantic labels
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
 	await page.click('[data-testid="lang-btn-en"]');
 	assert.equal(await page.evaluate(() => localStorage.getItem("gtd.lang")), "en");
-	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "5Projects");
+	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "1New Task");
+	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "5Browse");
 
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	const todayMainText = await page.locator("main").textContent();
 	assert.ok(todayMainText && !/[年月日]/.test(todayMainText), `Unexpected CJK date char in Today EN: ${todayMainText}`);
-	assert.ok(todayMainText.includes("Committed for Today") && todayMainText.includes("Due Today"), `Missing Round 3 Today EN headings: ${todayMainText}`);
+	assert.ok(todayMainText && !/\bReady\b|Scheduled/.test(todayMainText), `Unexpected Ready/Scheduled in Today EN: ${todayMainText}`);
+	assert.ok(todayMainText.includes("Committed for Today") && todayMainText.includes("Due Today"), `Missing Today EN headings: ${todayMainText}`);
 
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
@@ -710,7 +792,8 @@ try {
 
 	await page.keyboard.press("5");
 	await page.waitForSelector('main[data-ready="projects"]');
-	await page.locator('[data-testid^="explorer-task-"]', { hasText: "Daily Filter Check" }).filter({ hasText: "occ #2" }).waitFor({ state: "visible" });
+	await page.click('[data-testid="browse-subtab-tasks"]');
+	await page.locator('[data-testid^="browse-task-"]', { hasText: "Daily Filter Check" }).filter({ hasText: "occ #2" }).waitFor({ state: "visible" });
 
 	assert.equal(await page.locator('input[type="date"], input[type="datetime-local"], input[type="time"]').count(), 0);
 	assert.equal(consoleErrors.length, 0, `Console errors detected: ${consoleErrors.join(" | ")} (HTTP: ${http4xx5xx.join(" | ")})`);

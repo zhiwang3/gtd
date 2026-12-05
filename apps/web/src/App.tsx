@@ -14,6 +14,7 @@ import {
 	type SeriesEndAction,
 	type Task,
 	type TaskId,
+	type TaskStatus,
 	type TodayWindow,
 } from "@gtd/domain";
 import { buildActiveAlertEntries, type ActiveAlertEntry } from "./alerts-view.js";
@@ -45,6 +46,7 @@ import { LookaheadView } from "./components/LookaheadView.js";
 import { ProjectEditor } from "./components/ProjectEditor.js";
 import { ProjectsDagView } from "./components/ProjectsDagView.js";
 import { QuickCaptureModal } from "./components/QuickCaptureModal.js";
+import { RecurrenceEditor } from "./components/RecurrenceEditor.js";
 import { ReviewView } from "./components/ReviewView.js";
 import { SettingsView } from "./components/SettingsView.js";
 import { TaskEditor } from "./components/TaskEditor.js";
@@ -87,12 +89,15 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 	const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
 	const [selectedTaskId, setSelectedTaskId] = useState<TaskId | null>(null);
 	const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
+	const [selectedRecurrenceId, setSelectedRecurrenceId] = useState<RecurrenceRuleId | null>(null);
 	const quickCaptureOpenRef = useRef(quickCaptureOpen);
 	quickCaptureOpenRef.current = quickCaptureOpen;
 	const selectedTaskIdRef = useRef(selectedTaskId);
 	selectedTaskIdRef.current = selectedTaskId;
 	const selectedProjectIdRef = useRef(selectedProjectId);
 	selectedProjectIdRef.current = selectedProjectId;
+	const selectedRecurrenceIdRef = useRef(selectedRecurrenceId);
+	selectedRecurrenceIdRef.current = selectedRecurrenceId;
 	const seededAreasAttemptedRef = useRef(false);
 
 	const [health, setHealth] = useState<DaemonHealthSnapshot | null>(null);
@@ -205,7 +210,8 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 			const hasModal =
 				quickCaptureOpenRef.current ||
 				selectedTaskIdRef.current !== null ||
-				selectedProjectIdRef.current !== null;
+				selectedProjectIdRef.current !== null ||
+				selectedRecurrenceIdRef.current !== null;
 			const action = resolveGlobalShortcut(
 				{
 					key: e.key,
@@ -232,6 +238,8 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						setSelectedTaskId(null);
 					} else if (selectedProjectIdRef.current !== null) {
 						setSelectedProjectId(null);
+					} else if (selectedRecurrenceIdRef.current !== null) {
+						setSelectedRecurrenceId(null);
 					}
 					break;
 				case "switch_tab":
@@ -244,10 +252,12 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 	}, [switchTab]);
 
 	const runMutation = useCallback(
-		async <T,>(fn: () => Promise<T>): Promise<T> => {
+		async <T,>(fn: () => Promise<T>, options?: { readonly skipRefresh?: boolean }): Promise<T> => {
 			try {
 				const out = await fn();
-				await loadTabResources(activeTab, true);
+				if (!options?.skipRefresh) {
+					await loadTabResources(activeTab, true);
+				}
 				return out;
 			} catch (err) {
 				if (err instanceof DaemonOfflineError) {
@@ -260,6 +270,31 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 			}
 		},
 		[activeTab, loadTabResources],
+	);
+
+	const handleRemoveFromToday = useCallback(
+		async (taskId: TaskId, expectedVersion: number, currentStatus?: TaskStatus): Promise<void> => {
+			const existingTask = snapshot?.tasks.find((item) => item.id === taskId);
+			const isInProgress =
+				currentStatus === "InProgress" || existingTask?.lifecycle.status === "InProgress";
+			await runMutation(async () => {
+				let freshVersion = expectedVersion;
+				if (isInProgress) {
+					const res = await api.transitionTask(taskId, {
+						targetStatus: "Active",
+						expectedVersion,
+					});
+					if (res.status === "applied") {
+						freshVersion = res.task.version;
+					}
+				}
+				await api.updateTask(taskId, {
+					committedForDate: null,
+					expectedVersion: freshVersion,
+				});
+			});
+		},
+		[api, runMutation, snapshot],
 	);
 
 	const handleTogglePriority = useCallback(
@@ -335,6 +370,17 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 			snapshot.projects.find((item) => item.id === selectedProjectId && item.deletedAt === null) ?? null
 		);
 	}, [selectedProjectId, snapshot]);
+
+	const selectedRecurrence = useMemo(() => {
+		if (selectedRecurrenceId === null || snapshot === null) {
+			return null;
+		}
+		return (
+			snapshot.recurrenceRules.find(
+				(item) => item.id === selectedRecurrenceId && item.deletedAt === null,
+			) ?? null
+		);
+	}, [selectedRecurrenceId, snapshot]);
 
 	async function handleAckAlert(entry: ActiveAlertEntry): Promise<void> {
 		await runMutation(() =>
@@ -594,16 +640,19 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						tasks={snapshot.tasks}
 						projects={snapshot.projects}
 						areas={snapshot.areas}
-						recurrenceRules={snapshot.recurrenceRules}
 						clock={clock}
 						defaultAlertLevel={snapshot.settings.defaultAlertLevel}
+						onCaptureTask={(payload: CaptureTaskPayload) =>
+							runMutation(() => api.captureTask(payload)).then(() => undefined)
+						}
 						onTriageTask={(taskId: TaskId, payload: TriageTaskPayload) =>
 							runMutation(() => api.triageTask(taskId, payload)).then(() => undefined)
 						}
-						onRestoreTask={(taskId: TaskId, payload: RestoreTaskPayload) =>
-							runMutation(() => api.restoreTask(taskId, { restoreToInbox: true, ...payload })).then(
-								() => undefined,
-							)
+						onCreateProject={(payload: CreateProjectPayload) =>
+							runMutation(() => api.createProject(payload)).then(() => undefined)
+						}
+						onCreateRecurrence={(payload: CreateRecurrencePayload) =>
+							runMutation(() => api.createRecurrence(payload)).then(() => undefined)
 						}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
@@ -621,11 +670,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onAddToToday={(taskId: TaskId, expectedVersion: number) =>
 							runMutation(() => api.commitForToday(taskId, { expectedVersion })).then(() => undefined)
 						}
-						onRemoveFromToday={(taskId: TaskId, expectedVersion: number) =>
-							runMutation(() =>
-								api.updateTask(taskId, { committedForDate: null, expectedVersion }),
-							).then(() => undefined)
-						}
+						onRemoveFromToday={handleRemoveFromToday}
 						onBatchOverdueTriage={(items: readonly BatchOverdueTriagePayloadItem[]) =>
 							runMutation(() => api.batchOverdueTriage(items)).then(() => undefined)
 						}
@@ -675,26 +720,16 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						tasks={snapshot.tasks}
 						recurrenceRules={snapshot.recurrenceRules}
 						clock={clock}
-						defaultAlertLevel={snapshot.settings.defaultAlertLevel}
-						onCreateProject={(payload: CreateProjectPayload) =>
-							runMutation(() => api.createProject(payload)).then(() => undefined)
-						}
 						onCreateProjectTask={handleCreateProjectTask}
-						onCreateRecurrence={(payload: CreateRecurrencePayload) =>
-							runMutation(() => api.createRecurrence(payload)).then(() => undefined)
-						}
-						onUpdateRecurrence={(ruleId: RecurrenceRuleId, payload: UpdateRecurrencePayload) =>
-							runMutation(() => api.updateRecurrence(ruleId, payload)).then(() => undefined)
-						}
-						onSoftDeleteRecurrence={(ruleId: RecurrenceRuleId, expectedVersion?: number) =>
-							runMutation(() => api.softDeleteRecurrence(ruleId, expectedVersion)).then(() => undefined)
-						}
-						onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload) =>
-							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
+						onRestoreTask={(taskId: TaskId, payload: RestoreTaskPayload) =>
+							runMutation(() => api.restoreTask(taskId, { restoreToInbox: true, ...payload })).then(
+								() => undefined,
+							)
 						}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
+						onOpenRecurrence={(ruleId) => setSelectedRecurrenceId(ruleId)}
 					/>
 				) : activeTab === "settings" ? (
 					<SettingsView
@@ -726,16 +761,23 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				projects={snapshot?.projects ?? []}
 				clock={clock}
 				onClose={() => setSelectedTaskId(null)}
-				onUpdateTask={(taskId: TaskId, payload: TriageTaskPayload) =>
-					runMutation(() => api.updateTask(taskId, payload)).then(() => undefined)
+				onUpdateTask={(taskId: TaskId, payload: TriageTaskPayload, options) =>
+					runMutation(async () => {
+						const res = await api.updateTask(taskId, payload);
+						return res.status === "applied" ? res.task : undefined;
+					}, options)
 				}
-				onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload) =>
-					runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
+				onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload, options) =>
+					runMutation(async () => {
+						const res = await api.transitionTask(taskId, payload);
+						return res.status === "applied" ? res.task : undefined;
+					}, options)
 				}
 				onSoftDeleteTask={(
 					taskId: TaskId,
 					payload: { readonly expectedVersion?: number; readonly seriesAction?: SeriesEndAction },
 				) => runMutation(() => api.softDeleteTask(taskId, payload)).then(() => undefined)}
+				onRefresh={() => loadTabResources(activeTab, true)}
 			/>
 
 			<ProjectEditor
@@ -752,6 +794,19 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				}
 				onSoftDeleteProject={(projectId: ProjectId, payload?: SoftDeleteProjectPayload) =>
 					runMutation(() => api.softDeleteProject(projectId, payload)).then(() => undefined)
+				}
+			/>
+
+			<RecurrenceEditor
+				rule={selectedRecurrence}
+				projects={snapshot?.projects ?? []}
+				clock={clock}
+				onClose={() => setSelectedRecurrenceId(null)}
+				onUpdateRecurrence={(ruleId: RecurrenceRuleId, payload: UpdateRecurrencePayload) =>
+					runMutation(() => api.updateRecurrence(ruleId, payload)).then(() => undefined)
+				}
+				onSoftDeleteRecurrence={(ruleId: RecurrenceRuleId, expectedVersion?: number) =>
+					runMutation(() => api.softDeleteRecurrence(ruleId, expectedVersion)).then(() => undefined)
 				}
 			/>
 		</div>

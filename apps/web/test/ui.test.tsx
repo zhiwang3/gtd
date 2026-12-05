@@ -373,8 +373,8 @@ describe("Quick Capture hotkeys, defaults, & simplified metadata", () => {
 	});
 });
 
-describe("InboxView simplifications", () => {
-	it("hides batch triage, inline triage button, and edit button; opens TaskEditor on bar click and toggles star on right", async () => {
+describe("New Task (InboxView) simplifications & 3 creation modes", () => {
+	it("hides batch triage, inline triage button, edit button, and Recycle Bin; opens TaskEditor on bar click and toggles star on right", async () => {
 		const updateCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
 		const triageCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
 		const t1 = makeTask({
@@ -405,11 +405,13 @@ describe("InboxView simplifications", () => {
 		render(<App api={api} initialTab="inbox" pollAlertsMs={0} />);
 		const card = await screen.findByTestId("inbox-item-inb-a");
 
-		// Removed UI elements
+		// Removed UI elements (including Recycle Bin which moved to Browse)
 		expect(screen.queryByTestId("inbox-batch-form")).toBeNull();
 		expect(screen.queryByRole("button", { name: zh.inbox.triageBtn })).toBeNull();
 		expect(screen.queryByTestId("edit-task-inb-a")).toBeNull();
-		expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("收集箱");
+		expect(screen.queryByTestId("inbox-recycle-bin")).toBeNull();
+		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("新建任务");
+		expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("新建任务");
 		expect(card).toHaveTextContent("工作");
 		expect(card).not.toHaveTextContent(/重要|普通|不急|P1|P2|P3/);
 
@@ -436,6 +438,85 @@ describe("InboxView simplifications", () => {
 			id: "inb-a",
 			payload: { expectedVersion: 2, targetStatus: "Active" },
 		});
+	});
+
+	it("supports inline Quick Create, New Project, and New Recurrence modes inside New Task view", async () => {
+		const captureCalls: CaptureTaskPayload[] = [];
+		const createProjCalls: unknown[] = [];
+		const createRecCalls: unknown[] = [];
+		const existingProj = makeProject({ id: pid("p-rec"), title: "Routine Project", areaId: aid("area-study") });
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				projects: [existingProj],
+			}),
+			captureTask: async (payload) => {
+				captureCalls.push(payload);
+				return {
+					task: makeTask({ id: tid("cap-inline"), title: payload.title, lifecycle: { status: "Inbox" } }),
+				};
+			},
+			createProject: async (payload) => {
+				createProjCalls.push(payload);
+				return { project: makeProject({ id: pid("proj-new"), title: payload.title }) };
+			},
+			createRecurrence: async (payload) => {
+				createRecCalls.push(payload);
+				return {
+					rule: makeRecurrenceRule({ id: rid("rule-new"), title: payload.title }),
+					firstTask: makeTask({ id: tid("rec-first"), title: payload.title }),
+				};
+			},
+		});
+
+		render(<App api={api} initialTab="inbox" pollAlertsMs={0} />);
+		await screen.findByTestId("inline-quick-create-form");
+
+		// 1) Inline quick-create defaults to area-other
+		expect((screen.getByTestId("inline-qc-area-area-other") as HTMLInputElement).checked).toBe(true);
+		fireEvent.click(screen.getByTestId("inline-qc-area-area-life"));
+		fireEvent.change(screen.getByTestId("inline-qc-title"), { target: { value: "Buy groceries" } });
+		fireEvent.submit(screen.getByTestId("inline-quick-create-form"));
+		await waitFor(() => expect(captureCalls).toHaveLength(1));
+		expect(captureCalls[0]).toEqual({ title: "Buy groceries", areaId: "area-life" });
+
+		// 2) Switch to New Project mode
+		fireEvent.click(screen.getByTestId("new-task-mode-project"));
+		const projForm = await screen.findByTestId("create-project-form");
+		expect((within(projForm).getByTestId("proj-create-area-area-other") as HTMLInputElement).checked).toBe(true);
+		fireEvent.change(within(projForm).getByLabelText(zh.projects.projectTitle), {
+			target: { value: "Launch V4" },
+		});
+		fireEvent.click(within(projForm).getByTestId("proj-create-area-area-work"));
+		fireEvent.submit(projForm);
+		await waitFor(() => expect(createProjCalls).toHaveLength(1));
+		expect(createProjCalls[0]).toEqual(
+			expect.objectContaining({ title: "Launch V4", areaId: "area-work", status: "Active" }),
+		);
+
+		// 3) Switch to New Recurrence mode
+		fireEvent.click(screen.getByTestId("new-task-mode-recurrence"));
+		const recForm = await screen.findByTestId("create-recurrence-form");
+		const anchorFieldSelect = within(recForm).getByLabelText(zh.projects.anchorField) as HTMLSelectElement;
+		expect([...anchorFieldSelect.options].map((o) => o.textContent)).toContain("开始日期");
+		fireEvent.change(within(recForm).getByLabelText(zh.projects.seriesTitle), {
+			target: { value: "Weekly Review" },
+		});
+		fireEvent.change(within(recForm).getByLabelText(zh.projects.seriesNotes), {
+			target: { value: "Every Friday afternoon" },
+		});
+		fireEvent.submit(recForm);
+		await waitFor(() => expect(createRecCalls).toHaveLength(1));
+		expect(createRecCalls[0]).toEqual(
+			expect.objectContaining({
+				title: "Weekly Review",
+				notes: "Every Friday afternoon",
+				anchorField: "scheduled",
+				areaId: "area-other",
+			}),
+		);
 	});
 });
 
@@ -651,12 +732,14 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		expect(screen.queryByRole("button", { name: "暂停" })).toBeNull();
 		expect(screen.queryByTestId("edit-task-today-1")).toBeNull();
 		expect(screen.queryByRole("group", { name: zh.today.tagFilterAria })).toBeNull();
-		expect(screen.getByTestId("today-view")).not.toHaveTextContent(/America\/New_York|Asia\/Shanghai|普通|重要|不急|正在进行|InProgress/);
+		expect(screen.getByTestId("today-view")).not.toHaveTextContent(/America\/New_York|Asia\/Shanghai|普通|重要|不急|正在进行|InProgress|就绪|Ready|计划/);
 
-		// Committed section combines legacy InProgress, Active, and Waiting items
+		// Committed section combines legacy InProgress, Active, and Waiting items without Ready badge
 		const committedSection = screen.getByTestId("today-committed-section");
 		expect(within(committedSection).getByTestId("today-item-today-ip")).toBeInTheDocument();
 		expect(within(committedSection).getByTestId("today-item-today-1")).toBeInTheDocument();
+		expect(within(committedSection).getByTestId("today-item-today-1")).toHaveTextContent("活跃");
+		expect(committedSection).not.toHaveTextContent(/就绪|Ready/);
 		const committedWaitingRow = within(committedSection).getByTestId("today-item-today-wait");
 		expect(committedWaitingRow).toHaveTextContent("等待");
 		// Committed Waiting item shows Set Active button and hides Wait button
@@ -676,17 +759,17 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			payload: { targetStatus: "Dropped", expectedVersion: 3, dropReason: "cancelled" },
 		});
 
-		// Due Today section ("到期 (3)") renders dueKind badges and Waiting -> Active button
+		// Due Today section ("到期 (3)") renders dueKind badges ("开始到期") and Waiting -> Active button
 		const dueSection = screen.getByTestId("today-scheduled-section");
 		expect(dueSection).toHaveTextContent("到期 (3)");
-		expect(within(dueSection).getByTestId("due-kind-badge-sched-1")).toHaveTextContent("计划到期");
+		expect(within(dueSection).getByTestId("due-kind-badge-sched-1")).toHaveTextContent("开始到期");
 		expect(within(dueSection).getByTestId("due-kind-badge-due-dl-1")).toHaveTextContent("硬截止到期");
 		expect(within(dueSection).getByTestId("due-kind-badge-due-fu-1")).toHaveTextContent("等待到期");
 		expect(within(dueSection).getByTestId("due-activate-due-fu-1")).toHaveTextContent("转为活跃");
 
-		// Overdue section: check 3 distinct category badges + tailored actions
+		// Overdue section: check 3 distinct category badges ("开始日期逾期") + tailored actions
 		const overdueSection = screen.getByTestId("today-overdue-section");
-		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-sched")).toHaveTextContent("计划日期逾期");
+		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-sched")).toHaveTextContent("开始日期逾期");
 		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-dl")).toHaveTextContent("硬截止逾期");
 		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-fu")).toHaveTextContent("等待跟进逾期");
 
@@ -806,10 +889,135 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		render(<App api={apiWarn} initialTab="today" pollAlertsMs={0} />);
 		expect(await screen.findByTestId("wip-warning-banner")).toHaveTextContent("6 / 5");
 	});
+
+	it("syncs Today area filter with Focus changes and demotes legacy InProgress before removing from Today", async () => {
+		const transitionCalls: Array<{ id: string; payload: TransitionTaskPayload }> = [];
+		const patchCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
+		let activeFocus: Area["id"] | null = null;
+
+		const workTask = makeTask({
+			id: tid("f-work"),
+			title: "Work focus task",
+			areaId: aid("area-work"),
+			lifecycle: {
+				status: "InProgress",
+				stateEnteredAt: TEST_NOW_UTC,
+				timeboxBaselineAt: TEST_NOW_UTC,
+			},
+			committedForDate: TEST_DATE,
+			version: 2,
+		});
+		const lifeTask = makeTask({
+			id: tid("f-life"),
+			title: "Life task",
+			areaId: aid("area-life"),
+			committedForDate: TEST_DATE,
+			version: 1,
+		});
+		const lifeDue = makeTask({
+			id: tid("f-life-due"),
+			title: "Life due today",
+			areaId: aid("area-life"),
+			scheduled: TEST_DATE,
+			version: 1,
+		});
+
+		const makeWin = (focus: Area["id"] | null): TodayWindow => ({
+			localDate: TEST_DATE,
+			activeAreaId: focus,
+			items: [
+				{
+					task: workTask,
+					availability: "Ready",
+					effectiveAreaId: aid("area-work"),
+					matchesActiveArea: focus === null || focus === "area-work",
+					isAdvanceCommitment: false,
+				},
+				{
+					task: lifeTask,
+					availability: "Ready",
+					effectiveAreaId: aid("area-life"),
+					matchesActiveArea: focus === null || focus === "area-life",
+					isAdvanceCommitment: false,
+				},
+			],
+			scheduledDueItems: [
+				{
+					task: lifeDue,
+					effectiveAreaId: aid("area-life"),
+					matchesActiveArea: focus === null || focus === "area-life",
+					isPastDue: false,
+					dueKind: "scheduled",
+				},
+			],
+			overdueTriageItems: [],
+			wipCount: 2,
+			wipCap: 5,
+			wipExceeded: false,
+		});
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot({ ...TEST_SETTINGS, activeAreaId: activeFocus }),
+				areas: [...FIXED_AREA_ENTITIES],
+				tasks: [workTask, lifeTask, lifeDue],
+			}),
+			getTodayWindow: async () => makeWin(activeFocus),
+			updateSettings: async (payload) => {
+				activeFocus = payload.activeAreaId ?? null;
+				return { settings: { ...TEST_SETTINGS, activeAreaId: activeFocus } };
+			},
+			transitionTask: async (id, payload) => {
+				transitionCalls.push({ id, payload });
+				return {
+					status: "applied",
+					task: { ...workTask, lifecycle: { status: "Active" }, version: 3 },
+					changedTasks: [workTask],
+				};
+			},
+			updateTask: async (id, payload) => {
+				patchCalls.push({ id, payload });
+				return {
+					status: "applied",
+					task: { ...workTask, lifecycle: { status: "Active" }, committedForDate: null, version: 4 },
+					changedTasks: [workTask],
+				};
+			},
+		});
+
+		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
+		await screen.findByTestId("today-item-f-life");
+		expect(screen.getByTestId("scheduled-candidate-f-life-due")).toBeInTheDocument();
+
+		// Switching header Focus immediately filters Today Committed & Due Today
+		const focusSelect = screen.getByLabelText(zh.header.focusAriaLabel) as HTMLSelectElement;
+		fireEvent.change(focusSelect, { target: { value: "area-work" } });
+		await waitFor(() => {
+			expect(screen.queryByTestId("today-item-f-life")).toBeNull();
+			expect(screen.queryByTestId("scheduled-candidate-f-life-due")).toBeNull();
+		});
+		expect(screen.getByTestId("today-item-f-work")).toBeInTheDocument();
+
+		// Removing a legacy InProgress task from Today transitions InProgress -> Active first, then clears committedForDate
+		fireEvent.click(screen.getByTestId("today-toggle-f-work"));
+		await waitFor(() => expect(patchCalls).toHaveLength(1));
+		expect(transitionCalls).toEqual([
+			{ id: "f-work", payload: { targetStatus: "Active", expectedVersion: 2 } },
+		]);
+		expect(patchCalls).toEqual([
+			{ id: "f-work", payload: { committedForDate: null, expectedVersion: 3 } },
+		]);
+
+		// Clearing Focus restores all items
+		fireEvent.change(focusSelect, { target: { value: "" } });
+		await waitFor(() => {
+			expect(screen.getByTestId("today-item-f-life")).toBeInTheDocument();
+		});
+	});
 });
 
 describe("TaskEditor, ProjectEditor, and terminal read-only guards across views", () => {
-	it("opens TaskEditor on bar click, derives/disables Area on project tasks, and disables edits on terminal tasks", async () => {
+	it("uses unified status-driven TaskEditor fields, hides Ready/leadDays-without-deadline, and unlocks terminal tasks when switched to Active", async () => {
 		const updateCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
 		const transitionCalls: Array<{ id: string; payload: TransitionTaskPayload }> = [];
 		const deleteCalls: Array<{ id: string; expectedVersion: number | undefined }> = [];
@@ -820,7 +1028,7 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			areaId: aid("area-work"),
 			version: 2,
 		});
-		const task1 = makeTask({
+		let currentTask1 = makeTask({
 			id: tid("task-edit-1"),
 			title: "Project task",
 			notes: "Initial note",
@@ -829,7 +1037,7 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			committedForDate: TEST_DATE,
 			version: 7,
 		});
-		const doneTask = makeTask({
+		let currentDoneTask = makeTask({
 			id: tid("task-done-1"),
 			title: "Finished task",
 			lifecycle: { status: "Done", completedAt: TEST_NOW_UTC },
@@ -837,91 +1045,146 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			version: 4,
 		});
 
-		const todayWindow: TodayWindow = {
-			localDate: TEST_DATE,
-			activeAreaId: null,
-			items: [
-				{
-					task: task1,
-					availability: "Ready",
-					effectiveAreaId: aid("area-work"),
-					matchesActiveArea: true,
-					isAdvanceCommitment: false,
-				},
-			],
-			scheduledDueItems: [],
-			overdueTriageItems: [],
-			wipCount: 1,
-			wipCap: 5,
-			wipExceeded: false,
-		};
-
-		const lookaheadWindow: LookaheadWindow = {
-			localDate: TEST_DATE,
-			horizonEndDate: TEST_DATE,
-			warningLeadItems: [],
-			scheduledItems: [
-				{ task: task1, scheduled: TEST_DATE, isPastDue: false },
-				{ task: doneTask, scheduled: TEST_DATE, isPastDue: false },
-			],
-			hardDeadlineItems: [],
-			waitingFollowUpItems: [],
-			projectBuffers: [],
-		};
-
 		const api = createStubApi({
 			getSnapshot: async () => ({
 				...createEmptySnapshot(TEST_SETTINGS),
 				areas: [...FIXED_AREA_ENTITIES],
 				projects: [proj1],
-				tasks: [task1, doneTask],
+				tasks: [currentTask1, currentDoneTask],
 			}),
-			getTodayWindow: async () => todayWindow,
-			getLookaheadWindow: async () => lookaheadWindow,
+			getTodayWindow: async () => ({
+				localDate: TEST_DATE,
+				activeAreaId: null,
+				items: [
+					{
+						task: currentTask1,
+						availability: "Ready",
+						effectiveAreaId: aid("area-work"),
+						matchesActiveArea: true,
+						isAdvanceCommitment: false,
+					},
+				],
+				scheduledDueItems: [],
+				overdueTriageItems: [],
+				wipCount: 1,
+				wipCap: 5,
+				wipExceeded: false,
+			}),
+			getLookaheadWindow: async () => ({
+				localDate: TEST_DATE,
+				horizonEndDate: TEST_DATE,
+				warningLeadItems: [],
+				scheduledItems: [
+					{ task: currentTask1, scheduled: TEST_DATE, isPastDue: false },
+					{ task: currentDoneTask, scheduled: TEST_DATE, isPastDue: false },
+				],
+				hardDeadlineItems: [],
+				waitingFollowUpItems: [],
+				projectBuffers: [],
+			}),
 			updateTask: async (id, payload) => {
 				updateCalls.push({ id, payload });
-				return { status: "applied", task: { ...task1, version: task1.version + 1 }, changedTasks: [task1] };
+				if (id === "task-edit-1") {
+					currentTask1 = {
+						...currentTask1,
+						title: payload.title ?? currentTask1.title,
+						version: currentTask1.version + 1,
+					};
+					return { status: "applied", task: currentTask1, changedTasks: [currentTask1] };
+				}
+				currentDoneTask = {
+					...currentDoneTask,
+					title: payload.title ?? currentDoneTask.title,
+					version: currentDoneTask.version + 1,
+				};
+				return { status: "applied", task: currentDoneTask, changedTasks: [currentDoneTask] };
 			},
 			transitionTask: async (id, payload) => {
 				transitionCalls.push({ id, payload });
-				return { status: "applied", task: task1, changedTasks: [task1] };
+				if (id === "task-edit-1") {
+					currentTask1 = {
+						...currentTask1,
+						lifecycle:
+							payload.targetStatus === "Waiting"
+								? {
+										status: "Waiting",
+										waitingOn: payload.waitingOn ?? DEFAULT_WAITING_ON,
+										waitingSince: TEST_NOW_UTC,
+										followUpAt: payload.followUpAt ?? null,
+									}
+								: payload.targetStatus === "Dropped"
+									? {
+											status: "Dropped",
+											droppedAt: TEST_NOW_UTC,
+											dropReason: payload.dropReason ?? "cancelled",
+										}
+									: { status: "Active" },
+						version: currentTask1.version + 1,
+					};
+					return { status: "applied", task: currentTask1, changedTasks: [currentTask1] };
+				}
+				currentDoneTask = {
+					...currentDoneTask,
+					lifecycle: { status: "Active" },
+					version: currentDoneTask.version + 1,
+				};
+				return { status: "applied", task: currentDoneTask, changedTasks: [currentDoneTask] };
 			},
 			softDeleteTask: async (id, payload) => {
 				deleteCalls.push({ id, expectedVersion: payload?.expectedVersion });
-				return { status: "applied", task: task1, changedTasks: [task1] };
+				return { status: "applied", task: currentTask1, changedTasks: [currentTask1] };
 			},
 		});
 
 		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
 
-		// Open TaskEditor by clicking Today task bar (no Edit button exists)
+		// Open TaskEditor by clicking Today task bar
 		expect(screen.queryByTestId("edit-task-task-edit-1")).toBeNull();
 		fireEvent.click(await screen.findByTestId("today-item-task-edit-1"));
 
 		const editor = await screen.findByTestId("task-editor-modal");
-		// Removed controls in TaskEditor (including InProgress target & dropReason select)
+		// Removed controls & unified form checks
+		expect(within(editor).queryByTestId("task-editor-transition-form")).toBeNull();
 		expect(within(editor).queryByTestId("task-editor-add-today")).toBeNull();
-		expect(within(editor).queryByTestId("task-editor-remove-today")).toBeNull();
 		expect(within(editor).queryByLabelText(zh.taskEditor.projectLabel)).toBeNull();
-		expect(within(editor).queryByLabelText(zh.taskEditor.priorityLabel)).toBeNull();
-		expect(within(editor).queryByLabelText(zh.taskEditor.tagsLabel)).toBeNull();
 		expect(within(editor).queryByLabelText(zh.taskEditor.deferUntilLabel)).toBeNull();
-		const targetSelect = within(editor).getByLabelText(zh.taskEditor.transitionTo) as HTMLSelectElement;
-		expect([...targetSelect.options].map((o) => o.value)).not.toContain("InProgress");
-		fireEvent.change(targetSelect, { target: { value: "Dropped" } });
-		expect(within(editor).queryByLabelText(/放弃原因|Drop Reason/)).toBeNull();
-		fireEvent.submit(within(editor).getByTestId("task-editor-transition-form"));
-		await waitFor(() => expect(transitionCalls).toHaveLength(1));
-		expect(transitionCalls[0]).toEqual({
-			id: "task-edit-1",
-			payload: {
-				targetStatus: "Dropped",
-				expectedVersion: 7,
-				dropReason: "cancelled",
-			},
-		});
+		expect(editor).not.toHaveTextContent(/就绪|Ready/);
 
-		// Area is derived from proj1 (area-work) and disabled on project-bound tasks
+		const statusSelect = within(editor).getByTestId("task-editor-status") as HTMLSelectElement;
+		expect([...statusSelect.options].map((o) => o.value)).toEqual([
+			"Active",
+			"Someday",
+			"Waiting",
+			"Done",
+			"Dropped",
+		]);
+
+		// Active shows Start Date & Hard Deadline, and hides Warning Lead Days while deadline.kind === "none"
+		expect(within(editor).getByLabelText(zh.taskEditor.scheduledLabel)).toBeInTheDocument();
+		expect(within(editor).getByLabelText(zh.deadline.label)).toBeInTheDocument();
+		expect(within(editor).queryByLabelText(zh.taskEditor.warningLeadLabel)).toBeNull();
+
+		// Selecting deadline kind="date" reveals Warning Lead Days
+		fireEvent.change(within(editor).getByLabelText(zh.deadline.label), { target: { value: "date" } });
+		expect(within(editor).getByLabelText(zh.taskEditor.warningLeadLabel)).toBeInTheDocument();
+		fireEvent.change(within(editor).getByLabelText(zh.deadline.label), { target: { value: "none" } });
+		expect(within(editor).queryByLabelText(zh.taskEditor.warningLeadLabel)).toBeNull();
+
+		// Switching status to Waiting shows Follow-up At and hides Start Date, Hard Deadline, Warning Lead Days
+		fireEvent.change(statusSelect, { target: { value: "Waiting" } });
+		expect(within(editor).getByLabelText(zh.taskEditor.followUpAtLabel)).toBeInTheDocument();
+		expect(within(editor).queryByLabelText(zh.taskEditor.scheduledLabel)).toBeNull();
+		expect(within(editor).queryByLabelText(zh.deadline.label)).toBeNull();
+		expect(within(editor).queryByLabelText(zh.taskEditor.warningLeadLabel)).toBeNull();
+
+		// Switching status to Done/Dropped hides all date fields
+		fireEvent.change(statusSelect, { target: { value: "Done" } });
+		expect(within(editor).queryByLabelText(zh.taskEditor.followUpAtLabel)).toBeNull();
+		expect(within(editor).queryByLabelText(zh.taskEditor.scheduledLabel)).toBeNull();
+		expect(within(editor).queryByLabelText(zh.deadline.label)).toBeNull();
+
+		// Switch back to Active and edit title -> single updateTask
+		fireEvent.change(statusSelect, { target: { value: "Active" } });
 		const workRadio = within(editor).getByTestId("te-area-area-work") as HTMLInputElement;
 		expect(workRadio.checked).toBe(true);
 		expect(workRadio.disabled).toBe(true);
@@ -931,7 +1194,8 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			target: { value: "Edited from Today" },
 		});
 		fireEvent.submit(within(editor).getByTestId("task-editor-form"));
-		await waitFor(() => expect(updateCalls).toHaveLength(1));
+		await within(editor).findByText(zh.taskEditor.savedNotice);
+		expect(updateCalls).toHaveLength(1);
 		expect(updateCalls[0]).toEqual({
 			id: "task-edit-1",
 			payload: expect.objectContaining({
@@ -941,32 +1205,32 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		});
 		expect(updateCalls[0]?.payload.areaId).toBeUndefined();
 
-		// Transitioning to Waiting hides waitingOn input and sends waitingOn: "外部"
-		fireEvent.change(within(editor).getByLabelText(zh.taskEditor.transitionTo), {
+		// Transition to Waiting with follow-up in unified form -> sends transitionTask with waitingOn: "外部"
+		fireEvent.change(within(editor).getByTestId("task-editor-status"), {
 			target: { value: "Waiting" },
 		});
-		expect(within(editor).queryByLabelText(`${zh.taskEditor.waitingOnLabel} *`)).toBeNull();
 		fireEvent.click(within(editor).getByRole("button", { name: zh.dateTimePicker.tomorrowNine }));
-		fireEvent.submit(within(editor).getByTestId("task-editor-transition-form"));
-		await waitFor(() => expect(transitionCalls).toHaveLength(2));
-		expect(transitionCalls[1]).toEqual({
+		fireEvent.submit(within(editor).getByTestId("task-editor-form"));
+		await waitFor(() => expect(transitionCalls).toHaveLength(1));
+		expect(transitionCalls[0]).toEqual({
 			id: "task-edit-1",
 			payload: {
 				targetStatus: "Waiting",
-				expectedVersion: 7,
+				expectedVersion: 8,
 				waitingOn: DEFAULT_WAITING_ON,
 				followUpAt: "2026-04-11T01:00:00.000Z",
 			},
 		});
+		await waitFor(() => expect(within(editor).queryByTestId("task-editor-save")).not.toBeDisabled());
 
 		// Soft delete
 		fireEvent.click(within(editor).getByRole("button", { name: zh.taskEditor.deleteTask }));
 		fireEvent.click(within(editor).getByTestId("task-editor-confirm-delete"));
 		await waitFor(() => expect(deleteCalls).toHaveLength(1));
-		expect(deleteCalls[0]).toEqual({ id: "task-edit-1", expectedVersion: 7 });
+		expect(deleteCalls[0]).toEqual({ id: "task-edit-1", expectedVersion: 9 });
 		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).not.toBeInTheDocument());
 
-		// Switch to Lookahead and open Done task -> fields must be read-only until reopened
+		// Switch to Lookahead and open Done task -> read-only until status switched to Active, then single atomic Save!
 		fireEvent.keyDown(document.body, { key: "3" });
 		const schedSection = await screen.findByTestId("lookahead-scheduled-section");
 		fireEvent.click(within(schedSection).getByText("Finished task"));
@@ -974,7 +1238,29 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(within(doneEditor).getByTestId("task-editor-readonly-notice")).toBeInTheDocument();
 		expect((within(doneEditor).getByLabelText(zh.taskEditor.titleLabel) as HTMLInputElement).disabled).toBe(true);
 		expect((within(doneEditor).getByTestId("task-editor-save") as HTMLButtonElement).disabled).toBe(true);
-		expect((within(doneEditor).getByTestId("te-area-area-other") as HTMLInputElement).disabled).toBe(true);
+
+		const doneStatusSelect = within(doneEditor).getByTestId("task-editor-status") as HTMLSelectElement;
+		expect(doneStatusSelect.disabled).toBe(false);
+		fireEvent.change(doneStatusSelect, { target: { value: "Active" } });
+		expect((within(doneEditor).getByLabelText(zh.taskEditor.titleLabel) as HTMLInputElement).disabled).toBe(false);
+		expect((within(doneEditor).getByTestId("task-editor-save") as HTMLButtonElement).disabled).toBe(false);
+		fireEvent.change(within(doneEditor).getByLabelText(zh.taskEditor.titleLabel), {
+			target: { value: "Reopened & Renamed" },
+		});
+		fireEvent.submit(within(doneEditor).getByTestId("task-editor-form"));
+		await waitFor(() => expect(transitionCalls).toHaveLength(2));
+		expect(transitionCalls[1]).toEqual({
+			id: "task-done-1",
+			payload: { targetStatus: "Active", expectedVersion: 4 },
+		});
+		await waitFor(() => expect(updateCalls).toHaveLength(2));
+		expect(updateCalls[1]).toEqual({
+			id: "task-done-1",
+			payload: expect.objectContaining({
+				expectedVersion: 5,
+				title: "Reopened & Renamed",
+			}),
+		});
 	});
 
 	it("opens shared ProjectEditor from Lookahead buffers (hiding internalTargetDate) and Review projects, supports project soft-delete", async () => {
@@ -1155,23 +1441,33 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 	});
 });
 
-describe("Projects view master-detail, recurrence toggle/delete, hidden DAG & internalTargetDate", () => {
-	it("hides DAG & internalTargetDate, manages recurrence rules (toggle active/inactive & delete), and handles project tasks", async () => {
+describe("Browse Hub (ProjectsDagView), RecurrenceEditor, Search & Sort, Closed & Trash", () => {
+	it("supports 5 sub-tabs, search, created/name sorting, Project tasks, Standalone tasks, RecurrenceEditor, Closed, and Trash recall", async () => {
 		const captureCalls: CaptureTaskPayload[] = [];
 		const triageCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
 		const updateRecCalls: Array<{ id: string; payload: UpdateRecurrencePayload }> = [];
 		const deleteRecCalls: Array<{ id: string; expectedVersion: number | undefined }> = [];
+		const restoreCalls: Array<{ id: string; payload: RestoreTaskPayload | undefined }> = [];
 
 		const activeProj = makeProject({
 			id: pid("proj-open"),
-			title: "Open Project",
+			title: "Beta Project",
+			notes: "alpha-keyword",
 			areaId: aid("area-work"),
+			createdAt: "2026-04-02T10:00:00.000Z" as Task["createdAt"],
+		});
+		const secondProj = makeProject({
+			id: pid("proj-alpha"),
+			title: "Alpha Project",
+			areaId: aid("area-study"),
+			createdAt: "2026-04-05T10:00:00.000Z" as Task["createdAt"],
 		});
 		const closedProj = makeProject({
 			id: pid("proj-done"),
 			title: "Done Project",
 			status: "Completed",
 			completedAt: TEST_NOW_UTC,
+			createdAt: "2026-04-03T10:00:00.000Z" as Task["createdAt"],
 		});
 		const activeTask = makeTask({
 			id: tid("pt-active"),
@@ -1179,11 +1475,24 @@ describe("Projects view master-detail, recurrence toggle/delete, hidden DAG & in
 			projectId: activeProj.id,
 			lifecycle: { status: "Active" },
 		});
-		const doneTask = makeTask({
+		const doneChildTask = makeTask({
 			id: tid("pt-done"),
 			title: "Done child",
 			projectId: activeProj.id,
 			lifecycle: { status: "Done", completedAt: TEST_NOW_UTC },
+		});
+		const standaloneOpen = makeTask({
+			id: tid("st-open"),
+			title: "Standalone Task A",
+			projectId: null,
+			areaId: aid("area-life"),
+			lifecycle: { status: "Active" },
+		});
+		const standaloneClosed = makeTask({
+			id: tid("st-closed"),
+			title: "Closed Standalone Task",
+			projectId: null,
+			lifecycle: { status: "Dropped", droppedAt: TEST_NOW_UTC, dropReason: "cancelled" },
 		});
 		const rule1 = makeRecurrenceRule({
 			id: rid("rule-1"),
@@ -1192,14 +1501,45 @@ describe("Projects view master-detail, recurrence toggle/delete, hidden DAG & in
 			active: true,
 			version: 2,
 		});
+		const ruleInactive = makeRecurrenceRule({
+			id: rid("rule-inactive"),
+			title: "Paused Routine",
+			projectId: null,
+			areaId: aid("area-other"),
+			active: false,
+			version: 1,
+		});
+		const deletedTask = makeTask({
+			id: tid("del-1"),
+			title: "Deleted note",
+			lifecycle: { status: "Dropped", droppedAt: TEST_NOW_UTC, dropReason: "cancelled" },
+			deletedAt: TEST_NOW_UTC,
+			version: 3,
+		});
+		const deletedRecurring = makeTask({
+			id: tid("del-rec"),
+			title: "Deleted recurring task",
+			recurrenceRuleId: rid("rule-rec"),
+			occurrenceIndex: 1,
+			deletedAt: TEST_NOW_UTC,
+			version: 2,
+		});
 
+		let failNextWithConflict = true;
 		const api = createStubApi({
 			getSnapshot: async () => ({
 				...createEmptySnapshot(TEST_SETTINGS),
 				areas: [...FIXED_AREA_ENTITIES],
-				projects: [activeProj, closedProj],
-				recurrenceRules: [rule1],
-				tasks: [activeTask, doneTask],
+				projects: [activeProj, secondProj, closedProj],
+				recurrenceRules: [rule1, ruleInactive],
+				tasks: [
+					activeTask,
+					doneChildTask,
+					standaloneOpen,
+					standaloneClosed,
+					deletedTask,
+					deletedRecurring,
+				],
 			}),
 			captureTask: async (payload) => {
 				captureCalls.push(payload);
@@ -1219,36 +1559,61 @@ describe("Projects view master-detail, recurrence toggle/delete, hidden DAG & in
 			},
 			updateRecurrence: async (id, payload) => {
 				updateRecCalls.push({ id, payload });
-				return { rule: { ...rule1, active: payload.active ?? rule1.active, version: rule1.version + 1 } };
+				return { rule: { ...rule1, version: rule1.version + 1 } };
 			},
 			softDeleteRecurrence: async (id, expectedVersion) => {
 				deleteRecCalls.push({ id, expectedVersion });
 				return { rule: { ...rule1, deletedAt: TEST_NOW_UTC } };
 			},
+			restoreTask: async (id, payload) => {
+				restoreCalls.push({ id, payload });
+				if (id === "del-rec" && failNextWithConflict && !payload?.supersedeOpenSuccessor) {
+					failNextWithConflict = false;
+					throw new ApiError(409, "SUCCESSOR_CONFLICT", "Open successor exists.");
+				}
+				return { status: "applied", task: deletedTask, changedTasks: [deletedTask] };
+			},
 		});
 
 		render(<App api={api} initialTab="projects" pollAlertsMs={0} />);
 
-		// Verify DAG section, internalTargetDate input, and edit buttons are absent; tab says "项目"
+		// Browse tab title & sub-tabs
 		await screen.findByTestId("projects-view");
-		expect(screen.getByTestId("tab-projects")).toHaveTextContent("项目");
+		expect(screen.getByTestId("tab-projects")).toHaveTextContent("浏览");
+		expect(screen.getByTestId("projects-view")).not.toHaveTextContent(/就绪|Ready/);
 		expect(screen.queryByTestId("dag-section")).toBeNull();
-		expect(screen.queryByTestId("add-dependency-form")).toBeNull();
-		expect(screen.queryByLabelText(/内部目标日期|Internal target date/)).toBeNull();
-		expect(screen.queryByTestId("edit-project-proj-open")).toBeNull();
-		expect(screen.queryByTestId("edit-task-pt-active")).toBeNull();
+		expect(screen.getByTestId("browse-subtab-projects")).toHaveTextContent("项目 (2)");
+		expect(screen.getByTestId("browse-subtab-tasks")).toHaveTextContent("任务 (1)");
+		expect(screen.getByTestId("browse-subtab-recurrences")).toHaveTextContent("循环 (2)");
+		expect(screen.getByTestId("browse-subtab-closed")).toHaveTextContent("已结束 (4)");
+		expect(screen.getByTestId("browse-subtab-trash")).toHaveTextContent("回收站 (2)");
 
-		// Open Project detail shows BOTH Active and Done child tasks
+		// Default sort is createdAt desc (Alpha Project created 04-05 before Beta Project 04-02)
+		const projList = screen.getByTestId("projects-list-panel");
+		expect(within(projList).queryByTestId("project-card-proj-done")).toBeNull();
+		const cardsCreated = within(projList).getAllByTestId(/^project-card-/);
+		expect(cardsCreated.map((el) => el.getAttribute("data-testid"))).toEqual([
+			"project-card-proj-alpha",
+			"project-card-proj-open",
+		]);
+
+		// Sort by Name puts Alpha before Beta; Search filters by notes & area name
+		fireEvent.change(screen.getByTestId("browse-sort-select"), { target: { value: "name" } });
+		fireEvent.change(screen.getByTestId("browse-search-input"), { target: { value: "alpha-keyword" } });
+		expect(within(projList).getAllByTestId(/^project-card-/)).toHaveLength(1);
+		expect(within(projList).getByTestId("project-card-proj-open")).toBeInTheDocument();
+		// Search by localized area name ("学习" -> Alpha Project)
+		fireEvent.change(screen.getByTestId("browse-search-input"), { target: { value: "学习" } });
+		expect(within(projList).getAllByTestId(/^project-card-/)).toHaveLength(1);
+		expect(within(projList).getByTestId("project-card-proj-alpha")).toBeInTheDocument();
+		fireEvent.change(screen.getByTestId("browse-search-input"), { target: { value: "" } });
+
+		// Select Beta Project -> detail shows both Active & Done child tasks and supports inline task add
+		fireEvent.click(screen.getByTestId("project-card-proj-open"));
 		const detailPanel = screen.getByTestId("project-detail-panel");
 		expect(within(detailPanel).getByTestId("project-task-pt-active")).toBeInTheDocument();
 		expect(within(detailPanel).getByTestId("project-task-pt-done")).toBeInTheDocument();
 
-		// Empty inline title is rejected
-		fireEvent.submit(within(detailPanel).getByTestId("project-new-task-form"));
-		expect(within(detailPanel).getByText(zh.projects.newTaskTitleError)).toBeInTheDocument();
-		expect(captureCalls).toHaveLength(0);
-
-		// Create new task directly under Open Project
 		fireEvent.change(within(detailPanel).getByTestId("project-new-task-input"), {
 			target: { value: "Direct project subtask" },
 		});
@@ -1256,41 +1621,70 @@ describe("Projects view master-detail, recurrence toggle/delete, hidden DAG & in
 		await waitFor(() => expect(captureCalls).toHaveLength(1));
 		expect(captureCalls[0]).toEqual({ title: "Direct project subtask", projectId: "proj-open" });
 		await waitFor(() => expect(triageCalls).toHaveLength(1));
-		expect(triageCalls[0]).toEqual({
-			id: "created-pt",
-			payload: { targetStatus: "Active", expectedVersion: 1 },
-		});
 
-		// Recurrence Rules section: toggle active -> inactive, then soft-delete
-		const rulesSection = screen.getByTestId("recurrence-rules-section");
-		expect(within(rulesSection).getByTestId("rule-status-rule-1")).toHaveTextContent("活跃");
-		fireEvent.click(within(rulesSection).getByTestId("toggle-rule-rule-1"));
+		// Tasks sub-tab shows standalone open tasks without Ready badge
+		fireEvent.click(screen.getByTestId("browse-subtab-tasks"));
+		const tasksPanel = await screen.findByTestId("browse-tasks-panel");
+		expect(within(tasksPanel).getByTestId("browse-task-st-open")).toHaveTextContent("活跃");
+		expect(tasksPanel).not.toHaveTextContent(/就绪|Ready/);
+
+		// Recurrences sub-tab: clicking opens RecurrenceEditor & updates/deletes via PATCH/DELETE /recurrence/:id
+		fireEvent.click(screen.getByTestId("browse-subtab-recurrences"));
+		const recPanel = await screen.findByTestId("browse-recurrences-panel");
+		fireEvent.click(within(recPanel).getByTestId("recurrence-rule-rule-1"));
+		const recModal = await screen.findByTestId("recurrence-editor-modal");
+		expect((within(recModal).getByTestId("re-area-area-work") as HTMLInputElement).disabled).toBe(true);
+		fireEvent.change(within(recModal).getByLabelText(zh.recurrenceEditor.titleLabel), {
+			target: { value: "Weekly Sync Updated" },
+		});
+		fireEvent.change(within(recModal).getByTestId("recurrence-editor-active"), {
+			target: { value: "false" },
+		});
+		fireEvent.submit(within(recModal).getByTestId("recurrence-editor-form"));
 		await waitFor(() => expect(updateRecCalls).toHaveLength(1));
 		expect(updateRecCalls[0]).toEqual({
 			id: "rule-1",
-			payload: { expectedVersion: 2, active: false },
+			payload: expect.objectContaining({
+				expectedVersion: 2,
+				title: "Weekly Sync Updated",
+				active: false,
+			}),
 		});
-		fireEvent.click(within(rulesSection).getByTestId("delete-rule-rule-1"));
-		fireEvent.click(within(rulesSection).getByTestId("confirm-delete-rule-rule-1"));
+		expect(updateRecCalls[0]?.payload.areaId).toBeUndefined();
+
+		fireEvent.click(within(recModal).getByTestId("recurrence-editor-delete"));
+		fireEvent.click(within(recModal).getByTestId("recurrence-editor-confirm-delete"));
 		await waitFor(() => expect(deleteRecCalls).toHaveLength(1));
 		expect(deleteRecCalls[0]).toEqual({ id: "rule-1", expectedVersion: 2 });
+		await waitFor(() => expect(screen.queryByTestId("recurrence-editor-modal")).toBeNull());
 
-		// Explorer has no Start button and displays semantic labels
-		const explorer = screen.getByTestId("tasks-explorer-section");
-		expect(within(explorer).queryByRole("button", { name: "开始" })).toBeNull();
-		expect(within(explorer).getByTestId("explorer-task-pt-active")).toHaveTextContent("活跃");
-		expect(within(explorer).getByTestId("explorer-task-pt-done")).toHaveTextContent("已完成");
+		// Closed sub-tab lists closed tasks, closed projects, and inactive recurrence rules
+		fireEvent.click(screen.getByTestId("browse-subtab-closed"));
+		const closedPanel = await screen.findByTestId("browse-closed-panel");
+		expect(within(closedPanel).getByTestId("closed-task-pt-done")).toBeInTheDocument();
+		expect(within(closedPanel).getByTestId("closed-task-st-closed")).toBeInTheDocument();
+		expect(within(closedPanel).getByTestId("closed-project-proj-done")).toBeInTheDocument();
+		expect(within(closedPanel).getByTestId("closed-rule-rule-inactive")).toBeInTheDocument();
 
-		// Clicking selected project summary bar opens ProjectEditor
-		fireEvent.click(within(detailPanel).getByTestId("open-project-editor-proj-open"));
-		expect(await screen.findByTestId("project-editor-modal")).toBeInTheDocument();
-		fireEvent.keyDown(window, { key: "Escape" });
+		// Trash sub-tab recalls deleted tasks to New Task and handles SUCCESSOR_CONFLICT
+		fireEvent.click(screen.getByTestId("browse-subtab-trash"));
+		const trashPanel = await screen.findByTestId("browse-trash-panel");
+		expect(within(trashPanel).getByTestId("trash-task-del-1")).toHaveTextContent("已放弃");
+		fireEvent.click(within(trashPanel).getByTestId("recall-task-del-1"));
+		await waitFor(() => expect(restoreCalls).toHaveLength(1));
+		expect(restoreCalls[0]).toEqual({
+			id: "del-1",
+			payload: { expectedVersion: 3, restoreToInbox: true },
+		});
 
-		// Selecting Done Project disables inline new task creation
-		fireEvent.click(screen.getByTestId("project-card-proj-done"));
-		expect(within(detailPanel).getByTestId("project-closed-notice")).toBeInTheDocument();
-		expect((within(detailPanel).getByTestId("project-new-task-input") as HTMLInputElement).disabled).toBe(true);
-		expect((within(detailPanel).getByTestId("project-new-task-submit") as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.click(within(trashPanel).getByTestId("recall-task-del-rec"));
+		const supersedeBtn = await within(trashPanel).findByTestId("recall-supersede-task-del-rec");
+		fireEvent.click(supersedeBtn);
+		await waitFor(() => expect(restoreCalls).toHaveLength(3));
+		expect(restoreCalls[2]).toEqual({
+			id: "del-rec",
+			payload: { expectedVersion: 2, restoreToInbox: true, supersedeOpenSuccessor: true },
+		});
 	});
 });
 
@@ -1389,68 +1783,7 @@ describe("Review ResolveConflict (without DependencyBroken/BlockedBySomeday)", (
 	});
 });
 
-describe("Inbox Recycle Bin, Waiting->Active in TaskEditor, Inbox isolation, and English semantic labels", () => {
-	it("shows soft-deleted tasks in Inbox Trash, recalls to Inbox, and handles SUCCESSOR_CONFLICT", async () => {
-		const restoreCalls: Array<{ id: string; payload: RestoreTaskPayload | undefined }> = [];
-		const deletedTask = makeTask({
-			id: tid("del-1"),
-			title: "Deleted note",
-			lifecycle: { status: "Dropped", droppedAt: TEST_NOW_UTC, dropReason: "cancelled" },
-			deletedAt: TEST_NOW_UTC,
-			version: 3,
-		});
-		const deletedRecurring = makeTask({
-			id: tid("del-rec"),
-			title: "Deleted recurring task",
-			recurrenceRuleId: rid("rule-rec"),
-			occurrenceIndex: 1,
-			deletedAt: TEST_NOW_UTC,
-			version: 2,
-		});
-
-		let failNextWithConflict = true;
-		const api = createStubApi({
-			getSnapshot: async () => ({
-				...createEmptySnapshot(TEST_SETTINGS),
-				areas: [...FIXED_AREA_ENTITIES],
-				tasks: [deletedTask, deletedRecurring],
-			}),
-			restoreTask: async (id, payload) => {
-				restoreCalls.push({ id, payload });
-				if (id === "del-rec" && failNextWithConflict && !payload?.supersedeOpenSuccessor) {
-					failNextWithConflict = false;
-					throw new ApiError(409, "SUCCESSOR_CONFLICT", "Open successor exists.");
-				}
-				return { status: "applied", task: deletedTask, changedTasks: [deletedTask] };
-			},
-		});
-
-		render(<App api={api} initialTab="inbox" pollAlertsMs={0} />);
-
-		const trashPanel = await screen.findByTestId("inbox-recycle-bin");
-		expect(trashPanel).toHaveTextContent("回收站 (2)");
-		fireEvent.click(screen.getByTestId("inbox-recycle-bin-toggle"));
-
-		const trashBody = await screen.findByTestId("inbox-recycle-bin-body");
-		expect(within(trashBody).getByTestId("trash-task-del-1")).toHaveTextContent("已放弃");
-
-		fireEvent.click(within(trashBody).getByTestId("recall-task-del-1"));
-		await waitFor(() => expect(restoreCalls).toHaveLength(1));
-		expect(restoreCalls[0]).toEqual({
-			id: "del-1",
-			payload: { expectedVersion: 3, restoreToInbox: true },
-		});
-
-		fireEvent.click(within(trashBody).getByTestId("recall-task-del-rec"));
-		const supersedeBtn = await within(trashBody).findByTestId("recall-supersede-task-del-rec");
-		fireEvent.click(supersedeBtn);
-		await waitFor(() => expect(restoreCalls).toHaveLength(3));
-		expect(restoreCalls[2]).toEqual({
-			id: "del-rec",
-			payload: { expectedVersion: 2, restoreToInbox: true, supersedeOpenSuccessor: true },
-		});
-	});
-
+describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 labels", () => {
 	it("ensures Inbox tasks never enter Today/Lookahead and Lookahead excludes today/overdue & non-followup Waiting", () => {
 		const clock = createClockContext(TEST_NOW_UTC, DEFAULT_BEIJING_TZ);
 		const inboxDueToday = makeTask({
@@ -1557,23 +1890,33 @@ describe("Inbox Recycle Bin, Waiting->Active in TaskEditor, Inbox isolation, and
 
 		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
 
-		expect(await screen.findByTestId("tab-projects")).toHaveTextContent("Projects");
+		expect(await screen.findByTestId("tab-projects")).toHaveTextContent("Browse");
+		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("New Task");
 		expect(screen.getByTestId("today-committed-section")).toHaveTextContent("Committed for Today");
+		expect(screen.getByTestId("today-committed-section")).not.toHaveTextContent("Ready");
 
-		// Open TaskEditor from Today row -> transition Waiting -> Active
+		// Open TaskEditor from Today row -> transition Waiting -> Active via unified #te-status
 		fireEvent.click(screen.getByTestId("today-item-wait-en-1"));
 		const editor = await screen.findByTestId("task-editor-modal");
-		const targetSelect = within(editor).getByLabelText(en.taskEditor.transitionTo) as HTMLSelectElement;
-		expect([...targetSelect.options].map((o) => o.value)).toEqual(["Active", "Done", "Dropped"]);
+		const targetSelect = within(editor).getByTestId("task-editor-status") as HTMLSelectElement;
+		expect([...targetSelect.options].map((o) => o.value)).toEqual([
+			"Active",
+			"Someday",
+			"Waiting",
+			"Done",
+			"Dropped",
+		]);
 		expect([...targetSelect.options].map((o) => o.textContent)).toEqual([
 			"Active",
+			"Inactive",
+			"Waiting",
 			"Completed",
 			"Abandoned",
 		]);
 		expect(within(editor).getByRole("button", { name: "Delete Task" })).toBeInTheDocument();
 
 		fireEvent.change(targetSelect, { target: { value: "Active" } });
-		fireEvent.submit(within(editor).getByTestId("task-editor-transition-form"));
+		fireEvent.submit(within(editor).getByTestId("task-editor-form"));
 		await waitFor(() => expect(transitionCalls).toHaveLength(1));
 		expect(transitionCalls[0]).toEqual({
 			id: "wait-en-1",
@@ -1581,12 +1924,14 @@ describe("Inbox Recycle Bin, Waiting->Active in TaskEditor, Inbox isolation, and
 		});
 		fireEvent.keyDown(window, { key: "Escape" });
 
-		// Switch to Projects tab to inspect English project/task status labels
+		// Switch to Browse tab to inspect English labels across sub-tabs
 		fireEvent.keyDown(document.body, { key: "5" });
 		const projList = await screen.findByTestId("projects-list-panel");
 		expect(within(projList).getByTestId("project-card-proj-hold-en")).toHaveTextContent("Inactive");
-		expect(within(projList).getByTestId("project-card-proj-drop-en")).toHaveTextContent("Abandoned");
-		expect(screen.getByTestId("explorer-task-someday-en-1")).toHaveTextContent("Inactive");
+		fireEvent.click(screen.getByTestId("browse-subtab-closed"));
+		expect(await screen.findByTestId("closed-project-proj-drop-en")).toHaveTextContent("Abandoned");
+		fireEvent.click(screen.getByTestId("browse-subtab-tasks"));
+		expect(await screen.findByTestId("browse-task-someday-en-1")).toHaveTextContent("Inactive");
 	});
 });
 
@@ -1750,10 +2095,11 @@ describe("Tab hotkeys, alert strip persistence, and 409 conflict banner", () => 
 		fireEvent.keyDown(document.body, { key: "5" });
 		expect(await screen.findByTestId("projects-view")).toBeInTheDocument();
 
-		const doneBtn = within(screen.getByTestId("explorer-task-crit-1")).getByRole("button", {
-			name: zh.projects.done,
-		});
-		fireEvent.click(doneBtn);
+		fireEvent.click(screen.getByTestId("browse-subtab-tasks"));
+		fireEvent.click(await screen.findByTestId("browse-task-crit-1"));
+		const editor = await screen.findByTestId("task-editor-modal");
+		fireEvent.change(within(editor).getByTestId("task-editor-status"), { target: { value: "Done" } });
+		fireEvent.submit(within(editor).getByTestId("task-editor-form"));
 		const conflictBanner = await screen.findByTestId("conflict-recorded-banner");
 		fireEvent.click(within(conflictBanner).getByRole("button", { name: zh.alerts.resolveInReview }));
 		expect(await screen.findByTestId("review-view")).toBeInTheDocument();

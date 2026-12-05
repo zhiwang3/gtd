@@ -233,6 +233,15 @@ export interface SoftDeleteProjectPayload {
 
 export interface UpdateRecurrencePayload {
 	readonly expectedVersion?: number | undefined;
+	readonly title?: string | undefined;
+	readonly notes?: string | undefined;
+	readonly mode?: RecurrenceMode | undefined;
+	readonly anchorField?: RecurrenceAnchorField | undefined;
+	readonly anchorDate?: PlainDate | undefined;
+	readonly every?: number | undefined;
+	readonly unit?: RecurrenceUnit | undefined;
+	readonly areaId?: AreaId | null | undefined;
+	readonly alertLevel?: AlertLevel | undefined;
 	readonly active?: boolean | undefined;
 }
 
