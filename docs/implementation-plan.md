@@ -92,11 +92,11 @@ flowchart LR
 
 - [x] 依赖：`PR-04` 已合入，与 `PR-05` 互不阻塞。
 - [x] 涉及文件：`apps/web/package.json`、`apps/web/tsconfig.json`、`apps/web/vite.config.ts`、`apps/web/index.html`、`apps/web/src/**`、`apps/web/test/**`、`apps/web/scripts/**`、`package-lock.json`。
-- [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付中英文双语切换（`zh`/`en`，无中英混杂日期）、全局 5 秒快记弹窗（`c` 与 `Ctrl+K`，默认提醒为 `Silent`、直白优先级标签）、收件箱批量分诊、今日开关按钮（取消 `committedForDate` 日期手填）、全视图通用 `TaskEditor` 任务详情编辑抽屉、自定义 `DatePicker`/`DateTimePicker`/可搜索 `TimeZoneSelect`、隐藏 `nudgeWindow` 与 `estimatedMinutes`/`timeboxCapMinutes`/`Extend Timebox`、未来预览窗（含项目缓冲消耗条）、周期回顾窗（区分 `Stalled` 与 `WaitingOnly`、`UnresolvedConflicts` 合并）及项目与 DAG 编辑视图。
-- [x] 可见结果：浏览器打开本地地址即可通过中/英文键盘流完成每日捕获、分诊、今日开关、详情编辑、冲突合并与回顾全周期，且页面状态刷新后 100% 与后端持久化一致。
-- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（42 个模块 130 ms 构建）与 `npm test --workspace=@gtd/web`（2 个测试文件共 15 项测试全绿，1.67 s），覆盖 Vite 代理自动注入与 `401` 重放、快记快捷键与默认 `Silent`、中英文词典键对齐及英文日期无汉字、`DatePicker`/`DateTimePicker`/`TimeZoneSelect` 约束、今日开关（含 `committedForDate: null`）、`TaskEditor` 带 `expectedVersion` 编辑、隐藏 `nudgeWindow` 与 `timebox` 控件及冲突合并。
-- [x] Live：运行 `node apps/web/scripts/live-web-e2e.mjs` 同时启动真实 `apps/daemon` 与 `apps/web`，驱动真实无头 Chrome 走通全流程（`c` 与 `Ctrl+K` 快记、收件箱分诊、今日开关触发软 WIP `3 / 2`、批量逾期重置、重复任务生成、使用 `DatePicker`/`DateTimePicker`/`TimeZoneSelect`、`TaskEditor` 与 `PATCH /projects/:id` 编辑、切换英文校验日期无 `年/月/日`、冲突合并、`Critical` 提醒 `Ack` 并刷新页面），实测全部 DOM 断言与持久化成立，`consoleErrors: 0`、`pageErrors: 0`。
-- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中先测空库 Today 基线（7 轮 p50 `80.04 ms`、p95 `81.83 ms`），再预置 1,000 条任务测量 7 轮交互渲染：Today 窗 p50 `99.94 ms`、p95 `120.26 ms`，切换 Review 窗 p50 `80.26 ms`、p95 `139.84 ms`，均低于 `200 ms` 失败阈值（0 错误）。
+- [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付中英文双语切换（`zh`/`en`，无中英混杂日期）、全局 5 秒快记弹窗（`c` 与 `Ctrl+K`，默认提醒为 `Silent`、隐藏时区并默认 `Asia/Shanghai`）、任务行右侧星标切换重要/不重要（`★`/`☆`）、固定 4 项单选职责领域（生活/工作/学习/其他，默认其他；绑定项目时从属项目并锁定不可改）、收件箱与各视图点击条目直达 `TaskEditor`/`ProjectEditor`（无显式编辑按钮；关闭任务/项目字段锁定只读直到重开）、`Projects & DAG` 选定项目内展示全量关联任务及“在本项目下新建任务”直录框、未来预览窗与周期回顾窗、等待状态隐藏输入默认“外部”、隐藏标签/`deferUntil`/收件箱整理与批量整理、`Settings` 专注领域单选与 `todayToggle`。
+- [x] 可见结果：浏览器打开本地地址即可通过中/英文流完成捕获、点选详情编辑、星标切重要度、在项目内新建关联任务、今日开关、逾期分诊、冲突合并与回顾全周期，且刷新后 100% 与后端持久化一致。
+- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（45 个模块 136 ms 构建）与 `vitest run`（13 个测试文件共 83 项测试全绿，2.84 s；其中 `apps/web/test/ui.test.tsx` 15/15、`apps/web/test/proxy.test.ts` 2/2），覆盖 Round 2 全部 12 项简化与约束、`TaskEditor`/`ProjectEditor` 状态锁定、4 固定领域单选、`★`/`☆` 重要度切换、项目内直建任务及隐藏控件断言。
+- [x] Live：运行 `node apps/web/scripts/live-web-e2e.mjs` 同时启动真实 `apps/daemon` 与 `apps/web`，驱动真实无头 Chrome 走通全流程并输出 `status: "PASS"`、`consoleErrors: 0`、`pageErrors: 0`（覆盖 `zh`/`en` 切换、点击条进 `TaskEditor`/`ProjectEditor`、星标切换、项目内新建任务、Lookahead/Review 项目直达编辑、默认 `"外部"` 等待、无标签/`deferUntil`/时区/显式编辑/批量整理及 `Ack` 持久化）。
+- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中测 7 轮基线（p50 `80.19 ms`、p95 `140.12 ms`）与 1,000 条任务交互渲染：Today 窗 p50 `120.52 ms`、p95 `140.45 ms`，切换 Review 窗 p50 `121 ms`、p95 `160.22 ms`，均低于 `200 ms` 失败阈值（0 错误）。
 - [ ] 人工审阅门控：前端键盘快捷键映射、视觉信息密度、冲突合并与逾期分诊流交互体验须经操作者实操审阅后方可合入。
 
 ---

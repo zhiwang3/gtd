@@ -4,9 +4,12 @@ import type {
 	LookaheadWindow,
 	Project,
 	ProjectBuffer,
+	ProjectId,
+	Task,
 	TaskId,
 } from "@gtd/domain";
 import type { TransitionTaskPayload } from "../api.js";
+import { DEFAULT_BEIJING_TZ } from "../areas.js";
 import {
 	formatAlertLevelLabel,
 	formatDeadline,
@@ -16,6 +19,7 @@ import {
 	useI18n,
 } from "../i18n.js";
 import { PaginatedList } from "./PaginatedList.js";
+import { PriorityStarButton } from "./PriorityStarButton.js";
 
 export interface LookaheadViewProps {
 	readonly lookahead: LookaheadWindow;
@@ -26,7 +30,9 @@ export interface LookaheadViewProps {
 		taskId: TaskId,
 		payload: Pick<TransitionTaskPayload, "targetStatus" | "expectedVersion">,
 	) => Promise<void>;
+	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
+	readonly onOpenProject: (projectId: ProjectId) => void;
 }
 
 export function LookaheadView({
@@ -35,7 +41,9 @@ export function LookaheadView({
 	clock,
 	onAddToToday,
 	onTransitionTask,
+	onTogglePriority,
 	onOpenTask,
+	onOpenProject,
 }: LookaheadViewProps) {
 	const { lang, t } = useI18n();
 	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -50,7 +58,6 @@ export function LookaheadView({
 							{t.lookahead.windowSummary(
 								formatLocalDate(lookahead.localDate, lang),
 								formatLocalDate(lookahead.horizonEndDate, lang),
-								clock.tz,
 							)}
 						</p>
 					</div>
@@ -77,7 +84,19 @@ export function LookaheadView({
 									: 100;
 
 						return (
-							<div className="task-card" data-testid={`project-buffer-${buffer.projectId}`}>
+							<div
+								className="task-card task-card-clickable"
+								role="button"
+								tabIndex={0}
+								data-testid={`project-buffer-${buffer.projectId}`}
+								onClick={() => onOpenProject(buffer.projectId)}
+								onKeyDown={(e) => {
+									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+										e.preventDefault();
+										onOpenProject(buffer.projectId);
+									}
+								}}
+							>
 								<div className="task-row">
 									<div className="task-title-block">
 										<div className="task-title-line">
@@ -89,7 +108,6 @@ export function LookaheadView({
 											) : (
 												<span className="badge badge-avail-ready">{t.lookahead.healthyBuffer}</span>
 											)}
-											<span className="badge badge-neutral mono">{buffer.anchorTz}</span>
 										</div>
 										<div className="task-meta-line">
 											<span>{formatProjectBuffer(buffer, lang)}</span>
@@ -132,17 +150,22 @@ export function LookaheadView({
 					emptyText={t.lookahead.warningsEmpty}
 					getKey={(w) => w.task.id}
 					renderItem={(item) => (
-						<div className="task-card">
+						<div
+							className="task-card task-card-clickable"
+							role="button"
+							tabIndex={0}
+							onClick={() => onOpenTask(item.task.id)}
+							onKeyDown={(e) => {
+								if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+									e.preventDefault();
+									onOpenTask(item.task.id);
+								}
+							}}
+						>
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
-										<button
-											type="button"
-											className="task-title-btn"
-											onClick={() => onOpenTask(item.task.id)}
-										>
-											{item.task.title}
-										</button>
+										<span className="task-title">{item.task.title}</span>
 										{item.isActiveNow ? (
 											<span className="badge badge-warn">{t.lookahead.warningActive}</span>
 										) : (
@@ -154,21 +177,16 @@ export function LookaheadView({
 									</div>
 									<div className="task-meta-line">
 										<span>
-											{t.lookahead.warnStart}: {formatUtcLocalized(item.warningStartUtc, clock.tz, lang)}
+											{t.lookahead.warnStart}: {formatUtcLocalized(item.warningStartUtc, DEFAULT_BEIJING_TZ, lang)}
 										</span>
 										<span>
-											{t.lookahead.breachAt}: {formatUtcLocalized(item.breachUtc, clock.tz, lang)}
+											{t.lookahead.breachAt}: {formatUtcLocalized(item.breachUtc, DEFAULT_BEIJING_TZ, lang)}
 										</span>
 									</div>
 								</div>
-								<button
-									type="button"
-									className="btn btn-ghost btn-sm"
-									data-testid={`edit-task-${item.task.id}`}
-									onClick={() => onOpenTask(item.task.id)}
-								>
-									{t.taskEditor.editBtn}
-								</button>
+								<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+									<PriorityStarButton task={item.task} onTogglePriority={onTogglePriority} />
+								</div>
 							</div>
 						</div>
 					)}
@@ -185,17 +203,22 @@ export function LookaheadView({
 					emptyText={t.lookahead.deadlinesEmpty}
 					getKey={(d) => d.task.id}
 					renderItem={(item) => (
-						<div className="task-card">
+						<div
+							className="task-card task-card-clickable"
+							role="button"
+							tabIndex={0}
+							onClick={() => onOpenTask(item.task.id)}
+							onKeyDown={(e) => {
+								if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+									e.preventDefault();
+									onOpenTask(item.task.id);
+								}
+							}}
+						>
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
-										<button
-											type="button"
-											className="task-title-btn"
-											onClick={() => onOpenTask(item.task.id)}
-										>
-											{item.task.title}
-										</button>
+										<span className="task-title">{item.task.title}</span>
 										{item.isOverdue ? <span className="badge badge-danger">{t.lookahead.overdue}</span> : null}
 										<span className={`badge badge-alert-${item.task.alertLevel.toLowerCase()}`}>
 											{formatAlertLevelLabel(item.task.alertLevel, lang)}
@@ -210,14 +233,9 @@ export function LookaheadView({
 										) : null}
 									</div>
 								</div>
-								<button
-									type="button"
-									className="btn btn-ghost btn-sm"
-									data-testid={`edit-task-${item.task.id}`}
-									onClick={() => onOpenTask(item.task.id)}
-								>
-									{t.taskEditor.editBtn}
-								</button>
+								<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+									<PriorityStarButton task={item.task} onTogglePriority={onTogglePriority} />
+								</div>
 							</div>
 						</div>
 					)}
@@ -234,17 +252,22 @@ export function LookaheadView({
 					emptyText={t.lookahead.scheduledEmpty}
 					getKey={(s) => s.task.id}
 					renderItem={(item) => (
-						<div className="task-card">
+						<div
+							className="task-card task-card-clickable"
+							role="button"
+							tabIndex={0}
+							onClick={() => onOpenTask(item.task.id)}
+							onKeyDown={(e) => {
+								if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+									e.preventDefault();
+									onOpenTask(item.task.id);
+								}
+							}}
+						>
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
-										<button
-											type="button"
-											className="task-title-btn"
-											onClick={() => onOpenTask(item.task.id)}
-										>
-											{item.task.title}
-										</button>
+										<span className="task-title">{item.task.title}</span>
 										{item.isPastDue ? <span className="badge badge-warn">{t.today.pastScheduled}</span> : null}
 										<span className="badge badge-neutral">{t.taskStatus[item.task.lifecycle.status]}</span>
 									</div>
@@ -254,7 +277,7 @@ export function LookaheadView({
 										</span>
 									</div>
 								</div>
-								<div className="btn-row">
+								<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 									{item.task.lifecycle.status === "Active" ? (
 										<button
 											type="button"
@@ -264,14 +287,7 @@ export function LookaheadView({
 											{t.todayToggle.addToToday}
 										</button>
 									) : null}
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm"
-										data-testid={`edit-task-${item.task.id}`}
-										onClick={() => onOpenTask(item.task.id)}
-									>
-										{t.taskEditor.editBtn}
-									</button>
+									<PriorityStarButton task={item.task} onTogglePriority={onTogglePriority} />
 								</div>
 							</div>
 						</div>
@@ -289,30 +305,31 @@ export function LookaheadView({
 					emptyText={t.lookahead.followUpsEmpty}
 					getKey={(f) => f.task.id}
 					renderItem={(item) => (
-						<div className="task-card">
+						<div
+							className="task-card task-card-clickable"
+							role="button"
+							tabIndex={0}
+							onClick={() => onOpenTask(item.task.id)}
+							onKeyDown={(e) => {
+								if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+									e.preventDefault();
+									onOpenTask(item.task.id);
+								}
+							}}
+						>
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
-										<button
-											type="button"
-											className="task-title-btn"
-											onClick={() => onOpenTask(item.task.id)}
-										>
-											{item.task.title}
-										</button>
+										<span className="task-title">{item.task.title}</span>
 										{item.isDueNow ? <span className="badge badge-warn">{t.lookahead.followUpDue}</span> : null}
 									</div>
 									<div className="task-meta-line">
 										<span>
-											{t.lookahead.waitingOn}:{" "}
-											{item.task.lifecycle.status === "Waiting" ? item.task.lifecycle.waitingOn : "—"}
-										</span>
-										<span>
-											{t.lookahead.followUpAt}: {formatUtcLocalized(item.followUpAt, clock.tz, lang)}
+											{t.lookahead.followUpAt}: {formatUtcLocalized(item.followUpAt, DEFAULT_BEIJING_TZ, lang)}
 										</span>
 									</div>
 								</div>
-								<div className="btn-row">
+								<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm"
@@ -337,14 +354,7 @@ export function LookaheadView({
 									>
 										{t.lookahead.done}
 									</button>
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm"
-										data-testid={`edit-task-${item.task.id}`}
-										onClick={() => onOpenTask(item.task.id)}
-									>
-										{t.taskEditor.editBtn}
-									</button>
+									<PriorityStarButton task={item.task} onTogglePriority={onTogglePriority} />
 								</div>
 							</div>
 						</div>

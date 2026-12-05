@@ -1,44 +1,30 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import type {
-	AlertLevel,
-	Area,
-	AreaId,
-	IanaTimeZone,
-	PlainDate,
-	Priority,
-	Project,
-	ProjectId,
-} from "@gtd/domain";
+import type { AlertLevel, AreaId, PlainDate } from "@gtd/domain";
 import type { CaptureTaskPayload } from "../api.js";
-import { formatAlertLevelLabel, formatPriorityLabel, useI18n } from "../i18n.js";
+import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ } from "../areas.js";
+import { formatAlertLevelLabel, useI18n } from "../i18n.js";
 import {
 	createEmptyDeadlineDraft,
 	parseDeadlineDraft,
 	parseOptionalPositiveIntField,
-	parseTagsInput,
 	type DeadlineDraft,
 } from "../validation.js";
+import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker, getBrowserLocalToday } from "./DatePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 
 export interface QuickCaptureModalProps {
 	readonly open: boolean;
-	readonly defaultTz: IanaTimeZone;
 	readonly todayDate?: PlainDate | undefined;
 	readonly defaultAlertLevel?: AlertLevel | undefined;
-	readonly projects: readonly Project[];
-	readonly areas: readonly Area[];
 	readonly onClose: () => void;
 	readonly onSubmit: (payload: CaptureTaskPayload) => Promise<void>;
 }
 
 export function QuickCaptureModal({
 	open,
-	defaultTz,
 	todayDate,
 	defaultAlertLevel = "Silent",
-	projects,
-	areas,
 	onClose,
 	onSubmit,
 }: QuickCaptureModalProps) {
@@ -48,16 +34,13 @@ export function QuickCaptureModal({
 	const [title, setTitle] = useState("");
 	const [showDetails, setShowDetails] = useState(false);
 	const [notes, setNotes] = useState("");
-	const [priority, setPriority] = useState<Priority>("P2");
 	const [alertLevel, setAlertLevel] = useState<AlertLevel>(defaultAlertLevel);
-	const [projectId, setProjectId] = useState("");
-	const [areaId, setAreaId] = useState("");
-	const [tagsRaw, setTagsRaw] = useState("");
+	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
 	const [scheduled, setScheduled] = useState<PlainDate | "">("");
-	const [deferUntil, setDeferUntil] = useState<PlainDate | "">("");
-	const [commitToToday, setCommitToToday] = useState(false);
 	const [warningLeadDays, setWarningLeadDays] = useState("");
-	const [deadline, setDeadline] = useState<DeadlineDraft>(() => createEmptyDeadlineDraft(defaultTz));
+	const [deadline, setDeadline] = useState<DeadlineDraft>(() =>
+		createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ),
+	);
 	const [error, setError] = useState<string | null>(null);
 	const [submitting, setSubmitting] = useState(false);
 
@@ -67,34 +50,21 @@ export function QuickCaptureModal({
 		}
 		setTitle("");
 		setNotes("");
-		setPriority("P2");
 		setAlertLevel(defaultAlertLevel);
-		setProjectId("");
-		setAreaId("");
-		setTagsRaw("");
+		setAreaId(DEFAULT_AREA_ID);
 		setScheduled("");
-		setDeferUntil("");
-		setCommitToToday(false);
 		setWarningLeadDays("");
-		setDeadline(createEmptyDeadlineDraft(defaultTz));
+		setDeadline(createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ));
 		setShowDetails(false);
 		setError(null);
 		setSubmitting(false);
 
 		titleInputRef.current?.focus();
-	}, [open, defaultAlertLevel, defaultTz]);
+	}, [open, defaultAlertLevel]);
 
 	if (!open) {
 		return null;
 	}
-
-	const openProjects = projects.filter(
-		(p) =>
-			p.deletedAt === null &&
-			p.conflictOf === null &&
-			(p.status === "Active" || p.status === "OnHold"),
-	);
-	const liveAreas = areas.filter((a) => a.deletedAt === null && a.conflictOf === null);
 
 	async function handleSubmit(e: FormEvent): Promise<void> {
 		e.preventDefault();
@@ -105,11 +75,6 @@ export function QuickCaptureModal({
 			return;
 		}
 
-		const tagsRes = parseTagsInput(tagsRaw, t.quickCapture.invalidTag);
-		if (!tagsRes.ok) {
-			setError(tagsRes.error);
-			return;
-		}
 		const dlRes = parseDeadlineDraft(deadline, {
 			dateRequired: t.deadline.dateRequiredError,
 			instantRequired: t.deadline.instantRequiredError,
@@ -132,14 +97,10 @@ export function QuickCaptureModal({
 		try {
 			const payload: CaptureTaskPayload = {
 				title: trimmedTitle,
+				areaId,
 				...(notes.trim().length > 0 ? { notes: notes.trim() } : {}),
-				...(projectId ? { projectId: projectId as ProjectId, areaId: null } : {}),
-				...(!projectId && areaId ? { areaId: areaId as AreaId } : {}),
-				...(tagsRes.tags.length > 0 ? { tags: tagsRes.tags } : {}),
-				...(showDetails ? { priority, alertLevel } : {}),
+				...(showDetails ? { alertLevel } : {}),
 				...(scheduled !== "" ? { scheduled } : {}),
-				...(deferUntil !== "" ? { deferUntil } : {}),
-				...(commitToToday ? { committedForDate: effectiveToday } : {}),
 				...(dlRes.value !== null ? { hardDeadline: dlRes.value } : {}),
 				...(leadRes.value !== null ? { warningLeadDays: leadRes.value } : {}),
 			};
@@ -233,19 +194,17 @@ export function QuickCaptureModal({
 								/>
 							</div>
 
-							<div>
-								<label htmlFor="qc-priority" className="field-label">
-									{t.quickCapture.priority}
-								</label>
-								<select
-									id="qc-priority"
-									value={priority}
-									onChange={(e) => setPriority(e.target.value as Priority)}
-								>
-									<option value="P1">{formatPriorityLabel("P1", lang)}</option>
-									<option value="P2">{formatPriorityLabel("P2", lang)}</option>
-									<option value="P3">{formatPriorityLabel("P3", lang)}</option>
-								</select>
+							<div className="span-2">
+								<span className="field-label">{t.quickCapture.area}</span>
+								<AreaRadioGroup
+									name="qc-area"
+									value={areaId}
+									ariaLabel={t.quickCapture.area}
+									testIdPrefix="qc-area"
+									onChange={(next) => {
+										if (next !== "") setAreaId(next);
+									}}
+								/>
 							</div>
 
 							<div>
@@ -264,61 +223,6 @@ export function QuickCaptureModal({
 							</div>
 
 							<div>
-								<label htmlFor="qc-project" className="field-label">
-									{t.quickCapture.project}
-								</label>
-								<select
-									id="qc-project"
-									value={projectId}
-									onChange={(e) => {
-										setProjectId(e.target.value);
-										if (e.target.value) {
-											setAreaId("");
-										}
-									}}
-								>
-									<option value="">{t.quickCapture.projectStandalone}</option>
-									{openProjects.map((p) => (
-										<option key={p.id} value={p.id}>
-											{p.title}
-										</option>
-									))}
-								</select>
-							</div>
-
-							<div>
-								<label htmlFor="qc-area" className="field-label">
-									{t.quickCapture.area} {projectId ? t.quickCapture.areaFromProject : ""}
-								</label>
-								<select
-									id="qc-area"
-									value={areaId}
-									disabled={projectId !== ""}
-									onChange={(e) => setAreaId(e.target.value)}
-								>
-									<option value="">{t.common.none}</option>
-									{liveAreas.map((a) => (
-										<option key={a.id} value={a.id}>
-											{a.name}
-										</option>
-									))}
-								</select>
-							</div>
-
-							<div className="span-2">
-								<label htmlFor="qc-tags" className="field-label">
-									{t.quickCapture.tags}
-								</label>
-								<input
-									id="qc-tags"
-									type="text"
-									placeholder={t.quickCapture.tagsPlaceholder}
-									value={tagsRaw}
-									onChange={(e) => setTagsRaw(e.target.value)}
-								/>
-							</div>
-
-							<div>
 								<label htmlFor="qc-scheduled" className="field-label">
 									{t.quickCapture.scheduled}
 								</label>
@@ -329,33 +233,6 @@ export function QuickCaptureModal({
 									ariaLabel={t.quickCapture.scheduled}
 									onChange={setScheduled}
 								/>
-							</div>
-
-							<div>
-								<label htmlFor="qc-defer" className="field-label">
-									{t.quickCapture.deferUntil}
-								</label>
-								<DatePicker
-									id="qc-defer"
-									value={deferUntil}
-									referenceDate={effectiveToday}
-									ariaLabel={t.quickCapture.deferUntil}
-									onChange={setDeferUntil}
-								/>
-							</div>
-
-							<div>
-								<span className="field-label">{t.quickCapture.todayLabel}</span>
-								<button
-									type="button"
-									id="qc-today-toggle"
-									data-testid="qc-today-toggle"
-									aria-pressed={commitToToday}
-									className={`btn btn-sm ${commitToToday ? "btn-primary" : "btn-ghost"}`}
-									onClick={() => setCommitToToday((prev) => !prev)}
-								>
-									{commitToToday ? t.todayToggle.removeFromToday : t.todayToggle.addToToday}
-								</button>
 							</div>
 
 							<div>

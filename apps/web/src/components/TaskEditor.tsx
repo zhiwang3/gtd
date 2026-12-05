@@ -3,15 +3,12 @@ import {
 	computeAvailability,
 	isOpenLifecycleStatus,
 	type AlertLevel,
-	type Area,
 	type AreaId,
 	type ClockContext,
 	type DropReason,
 	type IsoUtc,
 	type PlainDate,
-	type Priority,
 	type Project,
-	type ProjectId,
 	type SeriesEndAction,
 	type Task,
 	type TaskDependency,
@@ -19,21 +16,16 @@ import {
 	type TaskStatus,
 } from "@gtd/domain";
 import { TaskConflictError, type TransitionTaskPayload, type TriageTaskPayload } from "../api.js";
-import {
-	formatAlertLevelLabel,
-	formatDateTime,
-	formatLocalDate,
-	formatPriorityLabel,
-	useI18n,
-} from "../i18n.js";
+import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ, DEFAULT_WAITING_ON } from "../areas.js";
+import { formatAlertLevelLabel, formatDateTime, useI18n } from "../i18n.js";
 import {
 	deadlineToDraft,
 	isRecurringSeriesEndingCheckNeeded,
 	parseDeadlineDraft,
 	parseOptionalPositiveIntField,
-	parseTagsInput,
 	type DeadlineDraft,
 } from "../validation.js";
+import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
@@ -53,14 +45,11 @@ export interface TaskEditorProps {
 	readonly task: Task | null;
 	readonly tasks: readonly Task[];
 	readonly projects: readonly Project[];
-	readonly areas: readonly Area[];
 	readonly dependencies: readonly TaskDependency[];
 	readonly clock: ClockContext;
 	readonly onClose: () => void;
 	readonly onUpdateTask: (taskId: TaskId, payload: TriageTaskPayload) => Promise<void>;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
-	readonly onAddToToday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
-	readonly onRemoveFromToday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
 	readonly onSoftDeleteTask: (
 		taskId: TaskId,
 		payload: { readonly expectedVersion?: number; readonly seriesAction?: SeriesEndAction },
@@ -71,35 +60,28 @@ export function TaskEditor({
 	task,
 	tasks,
 	projects,
-	areas,
 	dependencies,
 	clock,
 	onClose,
 	onUpdateTask,
 	onTransitionTask,
-	onAddToToday,
-	onRemoveFromToday,
 	onSoftDeleteTask,
 }: TaskEditorProps) {
 	const { lang, t } = useI18n();
 
 	const [title, setTitle] = useState("");
 	const [notes, setNotes] = useState("");
-	const [projectId, setProjectId] = useState("");
-	const [areaId, setAreaId] = useState("");
-	const [tagsRaw, setTagsRaw] = useState("");
-	const [priority, setPriority] = useState<Priority>("P2");
+	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
 	const [alertLevel, setAlertLevel] = useState<AlertLevel>("Silent");
 	const [scheduled, setScheduled] = useState<PlainDate | "">("");
-	const [deferUntil, setDeferUntil] = useState<PlainDate | "">("");
 	const [warningLeadDays, setWarningLeadDays] = useState("");
-	const [deadline, setDeadline] = useState<DeadlineDraft>(() => deadlineToDraft(null, clock.tz));
-	const [waitingOn, setWaitingOn] = useState("");
+	const [deadline, setDeadline] = useState<DeadlineDraft>(() =>
+		deadlineToDraft(null, DEFAULT_BEIJING_TZ),
+	);
 	const [followUpAt, setFollowUpAt] = useState<IsoUtc | "">("");
 
 	// Transition controls
 	const [targetStatus, setTargetStatus] = useState<TaskStatus>("Active");
-	const [transWaitingOn, setTransWaitingOn] = useState("");
 	const [transFollowUpAt, setTransFollowUpAt] = useState<IsoUtc | "">("");
 	const [dropReason, setDropReason] = useState<DropReason>("cancelled");
 	const [seriesAction, setSeriesAction] = useState<SeriesEndAction>("advance_next");
@@ -116,21 +98,6 @@ export function TaskEditor({
 	const taskId = task?.id ?? null;
 	const taskVersion = task?.version ?? 0;
 	const prevTaskIdRef = useRef<TaskId | null>(null);
-
-	const openProjects = useMemo(
-		() =>
-			projects.filter(
-				(p) =>
-					p.deletedAt === null &&
-					p.conflictOf === null &&
-					(p.status === "Active" || p.status === "OnHold" || p.id === task?.projectId),
-			),
-		[projects, task?.projectId],
-	);
-	const liveAreas = useMemo(
-		() => areas.filter((a) => a.deletedAt === null && a.conflictOf === null),
-		[areas],
-	);
 
 	const allowedTargets = useMemo(() => {
 		if (task === null) {
@@ -161,16 +128,11 @@ export function TaskEditor({
 		}
 		setTitle(task.title);
 		setNotes(task.notes);
-		setProjectId(task.projectId ?? "");
-		setAreaId(task.areaId ?? "");
-		setTagsRaw(task.tags.join(", "));
-		setPriority(task.priority);
+		setAreaId(task.areaId ?? DEFAULT_AREA_ID);
 		setAlertLevel(task.alertLevel);
 		setScheduled(task.scheduled ?? "");
-		setDeferUntil(task.deferUntil ?? "");
 		setWarningLeadDays(task.warningLeadDays !== null ? String(task.warningLeadDays) : "");
-		setDeadline(deadlineToDraft(task.hardDeadline, clock.tz));
-		setWaitingOn(task.lifecycle.status === "Waiting" ? task.lifecycle.waitingOn : "");
+		setDeadline(deadlineToDraft(task.hardDeadline, DEFAULT_BEIJING_TZ));
 		setFollowUpAt(
 			task.lifecycle.status === "Waiting" ? (task.lifecycle.followUpAt ?? "") : "",
 		);
@@ -179,7 +141,6 @@ export function TaskEditor({
 			(st) => st !== "Skipped" || task.recurrenceRuleId !== null,
 		);
 		setTargetStatus(targets[0] ?? "Active");
-		setTransWaitingOn(task.lifecycle.status === "Waiting" ? task.lifecycle.waitingOn : "");
 		setTransFollowUpAt(
 			task.lifecycle.status === "Waiting" ? (task.lifecycle.followUpAt ?? "") : "",
 		);
@@ -193,7 +154,7 @@ export function TaskEditor({
 			setSavedMessage(null);
 			prevTaskIdRef.current = taskId;
 		}
-	}, [taskId, taskVersion, clock.tz]);
+	}, [taskId, taskVersion]);
 
 	if (task === null) {
 		return null;
@@ -208,32 +169,24 @@ export function TaskEditor({
 		.filter((u): u is Task => u !== undefined);
 	const availability = computeAvailability(task, currentProject, upstreams, clock.localDate);
 	const isConflictCopy = task.conflictOf !== null;
-	const canCommitForToday =
-		task.lifecycle.status === "Active" ||
-		task.lifecycle.status === "InProgress" ||
-		task.lifecycle.status === "Waiting";
+	const isTerminal =
+		task.lifecycle.status === "Done" ||
+		task.lifecycle.status === "Skipped" ||
+		task.lifecycle.status === "Dropped";
+	const isReadOnly = task.deletedAt !== null || isTerminal;
+	const isProjectBound = task.projectId !== null;
+	const displayedAreaId: AreaId = isProjectBound
+		? (currentProject?.areaId ?? DEFAULT_AREA_ID)
+		: areaId;
 	const needsSeriesAction = isRecurringSeriesEndingCheckNeeded(task);
-	const isReopenTransition =
-		(task.lifecycle.status === "Done" ||
-			task.lifecycle.status === "Skipped" ||
-			task.lifecycle.status === "Dropped") &&
-		targetStatus === "Active";
+	const isReopenTransition = isTerminal && targetStatus === "Active";
 
 	async function handleSave(e: FormEvent): Promise<void> {
 		e.preventDefault();
-		if (task === null) return;
+		if (task === null || isReadOnly) return;
 		const trimmedTitle = title.trim();
 		if (trimmedTitle.length === 0) {
 			setError(t.taskEditor.titleRequired);
-			return;
-		}
-		if (task.lifecycle.status === "Waiting" && waitingOn.trim().length === 0) {
-			setError(t.taskEditor.waitingOnRequired);
-			return;
-		}
-		const tagsRes = parseTagsInput(tagsRaw, t.quickCapture.invalidTag);
-		if (!tagsRes.ok) {
-			setError(tagsRes.error);
 			return;
 		}
 		const leadRes = parseOptionalPositiveIntField(warningLeadDays, 0, t.taskEditor.warningLeadLabel, {
@@ -261,18 +214,13 @@ export function TaskEditor({
 				expectedVersion: task.version,
 				title: trimmedTitle,
 				notes,
-				projectId: projectId ? (projectId as ProjectId) : null,
-				areaId: projectId ? null : areaId ? (areaId as AreaId) : null,
-				tags: tagsRes.tags,
-				priority,
+				...(!isProjectBound ? { areaId } : {}),
 				alertLevel,
 				scheduled: scheduled === "" ? null : scheduled,
-				deferUntil: deferUntil === "" ? null : deferUntil,
 				hardDeadline: dlRes.value,
 				warningLeadDays: leadRes.value,
 				...(task.lifecycle.status === "Waiting"
 					? {
-							waitingOn: waitingOn.trim(),
 							followUpAt: followUpAt === "" ? null : followUpAt,
 						}
 					: {}),
@@ -292,11 +240,7 @@ export function TaskEditor({
 
 	async function handleTransition(e: FormEvent): Promise<void> {
 		e.preventDefault();
-		if (task === null) return;
-		if (targetStatus === "Waiting" && transWaitingOn.trim().length === 0) {
-			setError(t.taskEditor.waitingOnRequired);
-			return;
-		}
+		if (task === null || task.deletedAt !== null) return;
 		setError(null);
 		setSavedMessage(null);
 		setBusy(true);
@@ -306,7 +250,7 @@ export function TaskEditor({
 				expectedVersion: task.version,
 				...(targetStatus === "Waiting"
 					? {
-							waitingOn: transWaitingOn.trim(),
+							waitingOn: DEFAULT_WAITING_ON,
 							followUpAt: transFollowUpAt === "" ? null : transFollowUpAt,
 						}
 					: {}),
@@ -327,29 +271,6 @@ export function TaskEditor({
 				return;
 			}
 			setError(err instanceof Error ? err.message : "Transition failed.");
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	async function handleTodayAction(action: "add" | "remove"): Promise<void> {
-		if (task === null) return;
-		setError(null);
-		setSavedMessage(null);
-		setBusy(true);
-		try {
-			if (action === "add") {
-				await onAddToToday(task.id, task.version);
-			} else {
-				await onRemoveFromToday(task.id, task.version);
-			}
-			setSavedMessage(t.taskEditor.savedNotice);
-		} catch (err) {
-			if (err instanceof TaskConflictError) {
-				onClose();
-				return;
-			}
-			setError(err instanceof Error ? err.message : "Failed to update Today commitment.");
 		} finally {
 			setBusy(false);
 		}
@@ -420,12 +341,12 @@ export function TaskEditor({
 								{t.taskEditor.availabilityLabel}: {t.availability[availability]}
 							</span>
 						) : null}
-						<span className={`badge badge-priority-${task.priority.toLowerCase()}`}>
-							{formatPriorityLabel(task.priority, lang)}
-						</span>
 						<span className={`badge badge-alert-${task.alertLevel.toLowerCase()}`}>
 							{formatAlertLevelLabel(task.alertLevel, lang)}
 						</span>
+						{currentProject !== null ? (
+							<span className="badge badge-neutral">{currentProject.title}</span>
+						) : null}
 						{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
 							<span className="badge badge-info mono">
 								{t.taskEditor.recurrenceLabel} #{task.occurrenceIndex}
@@ -435,24 +356,19 @@ export function TaskEditor({
 
 					<div className="task-meta-line">
 						<span>
-							{t.taskEditor.createdAtLabel}: {formatDateTime(task.createdAt, clock.tz, lang)}
+							{t.taskEditor.createdAtLabel}: {formatDateTime(task.createdAt, DEFAULT_BEIJING_TZ, lang)}
 						</span>
 						<span>
-							{t.taskEditor.updatedAtLabel}: {formatDateTime(task.updatedAt, clock.tz, lang)}
+							{t.taskEditor.updatedAtLabel}: {formatDateTime(task.updatedAt, DEFAULT_BEIJING_TZ, lang)}
 						</span>
 					</div>
 
-					{task.lifecycle.status === "Waiting" ? (
+					{task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null ? (
 						<div className="task-meta-line">
 							<span>
-								{t.taskEditor.waitingOnLabel}: <strong>{task.lifecycle.waitingOn}</strong>
+								{t.taskEditor.followUpAtLabel}:{" "}
+								{formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
 							</span>
-							{task.lifecycle.followUpAt !== null ? (
-								<span>
-									{t.taskEditor.followUpAtLabel}:{" "}
-									{formatDateTime(task.lifecycle.followUpAt, clock.tz, lang)}
-								</span>
-							) : null}
 						</div>
 					) : null}
 
@@ -463,47 +379,16 @@ export function TaskEditor({
 							</span>
 						</div>
 					) : null}
-
-					<div className="btn-row-between" style={{ marginTop: "6px" }}>
-						<span className="muted-text">
-							{t.taskEditor.todayStatusLabel}:{" "}
-							<strong>
-								{task.committedForDate !== null
-									? t.taskEditor.committedFor(formatLocalDate(task.committedForDate, lang))
-									: t.taskEditor.notCommitted}
-							</strong>
-						</span>
-						{canCommitForToday && !isConflictCopy ? (
-							<div className="btn-row">
-								{task.committedForDate !== clock.localDate ? (
-									<button
-										type="button"
-										className="btn btn-primary btn-sm"
-										data-testid="task-editor-add-today"
-										disabled={busy}
-										onClick={() => void handleTodayAction("add")}
-									>
-										{t.todayToggle.addToToday}
-									</button>
-								) : null}
-								{task.committedForDate !== null ? (
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm"
-										data-testid="task-editor-remove-today"
-										disabled={busy}
-										onClick={() => void handleTodayAction("remove")}
-									>
-										{t.todayToggle.removeFromToday}
-									</button>
-								) : null}
-							</div>
-						) : null}
-					</div>
 				</div>
 
 				{isConflictCopy ? (
 					<div className="alert-inline alert-warn">{t.taskEditor.conflictNotice}</div>
+				) : null}
+
+				{!isConflictCopy && isReadOnly ? (
+					<div className="readonly-banner" role="status" data-testid="task-editor-readonly-notice">
+						{t.taskEditor.readonlyNotice}
+					</div>
 				) : null}
 
 				{error !== null ? (
@@ -527,6 +412,7 @@ export function TaskEditor({
 								<input
 									id="te-title"
 									type="text"
+									disabled={isReadOnly || busy}
 									value={title}
 									onChange={(e) => setTitle(e.target.value)}
 								/>
@@ -539,64 +425,32 @@ export function TaskEditor({
 								<textarea
 									id="te-notes"
 									rows={2}
+									disabled={isReadOnly || busy}
 									value={notes}
 									onChange={(e) => setNotes(e.target.value)}
 								/>
 							</div>
 
-							<div>
-								<label htmlFor="te-project" className="field-label">
-									{t.taskEditor.projectLabel}
-								</label>
-								<select
-									id="te-project"
-									value={projectId}
-									onChange={(e) => {
-										setProjectId(e.target.value);
-										if (e.target.value) setAreaId("");
-									}}
-								>
-									<option value="">{t.common.none}</option>
-									{openProjects.map((p) => (
-										<option key={p.id} value={p.id}>
-											{p.title}
-										</option>
-									))}
-								</select>
-							</div>
-
-							<div>
-								<label htmlFor="te-area" className="field-label">
+							<div className="span-2">
+								<span className="field-label">
 									{t.taskEditor.areaLabel}
-								</label>
-								<select
-									id="te-area"
-									value={areaId}
-									disabled={projectId !== ""}
-									onChange={(e) => setAreaId(e.target.value)}
-								>
-									<option value="">{t.common.none}</option>
-									{liveAreas.map((a) => (
-										<option key={a.id} value={a.id}>
-											{a.name}
-										</option>
-									))}
-								</select>
-							</div>
-
-							<div>
-								<label htmlFor="te-priority" className="field-label">
-									{t.taskEditor.priorityLabel}
-								</label>
-								<select
-									id="te-priority"
-									value={priority}
-									onChange={(e) => setPriority(e.target.value as Priority)}
-								>
-									<option value="P1">{formatPriorityLabel("P1", lang)}</option>
-									<option value="P2">{formatPriorityLabel("P2", lang)}</option>
-									<option value="P3">{formatPriorityLabel("P3", lang)}</option>
-								</select>
+									{currentProject !== null ? (
+										<span className="muted-text">
+											{" "}
+											({t.taskEditor.derivedFromProject(currentProject.title)})
+										</span>
+									) : null}
+								</span>
+								<AreaRadioGroup
+									name="te-area"
+									value={displayedAreaId}
+									disabled={isReadOnly || busy || isProjectBound}
+									ariaLabel={t.taskEditor.areaLabel}
+									testIdPrefix="te-area"
+									onChange={(next) => {
+										if (next !== "") setAreaId(next);
+									}}
+								/>
 							</div>
 
 							<div>
@@ -605,6 +459,7 @@ export function TaskEditor({
 								</label>
 								<select
 									id="te-alert"
+									disabled={isReadOnly || busy}
 									value={alertLevel}
 									onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
 								>
@@ -612,19 +467,6 @@ export function TaskEditor({
 									<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
 									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
 								</select>
-							</div>
-
-							<div className="span-2">
-								<label htmlFor="te-tags" className="field-label">
-									{t.taskEditor.tagsLabel}
-								</label>
-								<input
-									id="te-tags"
-									type="text"
-									placeholder={t.quickCapture.tagsPlaceholder}
-									value={tagsRaw}
-									onChange={(e) => setTagsRaw(e.target.value)}
-								/>
 							</div>
 
 							<div>
@@ -636,50 +478,26 @@ export function TaskEditor({
 									value={scheduled}
 									referenceDate={clock.localDate}
 									ariaLabel={t.taskEditor.scheduledLabel}
+									disabled={isReadOnly || busy}
 									onChange={setScheduled}
 								/>
 							</div>
 
-							<div>
-								<label htmlFor="te-defer" className="field-label">
-									{t.taskEditor.deferUntilLabel}
-								</label>
-								<DatePicker
-									id="te-defer"
-									value={deferUntil}
-									referenceDate={clock.localDate}
-									ariaLabel={t.taskEditor.deferUntilLabel}
-									onChange={setDeferUntil}
-								/>
-							</div>
-
 							{task.lifecycle.status === "Waiting" ? (
-								<>
-									<div>
-										<label htmlFor="te-wait-on" className="field-label">
-											{t.taskEditor.waitingOnLabel}
-										</label>
-										<input
-											id="te-wait-on"
-											type="text"
-											value={waitingOn}
-											onChange={(e) => setWaitingOn(e.target.value)}
-										/>
-									</div>
-									<div>
-										<label htmlFor="te-follow-up" className="field-label">
-											{t.taskEditor.followUpAtLabel}
-										</label>
-										<DateTimePicker
-											id="te-follow-up"
-											value={followUpAt}
-											tz={clock.tz}
-											referenceDate={clock.localDate}
-											ariaLabel={t.taskEditor.followUpAtLabel}
-											onChange={setFollowUpAt}
-										/>
-									</div>
-								</>
+								<div className="span-2">
+									<label htmlFor="te-follow-up" className="field-label">
+										{t.taskEditor.followUpAtLabel}
+									</label>
+									<DateTimePicker
+										id="te-follow-up"
+										value={followUpAt}
+										tz={DEFAULT_BEIJING_TZ}
+										referenceDate={clock.localDate}
+										ariaLabel={t.taskEditor.followUpAtLabel}
+										disabled={isReadOnly || busy}
+										onChange={setFollowUpAt}
+									/>
+								</div>
 							) : null}
 
 							<div>
@@ -690,6 +508,7 @@ export function TaskEditor({
 									id="te-lead"
 									type="number"
 									min={0}
+									disabled={isReadOnly || busy}
 									value={warningLeadDays}
 									onChange={(e) => setWarningLeadDays(e.target.value)}
 								/>
@@ -700,12 +519,18 @@ export function TaskEditor({
 									idPrefix="te-dl"
 									value={deadline}
 									referenceDate={clock.localDate}
+									disabled={isReadOnly || busy}
 									onChange={setDeadline}
 								/>
 							</div>
 
 							<div className="span-2 btn-row-end">
-								<button type="submit" className="btn btn-primary" disabled={busy} data-testid="task-editor-save">
+								<button
+									type="submit"
+									className="btn btn-primary"
+									disabled={isReadOnly || busy}
+									data-testid="task-editor-save"
+								>
 									{busy ? t.taskEditor.saving : t.taskEditor.saveChanges}
 								</button>
 							</div>
@@ -725,6 +550,7 @@ export function TaskEditor({
 									</label>
 									<select
 										id="te-trans-target"
+										disabled={task.deletedAt !== null || busy}
 										value={targetStatus}
 										onChange={(e) => setTargetStatus(e.target.value as TaskStatus)}
 									>
@@ -737,32 +563,20 @@ export function TaskEditor({
 								</div>
 
 								{targetStatus === "Waiting" ? (
-									<>
-										<div>
-											<label htmlFor="te-trans-wait" className="field-label">
-												{t.taskEditor.waitingOnLabel} *
-											</label>
-											<input
-												id="te-trans-wait"
-												type="text"
-												value={transWaitingOn}
-												onChange={(e) => setTransWaitingOn(e.target.value)}
-											/>
-										</div>
-										<div className="span-2">
-											<label htmlFor="te-trans-followup" className="field-label">
-												{t.taskEditor.followUpAtLabel}
-											</label>
-											<DateTimePicker
-												id="te-trans-followup"
-												value={transFollowUpAt}
-												tz={clock.tz}
-												referenceDate={clock.localDate}
-												ariaLabel={t.taskEditor.followUpAtLabel}
-												onChange={setTransFollowUpAt}
-											/>
-										</div>
-									</>
+									<div className="span-2">
+										<label htmlFor="te-trans-followup" className="field-label">
+											{t.taskEditor.followUpAtLabel}
+										</label>
+										<DateTimePicker
+											id="te-trans-followup"
+											value={transFollowUpAt}
+											tz={DEFAULT_BEIJING_TZ}
+											referenceDate={clock.localDate}
+											ariaLabel={t.taskEditor.followUpAtLabel}
+											disabled={task.deletedAt !== null || busy}
+											onChange={setTransFollowUpAt}
+										/>
+									</div>
 								) : null}
 
 								{targetStatus === "Dropped" ? (
@@ -773,6 +587,7 @@ export function TaskEditor({
 											</label>
 											<select
 												id="te-trans-drop-reason"
+												disabled={task.deletedAt !== null || busy}
 												value={dropReason}
 												onChange={(e) => setDropReason(e.target.value as DropReason)}
 											>
@@ -788,6 +603,7 @@ export function TaskEditor({
 												</label>
 												<select
 													id="te-trans-series"
+													disabled={task.deletedAt !== null || busy}
 													value={seriesAction}
 													onChange={(e) => setSeriesAction(e.target.value as SeriesEndAction)}
 												>
@@ -819,7 +635,11 @@ export function TaskEditor({
 								<button
 									type="submit"
 									className="btn btn-ghost btn-sm"
-									disabled={busy || (targetStatus === "InProgress" && availability !== "Ready")}
+									disabled={
+										task.deletedAt !== null ||
+										busy ||
+										(targetStatus === "InProgress" && availability !== "Ready")
+									}
 								>
 									{t.taskEditor.applyTransition}
 								</button>
@@ -832,7 +652,7 @@ export function TaskEditor({
 								<button
 									type="button"
 									className="btn btn-ghost btn-sm text-danger"
-									disabled={busy}
+									disabled={task.deletedAt !== null || busy}
 									onClick={() => setConfirmDelete(true)}
 								>
 									{t.taskEditor.deleteTask}

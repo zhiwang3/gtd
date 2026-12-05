@@ -1,9 +1,9 @@
 import type { PlainDate } from "@gtd/domain";
+import { DEFAULT_BEIJING_TZ } from "../areas.js";
 import { useT } from "../i18n.js";
 import type { DeadlineDraft } from "../validation.js";
 import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
-import { TimeZoneSelect } from "./TimeZoneSelect.js";
 
 export interface DeadlineEditorProps {
 	readonly idPrefix: string;
@@ -11,6 +11,7 @@ export interface DeadlineEditorProps {
 	readonly onChange: (next: DeadlineDraft) => void;
 	readonly referenceDate?: PlainDate | undefined;
 	readonly label?: string | undefined;
+	readonly disabled?: boolean | undefined;
 }
 
 export function DeadlineEditor({
@@ -19,6 +20,7 @@ export function DeadlineEditor({
 	onChange,
 	referenceDate,
 	label,
+	disabled = false,
 }: DeadlineEditorProps) {
 	const t = useT();
 
@@ -31,10 +33,12 @@ export function DeadlineEditor({
 				<select
 					id={`${idPrefix}-kind`}
 					value={value.kind}
+					disabled={disabled}
 					onChange={(e) =>
 						onChange({
 							...value,
 							kind: e.target.value as DeadlineDraft["kind"],
+							tz: value.tz || DEFAULT_BEIJING_TZ,
 						})
 					}
 				>
@@ -44,40 +48,26 @@ export function DeadlineEditor({
 				</select>
 
 				{value.kind === "date" ? (
-					<>
-						<DatePicker
-							id={`${idPrefix}-date`}
-							value={value.date}
-							referenceDate={referenceDate}
-							ariaLabel={t.deadline.dateAria}
-							onChange={(nextDate) => onChange({ ...value, date: nextDate })}
-						/>
-						<TimeZoneSelect
-							id={`${idPrefix}-tz`}
-							value={value.tz}
-							ariaLabel={t.deadline.tzAria}
-							onChange={(nextTz) => onChange({ ...value, tz: nextTz })}
-						/>
-					</>
+					<DatePicker
+						id={`${idPrefix}-date`}
+						value={value.date}
+						referenceDate={referenceDate}
+						ariaLabel={t.deadline.dateAria}
+						disabled={disabled}
+						onChange={(nextDate) => onChange({ ...value, date: nextDate })}
+					/>
 				) : null}
 
 				{value.kind === "instant" ? (
-					<>
-						<DateTimePicker
-							id={`${idPrefix}-dt`}
-							value={value.utc}
-							tz={value.tz}
-							referenceDate={referenceDate}
-							ariaLabel={t.deadline.dateTimeAria}
-							onChange={(nextUtc) => onChange({ ...value, utc: nextUtc })}
-						/>
-						<TimeZoneSelect
-							id={`${idPrefix}-tz`}
-							value={value.tz}
-							ariaLabel={t.deadline.originTzAria}
-							onChange={(nextTz) => onChange({ ...value, tz: nextTz })}
-						/>
-					</>
+					<DateTimePicker
+						id={`${idPrefix}-dt`}
+						value={value.utc}
+						tz={DEFAULT_BEIJING_TZ}
+						referenceDate={referenceDate}
+						ariaLabel={t.deadline.dateTimeAria}
+						disabled={disabled}
+						onChange={(nextUtc) => onChange({ ...value, utc: nextUtc, tz: DEFAULT_BEIJING_TZ })}
+					/>
 				) : null}
 			</div>
 		</div>

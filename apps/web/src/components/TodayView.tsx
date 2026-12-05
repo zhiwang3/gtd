@@ -17,18 +17,19 @@ import {
 	type TodayWindowItem,
 } from "@gtd/domain";
 import type { BatchOverdueTriagePayloadItem, TransitionTaskPayload } from "../api.js";
+import { DEFAULT_BEIJING_TZ, DEFAULT_WAITING_ON, FIXED_AREAS, getAreaLabel } from "../areas.js";
 import {
 	formatAlertLevelLabel,
 	formatDateTime,
 	formatDeadline,
 	formatLocalDate,
 	formatLocalizedWorkItemAge,
-	formatPriorityLabel,
 	useI18n,
 } from "../i18n.js";
 import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
 import { PaginatedList } from "./PaginatedList.js";
+import { PriorityStarButton } from "./PriorityStarButton.js";
 
 export interface TodayViewProps {
 	readonly today: TodayWindow;
@@ -39,6 +40,7 @@ export interface TodayViewProps {
 	readonly onAddToToday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
 	readonly onRemoveFromToday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
 	readonly onBatchOverdueTriage: (items: readonly BatchOverdueTriagePayloadItem[]) => Promise<void>;
+	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
 }
 
@@ -46,7 +48,7 @@ type PromptKind =
 	| { readonly kind: "wait"; readonly task: Task }
 	| { readonly kind: "drop"; readonly task: Task };
 
-type BatchOverdueKind = "reschedule" | "defer" | "wait" | "someday" | "done" | "skip" | "drop";
+type BatchOverdueKind = "reschedule" | "wait" | "someday" | "done" | "skip" | "drop";
 type RescheduleMode = "today" | "scheduled";
 
 export function TodayView({
@@ -58,13 +60,12 @@ export function TodayView({
 	onAddToToday,
 	onRemoveFromToday,
 	onBatchOverdueTriage,
+	onTogglePriority,
 	onOpenTask,
 }: TodayViewProps) {
 	const { lang, t } = useI18n();
 	const [areaFilter, setAreaFilter] = useState<string>(today.activeAreaId ?? "__all__");
-	const [tagFilter, setTagFilter] = useState<string>("__all__");
 	const [prompt, setPrompt] = useState<PromptKind | null>(null);
-	const [waitOn, setWaitOn] = useState("");
 	const [waitFollowUp, setWaitFollowUp] = useState<IsoUtc | "">("");
 	const [dropReason, setDropReason] = useState<DropReason>("cancelled");
 	const [seriesAction, setSeriesAction] = useState<SeriesEndAction>("advance_next");
@@ -78,10 +79,6 @@ export function TodayView({
 	const [overdueScheduledDate, setOverdueScheduledDate] = useState<PlainDate | "">(() =>
 		addCalendarDays(today.localDate, 1),
 	);
-	const [overdueDeferDate, setOverdueDeferDate] = useState<PlainDate | "">(() =>
-		addCalendarDays(today.localDate, 1),
-	);
-	const [overdueWaitOn, setOverdueWaitOn] = useState("");
 	const [overdueWaitFollowUp, setOverdueWaitFollowUp] = useState<IsoUtc | "">("");
 	const [overdueDropReason, setOverdueDropReason] = useState<DropReason>("cancelled");
 	const [overdueSeriesAction, setOverdueSeriesAction] = useState<SeriesEndAction>("advance_next");
@@ -90,23 +87,8 @@ export function TodayView({
 
 	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 	const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
-	const liveAreas = useMemo(
-		() => areas.filter((a) => a.deletedAt === null && a.conflictOf === null),
-		[areas],
-	);
 
-	const availableTags = useMemo(() => {
-		const tags = new Set<string>(["@5min"]);
-		for (const item of today.items) {
-			for (const tg of item.task.tags) tags.add(tg);
-		}
-		for (const s of today.scheduledDueItems) {
-			for (const tg of s.task.tags) tags.add(tg);
-		}
-		return [...tags].sort();
-	}, [today]);
-
-	function matchesFilters(task: Task, effectiveAreaId: string | null): boolean {
+	function matchesFilters(effectiveAreaId: string | null): boolean {
 		if (areaFilter === "__focus__" && today.activeAreaId !== null && effectiveAreaId !== today.activeAreaId) {
 			return false;
 		}
@@ -117,9 +99,6 @@ export function TodayView({
 		) {
 			return false;
 		}
-		if (tagFilter !== "__all__" && !task.tags.includes(tagFilter as Task["tags"][number])) {
-			return false;
-		}
 		return true;
 	}
 
@@ -128,9 +107,9 @@ export function TodayView({
 			today.items.filter(
 				(item) =>
 					item.task.lifecycle.status === "InProgress" &&
-					matchesFilters(item.task, item.effectiveAreaId),
+					matchesFilters(item.effectiveAreaId),
 			),
-		[today.items, areaFilter, tagFilter, today.activeAreaId],
+		[today.items, areaFilter, today.activeAreaId],
 	);
 
 	const committedItems = useMemo(
@@ -138,21 +117,19 @@ export function TodayView({
 			today.items.filter(
 				(item) =>
 					item.task.lifecycle.status !== "InProgress" &&
-					matchesFilters(item.task, item.effectiveAreaId),
+					matchesFilters(item.effectiveAreaId),
 			),
-		[today.items, areaFilter, tagFilter, today.activeAreaId],
+		[today.items, areaFilter, today.activeAreaId],
 	);
 
 	const scheduledDueItems = useMemo(
-		() =>
-			today.scheduledDueItems.filter((item) => matchesFilters(item.task, item.effectiveAreaId)),
-		[today.scheduledDueItems, areaFilter, tagFilter, today.activeAreaId],
+		() => today.scheduledDueItems.filter((item) => matchesFilters(item.effectiveAreaId)),
+		[today.scheduledDueItems, areaFilter, today.activeAreaId],
 	);
 
 	const overdueItems = useMemo(
-		() =>
-			today.overdueTriageItems.filter((item) => matchesFilters(item.task, item.effectiveAreaId)),
-		[today.overdueTriageItems, areaFilter, tagFilter, today.activeAreaId],
+		() => today.overdueTriageItems.filter((item) => matchesFilters(item.effectiveAreaId)),
+		[today.overdueTriageItems, areaFilter, today.activeAreaId],
 	);
 
 	const wipRatioPct =
@@ -175,19 +152,14 @@ export function TodayView({
 		if (prompt === null) return;
 		const { task } = prompt;
 		if (prompt.kind === "wait") {
-			if (waitOn.trim().length === 0) {
-				setActionError(t.inbox.waitingOnError);
-				return;
-			}
 			await runTaskAction(task.id, async () => {
 				await onTransitionTask(task.id, {
 					targetStatus: "Waiting",
 					expectedVersion: task.version,
-					waitingOn: waitOn.trim(),
+					waitingOn: DEFAULT_WAITING_ON,
 					followUpAt: waitFollowUp === "" ? null : waitFollowUp,
 				});
 				setPrompt(null);
-				setWaitOn("");
 				setWaitFollowUp("");
 			});
 			return;
@@ -231,22 +203,10 @@ export function TodayView({
 				}
 				break;
 			}
-			case "defer": {
-				if (overdueDeferDate === "") {
-					setOverdueError(t.today.deferDateError);
-					return;
-				}
-				action = { kind: "defer", deferUntil: overdueDeferDate };
-				break;
-			}
 			case "wait": {
-				if (overdueWaitOn.trim().length === 0) {
-					setOverdueError(t.today.waitError);
-					return;
-				}
 				action = {
 					kind: "wait",
-					waitingOn: overdueWaitOn.trim(),
+					waitingOn: DEFAULT_WAITING_ON,
 					followUpAt: overdueWaitFollowUp === "" ? null : overdueWaitFollowUp,
 				};
 				break;
@@ -302,21 +262,17 @@ export function TodayView({
 		return (
 			<>
 				{proj !== undefined ? <span className="badge badge-neutral">{proj.title}</span> : null}
-				{area !== undefined ? <span className="badge badge-neutral">{area.name}</span> : null}
-				<span className={`badge badge-priority-${task.priority.toLowerCase()}`}>
-					{formatPriorityLabel(task.priority, lang)}
-				</span>
+				{effectiveAreaId !== null ? (
+					<span className="badge badge-neutral">
+						{getAreaLabel(effectiveAreaId, lang, area?.name)}
+					</span>
+				) : null}
 				<span className={`badge badge-alert-${task.alertLevel.toLowerCase()}`}>
 					{formatAlertLevelLabel(task.alertLevel, lang)}
 				</span>
 				{task.recurrenceRuleId !== null ? (
 					<span className="badge badge-info">{t.today.recurringBadge}</span>
 				) : null}
-				{task.tags.map((tg) => (
-					<span key={tg} className="badge badge-tag">
-						{tg}
-					</span>
-				))}
 			</>
 		);
 	}
@@ -326,24 +282,19 @@ export function TodayView({
 			return null;
 		}
 		return (
-			<form onSubmit={(e) => void handlePromptSubmit(e)} className="inline-editor inline-prompt">
+			<form
+				onSubmit={(e) => void handlePromptSubmit(e)}
+				onClick={(e) => e.stopPropagation()}
+				className="inline-editor inline-prompt"
+			>
 				{prompt.kind === "wait" ? (
-					<>
-						<input
-							type="text"
-							aria-label={t.today.waitingOnAria}
-							placeholder={t.today.waitingOnPlaceholder}
-							value={waitOn}
-							onChange={(e) => setWaitOn(e.target.value)}
-						/>
-						<DateTimePicker
-							value={waitFollowUp}
-							tz={clock.tz}
-							referenceDate={clock.localDate}
-							ariaLabel={t.today.followUpAt}
-							onChange={setWaitFollowUp}
-						/>
-					</>
+					<DateTimePicker
+						value={waitFollowUp}
+						tz={DEFAULT_BEIJING_TZ}
+						referenceDate={clock.localDate}
+						ariaLabel={t.today.followUpAt}
+						onChange={setWaitFollowUp}
+					/>
 				) : null}
 				{prompt.kind === "drop" ? (
 					<>
@@ -388,7 +339,7 @@ export function TodayView({
 					<div>
 						<h2>{t.today.title}</h2>
 						<p className="muted-text">
-							{t.today.localDateLine(formatLocalDate(today.localDate, lang), clock.tz)}
+							{t.today.localDateLine(formatLocalDate(today.localDate, lang))}
 						</p>
 					</div>
 					<div className="wip-meter" data-testid="wip-meter">
@@ -428,37 +379,23 @@ export function TodayView({
 								className={`chip ${areaFilter === "__focus__" ? "chip-active" : ""}`}
 								onClick={() => setAreaFilter("__focus__")}
 							>
-								{t.today.activeFocus(areaById.get(today.activeAreaId)?.name ?? "")}
+								{t.today.activeFocus(
+									getAreaLabel(
+										today.activeAreaId,
+										lang,
+										areaById.get(today.activeAreaId)?.name,
+									),
+								)}
 							</button>
 						) : null}
-						{liveAreas.map((area) => (
+						{FIXED_AREAS.map((area) => (
 							<button
 								key={area.id}
 								type="button"
 								className={`chip ${areaFilter === area.id ? "chip-active" : ""}`}
 								onClick={() => setAreaFilter(area.id)}
 							>
-								{area.name}
-							</button>
-						))}
-					</div>
-
-					<div className="chip-group" role="group" aria-label={t.today.tagFilterAria}>
-						<button
-							type="button"
-							className={`chip ${tagFilter === "__all__" ? "chip-active" : ""}`}
-							onClick={() => setTagFilter("__all__")}
-						>
-							{t.today.allTags}
-						</button>
-						{availableTags.map((tg) => (
-							<button
-								key={tg}
-								type="button"
-								className={`chip ${tagFilter === tg ? "chip-active" : ""}`}
-								onClick={() => setTagFilter(tg)}
-							>
-								{tg}
+								{area[lang]}
 							</button>
 						))}
 					</div>
@@ -487,17 +424,23 @@ export function TodayView({
 						const busy = busyTaskId === task.id;
 
 						return (
-							<div className="task-card" data-testid={`today-item-${task.id}`}>
+							<div
+								className="task-card task-card-clickable"
+								role="button"
+								tabIndex={0}
+								data-testid={`today-item-${task.id}`}
+								onClick={() => onOpenTask(task.id)}
+								onKeyDown={(e) => {
+									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+										e.preventDefault();
+										onOpenTask(task.id);
+									}
+								}}
+							>
 								<div className="task-row">
 									<div className="task-title-block">
 										<div className="task-title-line">
-											<button
-												type="button"
-												className="task-title-btn"
-												onClick={() => onOpenTask(task.id)}
-											>
-												{task.title}
-											</button>
+											<span className="task-title">{task.title}</span>
 											<span className="badge badge-active">{t.taskStatus.InProgress}</span>
 											{renderTodayTaskMeta(task, item.effectiveAreaId)}
 										</div>
@@ -513,7 +456,7 @@ export function TodayView({
 											) : null}
 										</div>
 									</div>
-									<div className="btn-row">
+									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 										<button
 											type="button"
 											className="btn btn-ghost btn-sm"
@@ -534,7 +477,6 @@ export function TodayView({
 											className="btn btn-ghost btn-sm"
 											disabled={busy}
 											onClick={() => {
-												setWaitOn("");
 												setWaitFollowUp("");
 												setPrompt({ kind: "wait", task });
 											}}
@@ -585,14 +527,11 @@ export function TodayView({
 										>
 											{t.today.drop}
 										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`edit-task-${task.id}`}
-											onClick={() => onOpenTask(task.id)}
-										>
-											{t.taskEditor.editBtn}
-										</button>
+										<PriorityStarButton
+											task={task}
+											onTogglePriority={onTogglePriority}
+											disabled={busy}
+										/>
 									</div>
 								</div>
 								{renderPromptForm(task.id)}
@@ -617,17 +556,23 @@ export function TodayView({
 						const canStart = availability === "Ready";
 
 						return (
-							<div className="task-card" data-testid={`today-item-${task.id}`}>
+							<div
+								className="task-card task-card-clickable"
+								role="button"
+								tabIndex={0}
+								data-testid={`today-item-${task.id}`}
+								onClick={() => onOpenTask(task.id)}
+								onKeyDown={(e) => {
+									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+										e.preventDefault();
+										onOpenTask(task.id);
+									}
+								}}
+							>
 								<div className="task-row">
 									<div className="task-title-block">
 										<div className="task-title-line">
-											<button
-												type="button"
-												className="task-title-btn"
-												onClick={() => onOpenTask(task.id)}
-											>
-												{task.title}
-											</button>
+											<span className="task-title">{task.title}</span>
 											{availability !== null ? (
 												<span className={`badge badge-avail-${availability.toLowerCase()}`}>
 													{t.availability[availability]}
@@ -648,12 +593,9 @@ export function TodayView({
 													{t.today.committedLabel}: {formatLocalDate(task.committedForDate, lang)}
 												</span>
 											) : null}
-											{task.lifecycle.status === "Waiting" ? (
+											{task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null ? (
 												<span>
-													{t.today.waitingOnLabel}: {task.lifecycle.waitingOn}
-													{task.lifecycle.followUpAt !== null
-														? ` · ${t.today.followUpLabel}: ${formatDateTime(task.lifecycle.followUpAt, clock.tz, lang)}`
-														: ""}
+													{t.today.followUpLabel}: {formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
 												</span>
 											) : null}
 											{task.hardDeadline !== null ? (
@@ -663,7 +605,7 @@ export function TodayView({
 											) : null}
 										</div>
 									</div>
-									<div className="btn-row">
+									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 										<button
 											type="button"
 											className="btn btn-primary btn-sm"
@@ -712,7 +654,6 @@ export function TodayView({
 											className="btn btn-ghost btn-sm"
 											disabled={busy}
 											onClick={() => {
-												setWaitOn("");
 												setWaitFollowUp("");
 												setPrompt({ kind: "wait", task });
 											}}
@@ -748,14 +689,11 @@ export function TodayView({
 										>
 											{t.today.drop}
 										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`edit-task-${task.id}`}
-											onClick={() => onOpenTask(task.id)}
-										>
-											{t.taskEditor.editBtn}
-										</button>
+										<PriorityStarButton
+											task={task}
+											onTogglePriority={onTogglePriority}
+											disabled={busy}
+										/>
 									</div>
 								</div>
 								{renderPromptForm(task.id)}
@@ -778,17 +716,23 @@ export function TodayView({
 						const { task, isPastDue } = item;
 						const busy = busyTaskId === task.id;
 						return (
-							<div className="task-card" data-testid={`scheduled-candidate-${task.id}`}>
+							<div
+								className="task-card task-card-clickable"
+								role="button"
+								tabIndex={0}
+								data-testid={`scheduled-candidate-${task.id}`}
+								onClick={() => onOpenTask(task.id)}
+								onKeyDown={(e) => {
+									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+										e.preventDefault();
+										onOpenTask(task.id);
+									}
+								}}
+							>
 								<div className="task-row">
 									<div className="task-title-block">
 										<div className="task-title-line">
-											<button
-												type="button"
-												className="task-title-btn"
-												onClick={() => onOpenTask(task.id)}
-											>
-												{task.title}
-											</button>
+											<span className="task-title">{task.title}</span>
 											{isPastDue ? <span className="badge badge-warn">{t.today.pastScheduled}</span> : null}
 											{renderTodayTaskMeta(task, item.effectiveAreaId)}
 										</div>
@@ -805,7 +749,7 @@ export function TodayView({
 											) : null}
 										</div>
 									</div>
-									<div className="btn-row">
+									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 										<button
 											type="button"
 											className="btn btn-primary btn-sm"
@@ -819,14 +763,11 @@ export function TodayView({
 										>
 											{t.todayToggle.addToToday}
 										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`edit-task-${task.id}`}
-											onClick={() => onOpenTask(task.id)}
-										>
-											{t.taskEditor.editBtn}
-										</button>
+										<PriorityStarButton
+											task={task}
+											onTogglePriority={onTogglePriority}
+											disabled={busy}
+										/>
 									</div>
 								</div>
 							</div>
@@ -886,7 +827,6 @@ export function TodayView({
 									onChange={(e) => setOverdueKind(e.target.value as BatchOverdueKind)}
 								>
 									<option value="reschedule">{t.today.overdueActions.reschedule}</option>
-									<option value="defer">{t.today.overdueActions.defer}</option>
 									<option value="wait">{t.today.overdueActions.wait}</option>
 									<option value="someday">{t.today.overdueActions.someday}</option>
 									<option value="done">{t.today.overdueActions.done}</option>
@@ -927,48 +867,20 @@ export function TodayView({
 								</>
 							) : null}
 
-							{overdueKind === "defer" ? (
+							{overdueKind === "wait" ? (
 								<div>
-									<label htmlFor="overdue-defer-date" className="field-label">
-										{t.today.deferUntil}
+									<label htmlFor="overdue-wait-follow" className="field-label">
+										{t.today.followUpAt}
 									</label>
-									<DatePicker
-										id="overdue-defer-date"
-										value={overdueDeferDate}
+									<DateTimePicker
+										id="overdue-wait-follow"
+										value={overdueWaitFollowUp}
+										tz={DEFAULT_BEIJING_TZ}
 										referenceDate={today.localDate}
-										ariaLabel={t.today.deferUntil}
-										onChange={setOverdueDeferDate}
+										ariaLabel={t.today.followUpAt}
+										onChange={setOverdueWaitFollowUp}
 									/>
 								</div>
-							) : null}
-
-							{overdueKind === "wait" ? (
-								<>
-									<div>
-										<label htmlFor="overdue-wait-on" className="field-label">
-											{t.today.waitingOnRequired}
-										</label>
-										<input
-											id="overdue-wait-on"
-											type="text"
-											value={overdueWaitOn}
-											onChange={(e) => setOverdueWaitOn(e.target.value)}
-										/>
-									</div>
-									<div>
-										<label htmlFor="overdue-wait-follow" className="field-label">
-											{t.today.followUpAt}
-										</label>
-										<DateTimePicker
-											id="overdue-wait-follow"
-											value={overdueWaitFollowUp}
-											tz={clock.tz}
-											referenceDate={today.localDate}
-											ariaLabel={t.today.followUpAt}
-											onChange={setOverdueWaitFollowUp}
-										/>
-									</div>
-								</>
 							) : null}
 
 							{overdueKind === "drop" ? (
@@ -1019,13 +931,26 @@ export function TodayView({
 					renderItem={(item: TodayOverdueItem) => {
 						const { task } = item;
 						return (
-							<div className="task-card" data-testid={`overdue-item-${task.id}`}>
+							<div
+								className="task-card task-card-clickable"
+								role="button"
+								tabIndex={0}
+								data-testid={`overdue-item-${task.id}`}
+								onClick={() => onOpenTask(task.id)}
+								onKeyDown={(e) => {
+									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+										e.preventDefault();
+										onOpenTask(task.id);
+									}
+								}}
+							>
 								<div className="task-row">
 									<div className="task-main">
 										<input
 											type="checkbox"
 											aria-label={t.today.selectOverdueAria(task.title)}
 											checked={selectedOverdue.has(task.id)}
+											onClick={(e) => e.stopPropagation()}
 											onChange={() =>
 												setSelectedOverdue((prev) => {
 													const next = new Set(prev);
@@ -1037,13 +962,7 @@ export function TodayView({
 										/>
 										<div className="task-title-block">
 											<div className="task-title-line">
-												<button
-													type="button"
-													className="task-title-btn"
-													onClick={() => onOpenTask(task.id)}
-												>
-													{task.title}
-												</button>
+												<span className="task-title">{task.title}</span>
 												<span className="badge badge-warn">{t.today.daysOverdue(item.daysOverdue)}</span>
 												{renderTodayTaskMeta(task, item.effectiveAreaId)}
 											</div>
@@ -1057,14 +976,9 @@ export function TodayView({
 											</div>
 										</div>
 									</div>
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm"
-										data-testid={`edit-task-${task.id}`}
-										onClick={() => onOpenTask(task.id)}
-									>
-										{t.taskEditor.editBtn}
-									</button>
+									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+										<PriorityStarButton task={task} onTogglePriority={onTogglePriority} />
+									</div>
 								</div>
 							</div>
 						);

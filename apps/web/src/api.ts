@@ -294,7 +294,11 @@ export interface GtdApiClient {
 	updateProject(projectId: ProjectId, payload: UpdateProjectPayload): Promise<{ readonly project: Project }>;
 	transitionProject(projectId: ProjectId, payload: TransitionProjectPayload): Promise<{ readonly project: Project }>;
 	createRecurrence(payload: CreateRecurrencePayload): Promise<{ readonly rule: RecurrenceRule; readonly firstTask: Task }>;
-	createArea(payload: { readonly name: string; readonly description?: string | undefined }): Promise<{ readonly area: Area }>;
+	createArea(payload: {
+		readonly id?: string | undefined;
+		readonly name: string;
+		readonly description?: string | undefined;
+	}): Promise<{ readonly area: Area }>;
 	deleteArea(areaId: AreaId, expectedVersion?: number): Promise<{ readonly area: Area }>;
 	updateSettings(payload: UpdateSettingsPayload): Promise<{ readonly settings: UserSettings }>;
 	ackAlert(payload: AckAlertPayload): Promise<unknown>;

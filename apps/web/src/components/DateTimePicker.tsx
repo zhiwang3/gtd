@@ -7,6 +7,7 @@ import {
 	type IsoUtc,
 	type PlainDate,
 } from "@gtd/domain";
+import { DEFAULT_BEIJING_TZ } from "../areas.js";
 import { useT } from "../i18n.js";
 import { DatePicker, getBrowserLocalToday, nextMondayFrom } from "./DatePicker.js";
 
@@ -29,7 +30,7 @@ const QUARTER_HOUR_SET = new Set<string>(QUARTER_HOUR_SLOTS);
 export interface DateTimePickerProps {
 	readonly id?: string | undefined;
 	readonly value: IsoUtc | "";
-	readonly tz: IanaTimeZone;
+	readonly tz?: IanaTimeZone | undefined;
 	readonly onChange: (next: IsoUtc | "") => void;
 	readonly referenceDate?: PlainDate | undefined;
 	readonly ariaLabel?: string | undefined;
@@ -41,7 +42,7 @@ export interface DateTimePickerProps {
 export function DateTimePicker({
 	id,
 	value,
-	tz,
+	tz = DEFAULT_BEIJING_TZ,
 	onChange,
 	referenceDate,
 	ariaLabel,

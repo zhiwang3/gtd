@@ -24,8 +24,10 @@ import {
 	type TaskStatus,
 } from "@gtd/domain";
 import type { WorkspaceTab } from "./keyboard.js";
+import { DEFAULT_BEIJING_TZ } from "./areas.js";
 
 export type Language = "zh" | "en";
+export type UiLang = Language;
 
 export const LANG_STORAGE_KEY = "gtd.lang";
 
@@ -146,7 +148,7 @@ export interface Translations {
 		readonly idPrefix: string;
 	};
 	readonly header: {
-		readonly daemonOnline: (port: number, tz: string) => string;
+		readonly daemonOnline: (port: number) => string;
 		readonly daemonOffline: string;
 		readonly connecting: string;
 		readonly focusAriaLabel: string;
@@ -158,6 +160,10 @@ export interface Translations {
 		readonly langSwitchAria: string;
 		readonly langZh: string;
 		readonly langEn: string;
+	};
+	readonly priorityStar: {
+		readonly markImportant: string;
+		readonly unmarkImportant: string;
 	};
 	readonly tabs: Readonly<Record<WorkspaceTab, string>>;
 	readonly alerts: {
@@ -309,7 +315,7 @@ export interface Translations {
 	};
 	readonly today: {
 		readonly title: string;
-		readonly localDateLine: (dateStr: string, tz: string) => string;
+		readonly localDateLine: (dateStr: string) => string;
 		readonly softWip: string;
 		readonly wipWarning: (count: number, cap: number) => string;
 		readonly areaFilterAria: string;
@@ -378,7 +384,7 @@ export interface Translations {
 	};
 	readonly lookahead: {
 		readonly title: string;
-		readonly windowSummary: (startStr: string, endStr: string, tz: string) => string;
+		readonly windowSummary: (startStr: string, endStr: string) => string;
 		readonly buffersHeading: (count: number) => string;
 		readonly buffersEmpty: string;
 		readonly targetVsAnchor: string;
@@ -386,9 +392,9 @@ export interface Translations {
 		readonly bufferConsumed: string;
 		readonly healthyBuffer: string;
 		readonly daysRemainingShort: (days: number) => string;
-		readonly bufferOverdueText: (remDays: number, refDate: string, anchorDate: string, tz: string) => string;
-		readonly bufferPlannedText: (remDays: number, plannedDays: number, refDate: string, tz: string) => string;
-		readonly bufferUnplannedText: (remDays: number, refDate: string, tz: string) => string;
+		readonly bufferOverdueText: (remDays: number, refDate: string, anchorDate: string) => string;
+		readonly bufferPlannedText: (remDays: number, plannedDays: number, refDate: string) => string;
+		readonly bufferUnplannedText: (remDays: number, refDate: string) => string;
 		readonly warningsHeading: (count: number) => string;
 		readonly warningsEmpty: string;
 		readonly warningActive: string;
@@ -411,7 +417,7 @@ export interface Translations {
 	};
 	readonly review: {
 		readonly title: string;
-		readonly reviewDateLine: (dateStr: string, tz: string) => string;
+		readonly reviewDateLine: (dateStr: string) => string;
 		readonly inboxCountBtn: string;
 		readonly stats: {
 			readonly conflicts: string;
@@ -557,6 +563,15 @@ export interface Translations {
 		readonly skip: string;
 		readonly reopen: string;
 		readonly dropBtn: string;
+		readonly selectProjectHint: string;
+		readonly clickToEditProject: string;
+		readonly projectTasksHeading: (count: number) => string;
+		readonly projectTasksEmpty: string;
+		readonly newTaskPlaceholder: string;
+		readonly newTaskAddBtn: string;
+		readonly newTaskAdding: string;
+		readonly newTaskTitleError: string;
+		readonly projectClosedNewTaskHint: string;
 	};
 	readonly settings: {
 		readonly areasHeading: string;
@@ -639,6 +654,33 @@ export interface Translations {
 		readonly deleteTask: string;
 		readonly confirmDeletePrompt: string;
 		readonly confirmDelete: string;
+		readonly readonlyNotice: string;
+		readonly derivedFromProject: (title: string) => string;
+	};
+	readonly projectEditor: {
+		readonly heading: string;
+		readonly closeAria: string;
+		readonly readonlyNotice: string;
+		readonly statusLabel: string;
+		readonly versionLabel: string;
+		readonly titleLabel: string;
+		readonly titleRequired: string;
+		readonly notesLabel: string;
+		readonly areaLabel: string;
+		readonly internalTargetLabel: string;
+		readonly saveChanges: string;
+		readonly saving: string;
+		readonly savedNotice: string;
+		readonly transitionsHeading: string;
+		readonly reopenProject: string;
+		readonly setActive: string;
+		readonly hold: string;
+		readonly complete: string;
+		readonly drop: string;
+		readonly closingPrompt: (title: string, status: string) => string;
+		readonly childDisposition: string;
+		readonly recurrenceDisposition: string;
+		readonly confirmClose: (status: string) => string;
 	};
 }
 
@@ -663,7 +705,7 @@ export const zh: Translations = {
 		idPrefix: "ID:",
 	},
 	header: {
-		daemonOnline: (port, tz) => `守护进程 :${port} · ${tz}`,
+		daemonOnline: (port) => `守护进程 :${port}`,
 		daemonOffline: "守护进程离线",
 		connecting: "正在连接...",
 		focusAriaLabel: "全局聚焦领域",
@@ -675,6 +717,10 @@ export const zh: Translations = {
 		langSwitchAria: "切换界面语言",
 		langZh: "中文",
 		langEn: "English",
+	},
+	priorityStar: {
+		markImportant: "标为重要",
+		unmarkImportant: "取消重要标记",
 	},
 	tabs: {
 		inbox: "收集箱",
@@ -895,7 +941,7 @@ export const zh: Translations = {
 	},
 	today: {
 		title: "今日执行",
-		localDateLine: (dateStr, tz) => `本地日期 ${dateStr} · ${tz}`,
+		localDateLine: (dateStr) => `本地日期 ${dateStr}`,
 		softWip: "今日软上限 (WIP)",
 		wipWarning: (count, cap) =>
 			`今日任务数已超出软上限 (${count} / ${cap})。请专注完成、暂停或移出部分任务，避免过载。`,
@@ -965,7 +1011,7 @@ export const zh: Translations = {
 	},
 	lookahead: {
 		title: "前瞻视野",
-		windowSummary: (startStr, endStr, tz) => `时间窗口：${startStr} → ${endStr} (${tz})`,
+		windowSummary: (startStr, endStr) => `时间窗口：${startStr} → ${endStr}`,
 		buffersHeading: (count) => `项目缓冲 (${count})`,
 		buffersEmpty: "暂无包含硬性截止时间的活跃或搁置项目。",
 		targetVsAnchor: "内部目标 / 截止日期：",
@@ -973,12 +1019,12 @@ export const zh: Translations = {
 		bufferConsumed: "缓冲已消耗",
 		healthyBuffer: "缓冲健康",
 		daysRemainingShort: (days) => `剩余 ${days} 天`,
-		bufferOverdueText: (remDays, refDate, anchorDate, tz) =>
-			`已逾期（${remDays} 天，基准 ${refDate} vs 截止 ${anchorDate} · ${tz}）`,
-		bufferPlannedText: (remDays, plannedDays, refDate, tz) =>
-			`剩余 ${remDays} 天 / 计划缓冲 ${plannedDays} 天（基准 ${refDate} · ${tz}）`,
-		bufferUnplannedText: (remDays, refDate, tz) =>
-			`剩余 ${remDays} 天（基准 ${refDate} · ${tz}）`,
+		bufferOverdueText: (remDays, refDate, anchorDate) =>
+			`已逾期（${remDays} 天，基准 ${refDate} vs 截止 ${anchorDate}）`,
+		bufferPlannedText: (remDays, plannedDays, refDate) =>
+			`剩余 ${remDays} 天 / 计划缓冲 ${plannedDays} 天（基准 ${refDate}）`,
+		bufferUnplannedText: (remDays, refDate) =>
+			`剩余 ${remDays} 天（基准 ${refDate}）`,
 		warningsHeading: (count) => `提前预警窗口 (${count})`,
 		warningsEmpty: "前瞻范围内暂无进入预警期的任务。",
 		warningActive: "预警已生效",
@@ -1001,7 +1047,7 @@ export const zh: Translations = {
 	},
 	review: {
 		title: "定期回顾",
-		reviewDateLine: (dateStr, tz) => `回顾日期 ${dateStr} · ${tz}`,
+		reviewDateLine: (dateStr) => `回顾日期 ${dateStr}`,
 		inboxCountBtn: "收集箱待整理：",
 		stats: {
 			conflicts: "未解决冲突",
@@ -1147,6 +1193,15 @@ export const zh: Translations = {
 		skip: "跳过",
 		reopen: "重新打开",
 		dropBtn: "放弃",
+		selectProjectHint: "请选择左侧项目以查看详情及下属任务。",
+		clickToEditProject: "点击卡片查看或编辑项目详情",
+		projectTasksHeading: (count) => `项目下的全部任务 (${count})`,
+		projectTasksEmpty: "该项目下暂无任务，可在上方直接新建。",
+		newTaskPlaceholder: "在本项目下新建任务...",
+		newTaskAddBtn: "新建任务",
+		newTaskAdding: "正在创建...",
+		newTaskTitleError: "请输入新任务标题。",
+		projectClosedNewTaskHint: "项目已结束（已完成或已放弃），需先点击上方项目卡片重新激活后才能新建或修改任务。",
 	},
 	settings: {
 		areasHeading: "领域（责任范围）",
@@ -1229,6 +1284,33 @@ export const zh: Translations = {
 		deleteTask: "删除任务",
 		confirmDeletePrompt: "确认软删除此任务？",
 		confirmDelete: "确认删除",
+		readonlyNotice: "任务已处于完成、跳过、放弃或删除状态，当前仅支持只读查看。如需编辑，请先将其重新激活为「可执行」。",
+		derivedFromProject: (title) => `继承自所属项目「${title}」`,
+	},
+	projectEditor: {
+		heading: "项目详情与编辑",
+		closeAria: "关闭项目编辑",
+		readonlyNotice: "项目已处于完成、放弃或删除状态，当前仅支持只读查看。如需编辑，请先点击下方「重新激活项目」。",
+		statusLabel: "项目状态",
+		versionLabel: "版本",
+		titleLabel: "项目名称",
+		titleRequired: "项目名称不能为空。",
+		notesLabel: "项目备注",
+		areaLabel: "所属领域",
+		internalTargetLabel: "内部目标日期",
+		saveChanges: "保存项目修改",
+		saving: "正在保存...",
+		savedNotice: "项目修改已保存。",
+		transitionsHeading: "项目状态流转",
+		reopenProject: "重新激活项目",
+		setActive: "设为进行中",
+		hold: "搁置",
+		complete: "完成",
+		drop: "放弃",
+		closingPrompt: (title, status) => `正在将项目「${title}」切换为 ${status}`,
+		childDisposition: "未完成子任务处理方式",
+		recurrenceDisposition: "关联重复规则处理方式",
+		confirmClose: (status) => `确认设为${status}`,
 	},
 };
 
@@ -1253,7 +1335,7 @@ export const en: Translations = {
 		idPrefix: "id:",
 	},
 	header: {
-		daemonOnline: (port, tz) => `Daemon :${port} · ${tz}`,
+		daemonOnline: (port) => `Daemon :${port}`,
 		daemonOffline: "Daemon Offline",
 		connecting: "Connecting...",
 		focusAriaLabel: "Global Active Focus Area",
@@ -1265,6 +1347,10 @@ export const en: Translations = {
 		langSwitchAria: "Switch interface language",
 		langZh: "中文",
 		langEn: "English",
+	},
+	priorityStar: {
+		markImportant: "Mark as important",
+		unmarkImportant: "Remove important mark",
 	},
 	tabs: {
 		inbox: "Inbox",
@@ -1485,7 +1571,7 @@ export const en: Translations = {
 	},
 	today: {
 		title: "Today Execution",
-		localDateLine: (dateStr, tz) => `Local date ${dateStr} · ${tz}`,
+		localDateLine: (dateStr) => `Local date ${dateStr}`,
 		softWip: "Soft WIP",
 		wipWarning: (count, cap) =>
 			`Soft WIP cap exceeded (${count} / ${cap}). Pull carefully — finish, pause, or reschedule commitments rather than overloading Today.`,
@@ -1555,7 +1641,7 @@ export const en: Translations = {
 	},
 	lookahead: {
 		title: "Lookahead Horizon",
-		windowSummary: (startStr, endStr, tz) => `Window: ${startStr} → ${endStr} (${tz})`,
+		windowSummary: (startStr, endStr) => `Window: ${startStr} → ${endStr}`,
 		buffersHeading: (count) => `Project Buffers (${count})`,
 		buffersEmpty: "No active or on-hold projects with anchored hard deadlines.",
 		targetVsAnchor: "Target vs Anchor:",
@@ -1563,12 +1649,12 @@ export const en: Translations = {
 		bufferConsumed: "Buffer Consumed",
 		healthyBuffer: "Healthy Buffer",
 		daysRemainingShort: (days) => `${days}d rem`,
-		bufferOverdueText: (remDays, refDate, anchorDate, tz) =>
-			`Overdue (${remDays}d, anchor ${refDate} vs ${anchorDate} ${tz})`,
-		bufferPlannedText: (remDays, plannedDays, refDate, tz) =>
-			`${remDays}d/${plannedDays}d remaining (anchor ${refDate} ${tz})`,
-		bufferUnplannedText: (remDays, refDate, tz) =>
-			`${remDays}d remaining (anchor ${refDate} ${tz})`,
+		bufferOverdueText: (remDays, refDate, anchorDate) =>
+			`Overdue (${remDays}d, anchor ${refDate} vs ${anchorDate})`,
+		bufferPlannedText: (remDays, plannedDays, refDate) =>
+			`${remDays}d/${plannedDays}d remaining (anchor ${refDate})`,
+		bufferUnplannedText: (remDays, refDate) =>
+			`${remDays}d remaining (anchor ${refDate})`,
 		warningsHeading: (count) => `Warning Lead Window (${count})`,
 		warningsEmpty: "No tasks inside warning lead horizon.",
 		warningActive: "Warning Active",
@@ -1591,7 +1677,7 @@ export const en: Translations = {
 	},
 	review: {
 		title: "Periodic Review",
-		reviewDateLine: (dateStr, tz) => `Review date ${dateStr} · ${tz}`,
+		reviewDateLine: (dateStr) => `Review date ${dateStr}`,
 		inboxCountBtn: "Inbox Count:",
 		stats: {
 			conflicts: "Unresolved Conflicts",
@@ -1737,6 +1823,15 @@ export const en: Translations = {
 		skip: "Skip",
 		reopen: "Reopen",
 		dropBtn: "Drop",
+		selectProjectHint: "Select a project on the left to inspect its details and tasks.",
+		clickToEditProject: "Click bar to view or edit project details",
+		projectTasksHeading: (count) => `All Tasks in Project (${count})`,
+		projectTasksEmpty: "No tasks in this project yet. Create one above.",
+		newTaskPlaceholder: "New task title under this project...",
+		newTaskAddBtn: "Add Task",
+		newTaskAdding: "Adding...",
+		newTaskTitleError: "New task title cannot be empty.",
+		projectClosedNewTaskHint: "Project is closed (Completed/Dropped). Reopen it above before adding or editing tasks.",
 	},
 	settings: {
 		areasHeading: "Areas (Responsibility Domains)",
@@ -1819,6 +1914,33 @@ export const en: Translations = {
 		deleteTask: "Delete Task",
 		confirmDeletePrompt: "Soft-delete this task?",
 		confirmDelete: "Confirm Delete",
+		readonlyNotice: "This task is Done, Skipped, Dropped, or deleted and is read-only. Reopen it to Active below before editing.",
+		derivedFromProject: (title) => `Derived from project "${title}"`,
+	},
+	projectEditor: {
+		heading: "Project Details & Edit",
+		closeAria: "Close Project Editor",
+		readonlyNotice: "This project is Completed, Dropped, or deleted and is read-only. Reopen it below before editing.",
+		statusLabel: "Status",
+		versionLabel: "Version",
+		titleLabel: "Project title",
+		titleRequired: "Project title cannot be empty.",
+		notesLabel: "Notes",
+		areaLabel: "Area",
+		internalTargetLabel: "Internal target date",
+		saveChanges: "Save Project",
+		saving: "Saving...",
+		savedNotice: "Project changes saved.",
+		transitionsHeading: "Project Lifecycle",
+		reopenProject: "Reopen Project",
+		setActive: "Set Active",
+		hold: "Hold",
+		complete: "Complete",
+		drop: "Drop",
+		closingPrompt: (title, status) => `Closing "${title}" → ${status}`,
+		childDisposition: "Child Task Disposition",
+		recurrenceDisposition: "Recurrence Rule Disposition",
+		confirmClose: (status) => `Confirm ${status}`,
 	},
 };
 
@@ -1832,19 +1954,14 @@ export function formatAlertLevelLabel(level: AlertLevel, lang: Language): string
 
 export function formatDeadline(
 	deadline: AnchoredDeadline,
-	clock: ClockContext,
+	_clock: ClockContext,
 	lang: Language,
 ): string {
-	const dict = lang === "zh" ? zh : en;
 	if (deadline.kind === "date") {
-		return `${formatLocalDate(getDeadlineAnchorLocalDate(deadline), lang)} (${deadline.tz})`;
+		return formatLocalDate(getDeadlineAnchorLocalDate(deadline), lang);
 	}
 	const breachUtc = deadlineBreachUtc(deadline);
-	const formatted = formatDateTime(breachUtc, clock.tz, lang);
-	if (deadline.originTz !== clock.tz) {
-		return `${formatted} (${clock.tz}, ${dict.deadline.originLabel} ${deadline.originTz})`;
-	}
-	return `${formatted} (${clock.tz})`;
+	return formatDateTime(breachUtc, DEFAULT_BEIJING_TZ, lang);
 }
 
 export function formatProjectBuffer(buffer: ProjectBuffer, lang: Language): string {
@@ -1856,7 +1973,6 @@ export function formatProjectBuffer(buffer: ProjectBuffer, lang: Language): stri
 			buffer.remainingBufferDays,
 			refStr,
 			anchorStr,
-			buffer.anchorTz,
 		);
 	}
 	if (buffer.plannedBufferDays !== null) {
@@ -1864,14 +1980,13 @@ export function formatProjectBuffer(buffer: ProjectBuffer, lang: Language): stri
 			buffer.remainingBufferDays,
 			buffer.plannedBufferDays,
 			refStr,
-			buffer.anchorTz,
 		);
 	}
-	return dict.lookahead.bufferUnplannedText(buffer.remainingBufferDays, refStr, buffer.anchorTz);
+	return dict.lookahead.bufferUnplannedText(buffer.remainingBufferDays, refStr);
 }
 
-export function formatUtcLocalized(utc: IsoUtc, tz: IanaTimeZone, lang: Language): string {
-	return `${formatDateTime(utc, tz, lang)} (${tz})`;
+export function formatUtcLocalized(utc: IsoUtc, _tz: IanaTimeZone, lang: Language): string {
+	return formatDateTime(utc, DEFAULT_BEIJING_TZ, lang);
 }
 
 export function formatLocalizedWorkItemAge(
@@ -1896,9 +2011,9 @@ export function formatLocalizedWorkItemAge(
 	return lang === "zh" ? `${days} 天 ${remHours} 小时` : `${days}d ${remHours}h`;
 }
 
-export function formatFollowUpInTz(utc: IsoUtc, tz: IanaTimeZone, lang: Language): string {
-	const local = utcToLocalDateTimeInTz(utc, tz);
-	return `${formatLocalDate(local.date, lang)} ${local.timeHM} (${tz})`;
+export function formatFollowUpInTz(utc: IsoUtc, _tz: IanaTimeZone, lang: Language): string {
+	const local = utcToLocalDateTimeInTz(utc, DEFAULT_BEIJING_TZ);
+	return `${formatLocalDate(local.date, lang)} ${local.timeHM}`;
 }
 
 export interface I18nContextValue {

@@ -1,6 +1,17 @@
 export { App, type AppProps } from "./App.js";
 export { buildActiveAlertEntries, type ActiveAlertEntry } from "./alerts-view.js";
 export {
+	DEFAULT_AREA_ID,
+	DEFAULT_BEIJING_TZ,
+	DEFAULT_WAITING_ON,
+	FIXED_AREAS,
+	FIXED_AREA_IDS,
+	ensureFixedAreas,
+	getAreaLabel,
+	isFixedAreaId,
+	type FixedAreaDef,
+} from "./areas.js";
+export {
 	ApiError,
 	DaemonOfflineError,
 	TaskConflictError,

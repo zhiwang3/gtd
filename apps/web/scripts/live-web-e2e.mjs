@@ -99,25 +99,6 @@ async function pickCalendarDate(page, triggerSelector, targetYmd) {
 	throw new Error(`Could not navigate DatePicker ${triggerSelector} to ${targetYmd}`);
 }
 
-async function selectTimeZone(page, triggerSelector, tz) {
-	const trigger = page.locator(triggerSelector);
-	await trigger.click();
-	const pickerRoot = trigger.locator("..");
-	const popover = pickerRoot.locator(".tz-popover");
-	await popover.waitFor({ state: "visible" });
-
-	const search = popover.locator('input[role="combobox"]');
-	// Verify invalid zone typing does not change or emit invalid zone
-	await search.fill("Mars/Olympus");
-	await popover.locator(".tz-empty").waitFor({ state: "visible" });
-
-	// Search real daemon timezone and pick it
-	await search.fill(tz);
-	const opt = popover.locator(`button[role="option"][data-tz="${tz}"]`);
-	await opt.waitFor({ state: "visible" });
-	await opt.click();
-}
-
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gtd-live-web-e2e-"));
 process.env.GTD_DATA_DIR = tempDir;
 
@@ -209,9 +190,15 @@ try {
 	await page.goto(webUrl, { waitUntil: "domcontentloaded" });
 	await page.waitForSelector('main[data-ready="today"]');
 
-	// Assert default zh language and zero native date/time inputs
+	// Assert default zh language, zero native date/time inputs, hidden timezone, and seeded 4 fixed areas
 	assert.equal(await page.evaluate(() => document.documentElement.lang), "zh-CN");
 	assert.equal(await page.locator('input[type="date"], input[type="datetime-local"], input[type="time"]').count(), 0);
+	const headerText = await page.locator("header").textContent();
+	assert.ok(headerText && !headerText.includes(daemonTz) && !headerText.includes("Asia/Shanghai"), `Header must hide timezone, got: ${headerText}`);
+
+	const initialSnap = await daemonHttpJson(portInfo, "GET", "/snapshot");
+	const seededAreaIds = initialSnap.data.areas.filter((a) => a.deletedAt === null).map((a) => a.id).sort();
+	assert.deepEqual(seededAreaIds, ["area-life", "area-other", "area-study", "area-work"]);
 
 	// 1. Keyboard quick-capture 2 tasks ('c' and 'Ctrl+K')
 	await page.keyboard.press("c");
@@ -226,62 +213,90 @@ try {
 	await page.keyboard.press("Enter");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
 
-	// 2. Switch to Settings ('6') to verify nudge window inputs are hidden & set todayWipCap = 2
+	// 2. Settings ('6'): verify area CRUD & nudge window inputs are hidden, fixed area radios exist, set todayWipCap = 2
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
+	assert.equal(await page.locator('[data-testid="create-area-form"]').count(), 0);
 	assert.equal(await page.locator("#set-nudge-start, #set-nudge-end").count(), 0);
+	assert.equal(await page.locator('[data-testid^="settings-area-"]').count(), 5);
 	await page.fill("#set-wip-cap", "2");
 	await page.click('[data-testid="settings-form"] button[type="submit"]');
 	await page.waitForSelector('text="设置已保存。"');
 
-	// 3. Switch to Inbox ('1') and triage via Today toggle & DatePicker
+	// 3. Switch to Inbox ('1'): verify no batch form, no triage button, no edit button
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
 	await page.waitForSelector('text="Live Alpha"');
 	await page.waitForSelector('text="Live Beta"');
+	assert.equal(await page.locator('[data-testid="inbox-batch-form"]').count(), 0);
+	assert.equal(await page.locator('[data-testid^="edit-task-"]').count(), 0);
+	assert.equal(await page.locator('button:has-text("整理...")').count(), 0);
 
+	// Click Live Alpha bar -> open TaskEditor -> set scheduled = todayLocal -> Save -> Close -> Send to Active
 	const alphaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Alpha" });
-	await alphaCard.locator('button:has-text("整理...")').click();
-	const alphaEditor = page.locator('[data-testid^="inbox-editor-"]');
-	await alphaEditor.locator('[data-testid^="triage-today-"]').click();
-	await alphaEditor.locator('button:has-text("确认整理")').click();
+	await alphaCard.click();
+	const taskEditor = page.locator('[data-testid="task-editor-modal"]');
+	await taskEditor.waitFor({ state: "visible" });
+	assert.equal(await taskEditor.locator('[data-testid="task-editor-add-today"], #te-project, #te-priority, #te-tags, #te-defer').count(), 0);
+	await pickCalendarDate(page, "#te-scheduled", todayLocal);
+	await taskEditor.locator('[data-testid="task-editor-save"]').click();
+	await taskEditor.locator('text="任务修改已保存。"').waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await taskEditor.waitFor({ state: "detached" });
+	await alphaCard.locator('button:has-text("设为可执行")').click();
 	await alphaCard.waitFor({ state: "detached" });
 
+	// Click Live Beta bar -> open TaskEditor -> set scheduled = todayLocal -> Save -> Transition to Active in TaskEditor
 	const betaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Beta" });
-	await betaCard.locator('button:has-text("整理...")').click();
-	const betaEditor = page.locator('[data-testid^="inbox-editor-"]');
-	// Pick scheduled = todayLocal via DatePicker so it appears as Scheduled Due pull candidate in Today!
-	await pickCalendarDate(page, '[data-testid^="inbox-editor-"] button[id^="triage-sched-"]', todayLocal);
-	await betaEditor.locator('button:has-text("确认整理")').click();
+	await betaCard.click();
+	await taskEditor.waitFor({ state: "visible" });
+	await pickCalendarDate(page, "#te-scheduled", todayLocal);
+	await taskEditor.locator('[data-testid="task-editor-save"]').click();
+	await taskEditor.locator('text="任务修改已保存。"').waitFor({ state: "visible" });
+	await taskEditor.locator("#te-trans-target").selectOption("Active");
+	await taskEditor.locator('[data-testid="task-editor-transition-form"] button[type="submit"]').click();
+	await page.keyboard.press("Escape");
+	await taskEditor.waitFor({ state: "detached" });
 	await betaCard.waitFor({ state: "detached" });
 
-	// Capture a 3rd task Gamma via 'c' and toggle Today directly in QuickCapture optional metadata
+	// Capture Live Gamma via 'c', expand details -> verify area-other default, pick area-work, set scheduled = todayLocal
 	await page.keyboard.press("c");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]');
 	await page.keyboard.type("Live Gamma");
 	await page.click('[data-testid="qc-toggle-details"]');
 	assert.equal(await page.locator('#quick-capture-modal input[type="date"]').count(), 0);
-	await page.click('[data-testid="qc-today-toggle"]');
+	assert.equal(await page.locator('[data-testid="qc-area-area-other"]').isChecked(), true);
+	await page.click('[data-testid="qc-area-area-work"]');
+	await pickCalendarDate(page, "#qc-scheduled", todayLocal);
 	await page.click('[data-testid="quick-capture-modal"] button[type="submit"]');
 	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
 
+	// Toggle star on Live Gamma in Inbox, then Send to Active
 	const gammaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Gamma" });
+	const gammaStar = gammaCard.locator('[data-testid^="priority-star-"]');
+	assert.equal(await gammaStar.textContent(), "☆");
+	await gammaStar.click();
+	await waitFor(async () => (await gammaStar.textContent()) === "★", 3000, 50, "Inbox star toggle");
 	await gammaCard.locator('button:has-text("设为可执行")').click();
 	await gammaCard.waitFor({ state: "detached" });
 
-	// 4. Switch to Today ('2'), pull Live Beta via Today toggle button -> triggers Soft WIP warning (> 2)
+	// 4. Today ('2'): pull Alpha, Beta, Gamma to Today -> triggers Soft WIP 3 / 2
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
-	const betaCandidate = page.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Live Beta" });
-	await betaCandidate.locator('[data-testid^="today-toggle-"]').click();
+	assert.equal(await page.locator('[data-testid^="edit-task-"]').count(), 0);
+
+	for (const title of ["Live Alpha", "Live Beta", "Live Gamma"]) {
+		const cand = page.locator('[data-testid^="scheduled-candidate-"]', { hasText: title });
+		await cand.locator('[data-testid^="today-toggle-"]').click();
+		await cand.waitFor({ state: "detached" });
+	}
 	const wipBanner = await page.waitForSelector('[data-testid="wip-warning-banner"]');
 	const wipBannerText = await wipBanner.textContent();
 	assert.ok(wipBannerText && wipBannerText.includes("3 / 2"), `Expected WIP 3 / 2 in banner, got: ${wipBannerText}`);
 
-	// Open TaskEditor from Today to edit Live Alpha notes via PATCH /tasks/:id
+	// Click Live Alpha bar in Today -> edit notes in TaskEditor
 	const alphaTodayRow = page.locator('[data-testid^="today-item-"]', { hasText: "Live Alpha" });
-	await alphaTodayRow.locator('[data-testid^="edit-task-"]').click();
-	const taskEditor = page.locator('[data-testid="task-editor-modal"]');
+	await alphaTodayRow.click();
 	await taskEditor.waitFor({ state: "visible" });
 	await taskEditor.locator("#te-notes").fill("Updated in TaskEditor");
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
@@ -289,7 +304,22 @@ try {
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 
-	// 5. Seed an overdue task via daemon API -> activate in Inbox -> Batch Overdue Triage in Today (no committed date input!)
+	// Transition Live Gamma to Waiting in Today without waitingOn input -> verifies waitingOn === "外部"
+	const gammaTodayRow = page.locator('[data-testid^="today-item-"]', { hasText: "Live Gamma" });
+	await gammaTodayRow.locator('button:has-text("等待")').click();
+	await gammaTodayRow.locator('button:has-text("确认")').click();
+	await waitFor(
+		async () => {
+			const snap = await daemonHttpJson(portInfo, "GET", "/snapshot");
+			const g = snap.data.tasks.find((t) => t.title === "Live Gamma");
+			return g && g.lifecycle.status === "Waiting" && g.lifecycle.waitingOn === "外部";
+		},
+		4000,
+		80,
+		"Gamma Waiting auto waitingOn=外部",
+	);
+
+	// 5. Overdue task -> activate in Inbox -> Batch Overdue Triage in Today (no defer action)
 	const overdueCreateRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
 		title: "Overdue Expense Report",
 		committedForDate: yesterdayLocal,
@@ -304,6 +334,7 @@ try {
 
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
+	assert.equal(await page.locator('#overdue-action-kind option[value="defer"]').count(), 0);
 	const overdueRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Expense Report" });
 	await overdueRow.waitFor({ state: "visible" });
 	await overdueRow.locator('input[type="checkbox"]').check();
@@ -313,10 +344,13 @@ try {
 	await overdueRow.waitFor({ state: "detached" });
 	await page.locator('[data-testid="today-committed-section"]', { hasText: "Overdue Expense Report" }).waitFor({ state: "visible" });
 
-	// 6. Projects & DAG: Create & complete recurring task -> edit task via TaskEditor -> Create & edit Project
+	// 6. Projects & DAG: Create & complete recurring task -> Project master-detail + inline task + ProjectEditor
 	await page.keyboard.press("5");
 	await page.waitForSelector('main[data-ready="projects"]');
+	assert.equal(await page.locator('[data-testid^="edit-project-"], [data-testid^="edit-task-"]').count(), 0);
 	assert.equal(await page.locator("#rec-alert").inputValue(), "Silent");
+	assert.equal(await page.locator('#rec-anchor-field option[value="deferUntil"]').count(), 0);
+
 	await page.fill("#rec-title", "Daily Filter Check");
 	await page.selectOption("#rec-mode", "StrictCalendar");
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
@@ -334,39 +368,70 @@ try {
 	}).filter({ hasText: "#2" });
 	await occ2Row.waitFor({ state: "visible" });
 
-	// Open TaskEditor from Projects & DAG
-	await occ2Row.locator('[data-testid^="edit-task-"]').click();
+	// Click occ2Row bar -> opens TaskEditor
+	await occ2Row.click();
 	await taskEditor.waitFor({ state: "visible" });
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 
-	// Create Project with DatePicker + TimeZoneSelect -> Edit Project via PATCH /projects/:id
+	// Create Project (with area-work radio, no TimeZoneSelect)
 	await page.fill("#proj-title", "Buffer Launch");
+	await page.click('[data-testid="proj-create-area-area-work"]');
 	await pickCalendarDate(page, "#proj-target", targetDate);
 	await page.selectOption("#proj-dl-kind", "date");
 	await pickCalendarDate(page, "#proj-dl-date", deadlineDate);
-	await selectTimeZone(page, "#proj-dl-tz", daemonTz);
 	await page.click('[data-testid="create-project-form"] button[type="submit"]');
+
 	const projCard = page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch" });
 	await projCard.waitFor({ state: "visible" });
+	await projCard.click();
 
-	await projCard.locator('[data-testid^="edit-project-"]').click();
-	const projEditForm = projCard.locator('[data-testid^="project-editor-"]');
-	await projEditForm.waitFor({ state: "visible" });
-	await projEditForm.locator('input[type="text"]').first().fill("Buffer Launch v2");
-	await projEditForm.locator('button[type="submit"]').click();
-	await projEditForm.waitFor({ state: "detached" });
+	// Add task directly under Buffer Launch -> complete it -> verify Done task stays in project list & is read-only
+	await page.fill('[data-testid="project-new-task-input"]', "Launch Task 1");
+	await page.click('[data-testid="project-new-task-submit"]');
+	const projTaskRow = page.locator('[data-testid^="project-task-"]', { hasText: "Launch Task 1" });
+	await projTaskRow.waitFor({ state: "visible" });
+
+	await projTaskRow.click();
+	await taskEditor.waitFor({ state: "visible" });
+	assert.equal(await taskEditor.locator('[data-testid="te-area-area-work"]').isChecked(), true);
+	assert.equal(await taskEditor.locator('[data-testid="te-area-area-work"]').isDisabled(), true);
+	await taskEditor.locator("#te-trans-target").selectOption("Done");
+	await taskEditor.locator('[data-testid="task-editor-transition-form"] button[type="submit"]').click();
+	await taskEditor.locator('[data-testid="task-editor-readonly-notice"]').waitFor({ state: "visible" });
+	assert.equal(await taskEditor.locator("#te-title").isDisabled(), true);
+	await page.keyboard.press("Escape");
+	await taskEditor.waitFor({ state: "detached" });
+
+	// Done task still listed in project-tasks-list
+	await page.locator('[data-testid="project-tasks-list"] [data-testid^="project-task-"]', {
+		hasText: "Launch Task 1",
+	}).waitFor({ state: "visible" });
+
+	// Open ProjectEditor from selected project bar -> rename to Buffer Launch v2
+	await page.click('[data-testid^="open-project-editor-"]');
+	const projectEditor = page.locator('[data-testid="project-editor-modal"]');
+	await projectEditor.waitFor({ state: "visible" });
+	await projectEditor.locator("#pe-title").fill("Buffer Launch v2");
+	await projectEditor.locator('[data-testid="project-editor-save"]').click();
+	await projectEditor.locator('text="项目修改已保存。"').waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await projectEditor.waitFor({ state: "detached" });
 	await page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch v2" }).waitFor({ state: "visible" });
 
-	// 7. Lookahead: verify Buffer Launch v2 buffer
+	// 7. Lookahead ('3'): verify Buffer Launch v2 buffer & click buffer card to open ProjectEditor directly
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
 	const bufferRow = page.locator('[data-testid^="project-buffer-"]', { hasText: "Buffer Launch v2" });
 	await bufferRow.waitFor({ state: "visible" });
 	const bufferTextZh = await bufferRow.textContent();
-	assert.ok(bufferTextZh && bufferTextZh.includes("7 天"), `Expected 7 天 buffer in Lookahead, got: ${bufferTextZh}`);
+	assert.ok(bufferTextZh && bufferTextZh.includes("7 天") && !bufferTextZh.includes(daemonTz), `Unexpected Lookahead buffer text: ${bufferTextZh}`);
+	await bufferRow.click();
+	await projectEditor.waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await projectEditor.waitFor({ state: "detached" });
 
-	// 8. Create a version conflict via daemon API -> open Review -> resolve conflict in UI
+	// 8. Version conflict + Stalled Project click -> Review ('4')
 	const snapAfterProjects = await daemonHttpJson(portInfo, "GET", "/snapshot");
 	const alphaTask = snapAfterProjects.data.tasks.find((t) => t.title === "Live Alpha" && t.conflictOf === null);
 	assert.ok(alphaTask, "Expected Live Alpha task in snapshot");
@@ -382,7 +447,6 @@ try {
 		title: "Live Alpha (Remote Conflict)",
 	});
 	assert.equal(conflictRes.status, 409);
-	assert.equal(conflictRes.data.status, "conflict");
 
 	await page.keyboard.press("4");
 	await page.waitForSelector('main[data-ready="review"]');
@@ -396,7 +460,20 @@ try {
 	await mergeForm.locator('button:has-text("确认合并")').click();
 	await conflictCard.waitFor({ state: "detached" });
 
-	// 9. Create/trigger a Critical alert using DateTimePicker + TimeZoneSelect -> click Ack in UI
+	// Click Stalled Project card ("Buffer Launch v2") in Review -> opens ProjectEditor -> close -> reopen -> verify read-only!
+	const stalledProjCard = page.locator('[data-testid^="stalled-project-"]', { hasText: "Buffer Launch v2" });
+	await stalledProjCard.waitFor({ state: "visible" });
+	await stalledProjCard.click();
+	await projectEditor.waitFor({ state: "visible" });
+	await projectEditor.locator('[data-testid="project-editor-complete"]').click();
+	await projectEditor.locator('[data-testid="project-editor-readonly-notice"]').waitFor({ state: "visible" });
+	assert.equal(await projectEditor.locator("#pe-title").isDisabled(), true);
+	await projectEditor.locator('[data-testid="project-editor-reopen"]').click();
+	await projectEditor.locator('[data-testid="project-editor-readonly-notice"]').waitFor({ state: "detached" });
+	await page.keyboard.press("Escape");
+	await projectEditor.waitFor({ state: "detached" });
+
+	// 9. Critical alert using DateTimePicker (hidden Beijing tz) -> Ack in UI
 	await page.keyboard.press("c");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]');
 	await page.keyboard.type("Critical Wire Deadline");
@@ -404,7 +481,6 @@ try {
 	await page.selectOption("#qc-alert", "Critical");
 	await page.selectOption("#qc-dl-kind", "instant");
 	await pickCalendarDate(page, "#qc-dl-dt", yesterdayLocal);
-	await selectTimeZone(page, "#qc-dl-tz", daemonTz);
 	await page.click('[data-testid="quick-capture-modal"] button[type="submit"]');
 	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
 
@@ -428,13 +504,12 @@ try {
 	const ackedRow = alertsAfterAck.data.states.find((s) => s.taskId === critTask.id);
 	assert.ok(ackedRow && ackedRow.ackedAt !== null, "Expected ackedAt persisted in daemon DB");
 
-	// 10. Switch language to English in Settings -> assert ZERO 年|月|日 in rendered date text across views
+	// 10. Switch language to English -> assert ZERO 年|月|日 and proper English date/buffer text
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
 	await page.click('[data-testid="lang-btn-en"]');
 	assert.equal(await page.evaluate(() => localStorage.getItem("gtd.lang")), "en");
 
-	// Check Today, Lookahead, Review, Projects in English mode for zero 年|月|日 and proper English date/buffer text
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	const todayMainText = await page.locator("main").textContent();
@@ -448,7 +523,7 @@ try {
 	const bufferTextEn = await bufferRowEn.textContent();
 	assert.ok(bufferTextEn && bufferTextEn.includes("/7d remaining"), `Expected 7d/7d remaining in Lookahead EN, got: ${bufferTextEn}`);
 
-	// 11. Reload page and assert persisted English language, persisted data, & 0 uncaught console/page errors
+	// 11. Reload page and assert persisted English language, persisted data, & 0 errors
 	await page.reload({ waitUntil: "domcontentloaded" });
 	await page.waitForSelector('main[data-ready]');
 	assert.equal(await page.evaluate(() => document.documentElement.lang), "en");
@@ -464,8 +539,7 @@ try {
 
 	await page.keyboard.press("4");
 	await page.waitForSelector('main[data-ready="review"]');
-	const remainingConflicts = await page.locator('[data-testid^="conflict-item-"]').count();
-	assert.equal(remainingConflicts, 0);
+	assert.equal(await page.locator('[data-testid^="conflict-item-"]').count(), 0);
 
 	await page.keyboard.press("5");
 	await page.waitForSelector('main[data-ready="projects"]');

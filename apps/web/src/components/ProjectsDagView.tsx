@@ -1,22 +1,16 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
 	computeAvailability,
-	isOpenLifecycleStatus,
 	type AlertLevel,
 	type Area,
 	type AreaId,
 	type ClockContext,
 	type DropReason,
 	type PlainDate,
-	type Priority,
 	type Project,
-	type ProjectChildDisposition,
 	type ProjectId,
-	type ProjectRecurrenceDisposition,
-	type ProjectStatus,
 	type RecurrenceAnchorField,
 	type RecurrenceMode,
-	type RecurrenceRule,
 	type RecurrenceUnit,
 	type SeriesEndAction,
 	type Task,
@@ -26,67 +20,42 @@ import {
 import type {
 	CreateProjectPayload,
 	CreateRecurrencePayload,
-	TransitionProjectPayload,
 	TransitionTaskPayload,
-	UpdateProjectPayload,
 } from "../api.js";
+import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ, getAreaLabel } from "../areas.js";
 import {
 	formatAlertLevelLabel,
 	formatDeadline,
 	formatLocalDate,
-	formatPriorityLabel,
 	useI18n,
 } from "../i18n.js";
 import {
 	createEmptyDeadlineDraft,
-	deadlineToDraft,
 	parseDeadlineDraft,
-	parseTagsInput,
 	type DeadlineDraft,
 } from "../validation.js";
+import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PaginatedList } from "./PaginatedList.js";
+import { PriorityStarButton } from "./PriorityStarButton.js";
 
 export interface ProjectsDagViewProps {
 	readonly projects: readonly Project[];
 	readonly areas: readonly Area[];
 	readonly tasks: readonly Task[];
 	readonly dependencies: readonly TaskDependency[];
-	readonly recurrenceRules: readonly RecurrenceRule[];
 	readonly clock: ClockContext;
 	readonly defaultAlertLevel?: AlertLevel | undefined;
 	readonly onCreateProject: (payload: CreateProjectPayload) => Promise<void>;
-	readonly onUpdateProject: (
-		projectId: ProjectId,
-		payload: UpdateProjectPayload,
-	) => Promise<void>;
-	readonly onTransitionProject: (
-		projectId: ProjectId,
-		payload: TransitionProjectPayload,
-	) => Promise<void>;
+	readonly onCreateProjectTask: (projectId: ProjectId, title: string) => Promise<void>;
 	readonly onCreateRecurrence: (payload: CreateRecurrencePayload) => Promise<void>;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
 	readonly onAddDependency: (upstreamTaskId: TaskId, downstreamTaskId: TaskId) => Promise<void>;
 	readonly onRemoveDependency: (upstreamTaskId: TaskId, downstreamTaskId: TaskId) => Promise<void>;
+	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
-}
-
-interface PendingProjectClosure {
-	readonly project: Project;
-	readonly targetStatus: "Completed" | "Dropped";
-	readonly hasOpenChildren: boolean;
-	readonly hasActiveRules: boolean;
-}
-
-interface ProjectEditDraft {
-	readonly projectId: ProjectId;
-	readonly version: number;
-	readonly title: string;
-	readonly notes: string;
-	readonly areaId: string;
-	readonly internalTargetDate: PlainDate | "";
-	readonly deadline: DeadlineDraft;
+	readonly onOpenProject: (projectId: ProjectId) => void;
 }
 
 export function ProjectsDagView({
@@ -94,42 +63,37 @@ export function ProjectsDagView({
 	areas,
 	tasks,
 	dependencies,
-	recurrenceRules,
 	clock,
 	defaultAlertLevel = "Silent",
 	onCreateProject,
-	onUpdateProject,
-	onTransitionProject,
+	onCreateProjectTask,
 	onCreateRecurrence,
 	onTransitionTask,
 	onAddDependency,
 	onRemoveDependency,
+	onTogglePriority,
 	onOpenTask,
+	onOpenProject,
 }: ProjectsDagViewProps) {
 	const { lang, t } = useI18n();
 
 	// Create Project form
 	const [projTitle, setProjTitle] = useState("");
 	const [projNotes, setProjNotes] = useState("");
-	const [projAreaId, setProjAreaId] = useState("");
+	const [projAreaId, setProjAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
 	const [projStatus, setProjStatus] = useState<"Active" | "OnHold">("Active");
 	const [projInternalTarget, setProjInternalTarget] = useState<PlainDate | "">("");
 	const [projDeadline, setProjDeadline] = useState<DeadlineDraft>(() =>
-		createEmptyDeadlineDraft(clock.tz),
+		createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ),
 	);
 	const [projError, setProjError] = useState<string | null>(null);
 	const [projSubmitting, setProjSubmitting] = useState(false);
 
-	// Edit Project inline state
-	const [editingProject, setEditingProject] = useState<ProjectEditDraft | null>(null);
-	const [editProjError, setEditProjError] = useState<string | null>(null);
-	const [editProjSaving, setEditProjSaving] = useState(false);
-
-	// Project closure prompt
-	const [closurePrompt, setClosurePrompt] = useState<PendingProjectClosure | null>(null);
-	const [childDisp, setChildDisp] = useState<ProjectChildDisposition>("complete_remaining");
-	const [recDisp, setRecDisp] = useState<ProjectRecurrenceDisposition>("end_series");
-	const [projActionError, setProjActionError] = useState<string | null>(null);
+	// Selected project in Master-Detail workspace + inline task creation
+	const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
+	const [newTaskTitle, setNewTaskTitle] = useState("");
+	const [newTaskError, setNewTaskError] = useState<string | null>(null);
+	const [newTaskSubmitting, setNewTaskSubmitting] = useState(false);
 
 	// Recurrence Series form
 	const [recTitle, setRecTitle] = useState("");
@@ -139,9 +103,7 @@ export function ProjectsDagView({
 	const [recEvery, setRecEvery] = useState("1");
 	const [recUnit, setRecUnit] = useState<RecurrenceUnit>("week");
 	const [recProjectId, setRecProjectId] = useState("");
-	const [recAreaId, setRecAreaId] = useState("");
-	const [recTagsRaw, setRecTagsRaw] = useState("");
-	const [recPriority, setRecPriority] = useState<Priority>("P2");
+	const [recAreaId, setRecAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
 	const [recAlertLevel, setRecAlertLevel] = useState<AlertLevel>(defaultAlertLevel);
 	const [recError, setRecError] = useState<string | null>(null);
 	const [recSubmitting, setRecSubmitting] = useState(false);
@@ -176,6 +138,23 @@ export function ProjectsDagView({
 	const projectById = useMemo(() => new Map(liveProjects.map((p) => [p.id, p])), [liveProjects]);
 	const taskById = useMemo(() => new Map(liveTasks.map((tItem) => [tItem.id, tItem])), [liveTasks]);
 
+	const selectedProject = useMemo(() => {
+		if (selectedProjectId !== null) {
+			const match = projectById.get(selectedProjectId);
+			if (match !== undefined) return match;
+		}
+		return liveProjects[0] ?? null;
+	}, [selectedProjectId, projectById, liveProjects]);
+
+	const selectedProjectTasks = useMemo(() => {
+		if (selectedProject === null) return [] as readonly Task[];
+		return liveTasks.filter((tItem) => tItem.projectId === selectedProject.id);
+	}, [selectedProject, liveTasks]);
+
+	const isSelectedProjectClosed =
+		selectedProject !== null &&
+		(selectedProject.status === "Completed" || selectedProject.status === "Dropped");
+
 	const upstreamsByTaskId = useMemo(() => {
 		const map = new Map<TaskId, Task[]>();
 		for (const dep of dependencies) {
@@ -190,6 +169,16 @@ export function ProjectsDagView({
 		}
 		return map;
 	}, [dependencies, taskById]);
+
+	const openProjectTasksForDag = useMemo(
+		() =>
+			liveTasks.filter((tItem) => {
+				if (tItem.projectId === null) return true;
+				const p = projectById.get(tItem.projectId);
+				return p === undefined || (p.status !== "Completed" && p.status !== "Dropped");
+			}),
+		[liveTasks, projectById],
+	);
 
 	const filteredTasks = useMemo(() => {
 		const needle = taskSearch.trim().toLowerCase();
@@ -229,14 +218,15 @@ export function ProjectsDagView({
 				title: projTitle.trim(),
 				...(projNotes.trim().length > 0 ? { notes: projNotes.trim() } : {}),
 				status: projStatus,
-				areaId: projAreaId ? (projAreaId as AreaId) : null,
+				areaId: projAreaId,
 				internalTargetDate: projInternalTarget === "" ? null : projInternalTarget,
 				hardDeadline: dlRes.value,
 			});
 			setProjTitle("");
 			setProjNotes("");
+			setProjAreaId(DEFAULT_AREA_ID);
 			setProjInternalTarget("");
-			setProjDeadline(createEmptyDeadlineDraft(clock.tz));
+			setProjDeadline(createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ));
 		} catch (err) {
 			setProjError(err instanceof Error ? err.message : "Failed to create project.");
 		} finally {
@@ -244,105 +234,23 @@ export function ProjectsDagView({
 		}
 	}
 
-	function openProjectEditor(proj: Project): void {
-		if (editingProject?.projectId === proj.id) {
-			setEditingProject(null);
-			setEditProjError(null);
-			return;
-		}
-		setEditingProject({
-			projectId: proj.id,
-			version: proj.version,
-			title: proj.title,
-			notes: proj.notes,
-			areaId: proj.areaId ?? "",
-			internalTargetDate: proj.internalTargetDate ?? "",
-			deadline: deadlineToDraft(proj.hardDeadline, clock.tz),
-		});
-		setEditProjError(null);
-	}
-
-	async function handleSaveProjectEdit(e: FormEvent): Promise<void> {
+	async function handleCreateProjectTask(e: FormEvent): Promise<void> {
 		e.preventDefault();
-		if (editingProject === null) return;
-		if (editingProject.title.trim().length === 0) {
-			setEditProjError(t.projects.projectTitleError);
+		if (selectedProject === null || isSelectedProjectClosed) return;
+		const trimmed = newTaskTitle.trim();
+		if (trimmed.length === 0) {
+			setNewTaskError(t.projects.newTaskTitleError);
 			return;
 		}
-		const dlRes = parseDeadlineDraft(editingProject.deadline, {
-			dateRequired: t.deadline.dateRequiredError,
-			instantRequired: t.deadline.instantRequiredError,
-		});
-		if (!dlRes.ok) {
-			setEditProjError(dlRes.error);
-			return;
-		}
-
-		setEditProjError(null);
-		setEditProjSaving(true);
+		setNewTaskError(null);
+		setNewTaskSubmitting(true);
 		try {
-			await onUpdateProject(editingProject.projectId, {
-				expectedVersion: editingProject.version,
-				title: editingProject.title.trim(),
-				notes: editingProject.notes,
-				areaId: editingProject.areaId ? (editingProject.areaId as AreaId) : null,
-				internalTargetDate:
-					editingProject.internalTargetDate === "" ? null : editingProject.internalTargetDate,
-				hardDeadline: dlRes.value,
-			});
-			setEditingProject(null);
+			await onCreateProjectTask(selectedProject.id, trimmed);
+			setNewTaskTitle("");
 		} catch (err) {
-			setEditProjError(err instanceof Error ? err.message : "Failed to update project.");
+			setNewTaskError(err instanceof Error ? err.message : "Failed to add task.");
 		} finally {
-			setEditProjSaving(false);
-		}
-	}
-
-	async function initiateProjectTransition(project: Project, targetStatus: ProjectStatus): Promise<void> {
-		setProjActionError(null);
-		if (targetStatus === "Completed" || targetStatus === "Dropped") {
-			const hasOpenChildren = liveTasks.some(
-				(tItem) => tItem.projectId === project.id && isOpenLifecycleStatus(tItem.lifecycle.status),
-			);
-			const hasActiveRules = recurrenceRules.some(
-				(r) =>
-					r.deletedAt === null &&
-					r.conflictOf === null &&
-					r.active &&
-					r.projectId === project.id,
-			);
-			if (hasOpenChildren || hasActiveRules) {
-				setChildDisp(targetStatus === "Completed" ? "complete_remaining" : "drop_remaining");
-				setRecDisp("end_series");
-				setClosurePrompt({ project, targetStatus, hasOpenChildren, hasActiveRules });
-				return;
-			}
-		}
-
-		try {
-			await onTransitionProject(project.id, {
-				targetStatus,
-				expectedVersion: project.version,
-			});
-		} catch (err) {
-			setProjActionError(err instanceof Error ? err.message : "Project transition failed.");
-		}
-	}
-
-	async function confirmClosure(e: FormEvent): Promise<void> {
-		e.preventDefault();
-		if (closurePrompt === null) return;
-		setProjActionError(null);
-		try {
-			await onTransitionProject(closurePrompt.project.id, {
-				targetStatus: closurePrompt.targetStatus,
-				expectedVersion: closurePrompt.project.version,
-				...(closurePrompt.hasOpenChildren ? { childDisposition: childDisp } : {}),
-				...(closurePrompt.hasActiveRules ? { recurrenceDisposition: recDisp } : {}),
-			});
-			setClosurePrompt(null);
-		} catch (err) {
-			setProjActionError(err instanceof Error ? err.message : "Failed to close project.");
+			setNewTaskSubmitting(false);
 		}
 	}
 
@@ -360,11 +268,6 @@ export function ProjectsDagView({
 			setRecError(t.projects.everyError);
 			return;
 		}
-		const tagsRes = parseTagsInput(recTagsRaw, t.quickCapture.invalidTag);
-		if (!tagsRes.ok) {
-			setRecError(tagsRes.error);
-			return;
-		}
 
 		setRecError(null);
 		setRecSubmitting(true);
@@ -377,13 +280,11 @@ export function ProjectsDagView({
 				every: Number(recEvery.trim()),
 				unit: recUnit,
 				projectId: recProjectId ? (recProjectId as ProjectId) : null,
-				areaId: recProjectId ? null : recAreaId ? (recAreaId as AreaId) : null,
-				tags: tagsRes.tags,
-				priority: recPriority,
+				areaId: recProjectId ? null : recAreaId,
 				alertLevel: recAlertLevel,
 			});
 			setRecTitle("");
-			setRecTagsRaw("");
+			setRecAreaId(DEFAULT_AREA_ID);
 		} catch (err) {
 			setRecError(err instanceof Error ? err.message : "Failed to create recurrence series.");
 		} finally {
@@ -431,6 +332,12 @@ export function ProjectsDagView({
 		setDropTarget(null);
 	}
 
+	function isTaskProjectClosed(task: Task): boolean {
+		if (task.projectId === null) return false;
+		const p = projectById.get(task.projectId);
+		return p !== undefined && (p.status === "Completed" || p.status === "Dropped");
+	}
+
 	return (
 		<section className="stack-lg" data-testid="projects-view">
 			<div className="two-col-grid">
@@ -463,24 +370,20 @@ export function ProjectsDagView({
 							/>
 						</div>
 
+						<div>
+							<span className="field-label">{t.projects.area}</span>
+							<AreaRadioGroup
+								name="proj-create-area"
+								value={projAreaId}
+								ariaLabel={t.projects.area}
+								testIdPrefix="proj-create-area"
+								onChange={(next) => {
+									if (next !== "") setProjAreaId(next);
+								}}
+							/>
+						</div>
+
 						<div className="detail-grid">
-							<div>
-								<label htmlFor="proj-area" className="field-label">
-									{t.projects.area}
-								</label>
-								<select
-									id="proj-area"
-									value={projAreaId}
-									onChange={(e) => setProjAreaId(e.target.value)}
-								>
-									<option value="">{t.common.none}</option>
-									{liveAreas.map((a) => (
-										<option key={a.id} value={a.id}>
-											{a.name}
-										</option>
-									))}
-								</select>
-							</div>
 							<div>
 								<label htmlFor="proj-status" className="field-label">
 									{t.projects.initialStatus}
@@ -569,7 +472,6 @@ export function ProjectsDagView({
 								>
 									<option value="scheduled">{t.recurrenceAnchorField.scheduled}</option>
 									<option value="hardDeadline">{t.recurrenceAnchorField.hardDeadline}</option>
-									<option value="deferUntil">{t.recurrenceAnchorField.deferUntil}</option>
 								</select>
 							</div>
 							<div>
@@ -618,7 +520,7 @@ export function ProjectsDagView({
 									value={recProjectId}
 									onChange={(e) => {
 										setRecProjectId(e.target.value);
-										if (e.target.value) setRecAreaId("");
+										if (e.target.value) setRecAreaId(DEFAULT_AREA_ID);
 									}}
 								>
 									<option value="">{t.common.none}</option>
@@ -629,38 +531,6 @@ export function ProjectsDagView({
 												{p.title}
 											</option>
 										))}
-								</select>
-							</div>
-							<div>
-								<label htmlFor="rec-area" className="field-label">
-									{t.projects.area}
-								</label>
-								<select
-									id="rec-area"
-									value={recAreaId}
-									disabled={recProjectId !== ""}
-									onChange={(e) => setRecAreaId(e.target.value)}
-								>
-									<option value="">{t.common.none}</option>
-									{liveAreas.map((a) => (
-										<option key={a.id} value={a.id}>
-											{a.name}
-										</option>
-									))}
-								</select>
-							</div>
-							<div>
-								<label htmlFor="rec-priority" className="field-label">
-									{t.projects.priority}
-								</label>
-								<select
-									id="rec-priority"
-									value={recPriority}
-									onChange={(e) => setRecPriority(e.target.value as Priority)}
-								>
-									<option value="P1">{formatPriorityLabel("P1", lang)}</option>
-									<option value="P2">{formatPriorityLabel("P2", lang)}</option>
-									<option value="P3">{formatPriorityLabel("P3", lang)}</option>
 								</select>
 							</div>
 							<div>
@@ -677,19 +547,23 @@ export function ProjectsDagView({
 									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
 								</select>
 							</div>
-						</div>
-
-						<div>
-							<label htmlFor="rec-tags" className="field-label">
-								{t.projects.tags}
-							</label>
-							<input
-								id="rec-tags"
-								type="text"
-								placeholder={t.projects.tagsPlaceholder}
-								value={recTagsRaw}
-								onChange={(e) => setRecTagsRaw(e.target.value)}
-							/>
+							<div className="span-2">
+								<span className="field-label">{t.projects.area}</span>
+								<AreaRadioGroup
+									name="rec-create-area"
+									value={
+										recProjectId
+											? (projectById.get(recProjectId as ProjectId)?.areaId ?? DEFAULT_AREA_ID)
+											: recAreaId
+									}
+									disabled={recProjectId !== ""}
+									ariaLabel={t.projects.area}
+									testIdPrefix="rec-create-area"
+									onChange={(next) => {
+										if (next !== "") setRecAreaId(next);
+									}}
+								/>
+							</div>
 						</div>
 
 						{recError !== null ? (
@@ -705,267 +579,245 @@ export function ProjectsDagView({
 				</div>
 			</div>
 
-			{/* Projects List */}
-			<div className="panel">
-				<div className="panel-header">
-					<h3>{t.projects.projectsHeading(liveProjects.length)}</h3>
+			{/* Projects Master-Detail Workspace */}
+			<div className="project-master-detail">
+				{/* Left: Clickable Projects List */}
+				<div className="panel" data-testid="projects-list-panel">
+					<div className="panel-header">
+						<h3>{t.projects.projectsHeading(liveProjects.length)}</h3>
+					</div>
+
+					<PaginatedList
+						items={liveProjects}
+						emptyText={t.projects.projectsEmpty}
+						getKey={(p) => p.id}
+						renderItem={(proj) => {
+							const area = proj.areaId !== null ? areaById.get(proj.areaId) : undefined;
+							const isSelected = selectedProject?.id === proj.id;
+							return (
+								<div
+									className={`task-card task-card-clickable ${isSelected ? "project-card-selected" : ""}`}
+									role="button"
+									tabIndex={0}
+									data-testid={`project-card-${proj.id}`}
+									onClick={() => {
+										setSelectedProjectId(proj.id);
+										setNewTaskError(null);
+									}}
+									onKeyDown={(e) => {
+										if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+											e.preventDefault();
+											setSelectedProjectId(proj.id);
+											setNewTaskError(null);
+										}
+									}}
+								>
+									<div className="task-title-line">
+										<span className="task-title">{proj.title}</span>
+										<span className={`badge badge-proj-${proj.status.toLowerCase()}`}>
+											{t.projectStatus[proj.status]}
+										</span>
+										{proj.areaId !== null ? (
+											<span className="badge badge-neutral">
+												{getAreaLabel(proj.areaId, lang, area?.name)}
+											</span>
+										) : null}
+									</div>
+									<div className="task-meta-line">
+										<span className="mono">
+											{t.common.versionPrefix}
+											{proj.version}
+										</span>
+										{proj.internalTargetDate !== null ? (
+											<span>
+												{t.projects.targetLabel}: {formatLocalDate(proj.internalTargetDate, lang)}
+											</span>
+										) : null}
+										{proj.hardDeadline !== null ? (
+											<span>
+												{t.projects.deadlineLabel}: {formatDeadline(proj.hardDeadline, clock, lang)}
+											</span>
+										) : null}
+									</div>
+								</div>
+							);
+						}}
+					/>
 				</div>
 
-				{projActionError !== null ? (
-					<div className="alert-inline alert-danger" role="alert">
-						{projActionError}
-					</div>
-				) : null}
-
-				{closurePrompt !== null ? (
-					<form onSubmit={(e) => void confirmClosure(e)} className="batch-box" data-testid="project-closure-prompt">
-						<strong>
-							{t.projects.closingPrefix(
-								closurePrompt.project.title,
-								t.projectStatus[closurePrompt.targetStatus],
-							)}
-						</strong>
-						<div className="detail-grid">
-							{closurePrompt.hasOpenChildren ? (
-								<div>
-									<label htmlFor="closure-child-disp" className="field-label">
-										{t.projects.childDisposition}
-									</label>
-									<select
-										id="closure-child-disp"
-										value={childDisp}
-										onChange={(e) => setChildDisp(e.target.value as ProjectChildDisposition)}
-									>
-										<option value="complete_remaining">{t.childDisposition.complete_remaining}</option>
-										<option value="drop_remaining">{t.childDisposition.drop_remaining}</option>
-										<option value="detach">{t.childDisposition.detach}</option>
-									</select>
-								</div>
-							) : null}
-							{closurePrompt.hasActiveRules ? (
-								<div>
-									<label htmlFor="closure-rec-disp" className="field-label">
-										{t.projects.recurrenceDisposition}
-									</label>
-									<select
-										id="closure-rec-disp"
-										value={recDisp}
-										onChange={(e) => setRecDisp(e.target.value as ProjectRecurrenceDisposition)}
-									>
-										<option value="end_series">{t.recurrenceDisposition.end_series}</option>
-										<option value="detach">{t.recurrenceDisposition.detach}</option>
-									</select>
-								</div>
-							) : null}
-						</div>
-						<div className="btn-row">
-							<button type="submit" className="btn btn-primary btn-sm">
-								{t.projects.confirmClose(t.projectStatus[closurePrompt.targetStatus])}
-							</button>
-							<button
-								type="button"
-								className="btn btn-ghost btn-sm"
-								onClick={() => setClosurePrompt(null)}
+				{/* Right: Selected Project Detail + All Tasks + New Project Task */}
+				<div className="panel" data-testid="project-detail-panel">
+					{selectedProject === null ? (
+						<p className="empty-state">{t.projects.selectProjectHint}</p>
+					) : (
+						<>
+							<div
+								className="task-card task-card-clickable"
+								role="button"
+								tabIndex={0}
+								data-testid={`open-project-editor-${selectedProject.id}`}
+								onClick={() => onOpenProject(selectedProject.id)}
+								onKeyDown={(e) => {
+									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+										e.preventDefault();
+										onOpenProject(selectedProject.id);
+									}
+								}}
 							>
-								{t.common.cancel}
-							</button>
-						</div>
-					</form>
-				) : null}
-
-				<PaginatedList
-					items={liveProjects}
-					emptyText={t.projects.projectsEmpty}
-					getKey={(p) => p.id}
-					renderItem={(proj) => {
-						const area = proj.areaId !== null ? areaById.get(proj.areaId) : undefined;
-						const isEditingProj = editingProject?.projectId === proj.id;
-						return (
-							<div className="task-card" data-testid={`project-card-${proj.id}`}>
 								<div className="task-row">
 									<div className="task-title-block">
 										<div className="task-title-line">
-											<button
-												type="button"
-												className="task-title-btn"
-												onClick={() => openProjectEditor(proj)}
-											>
-												{proj.title}
-											</button>
-											<span className={`badge badge-proj-${proj.status.toLowerCase()}`}>
-												{t.projectStatus[proj.status]}
+											<span className="task-title">{selectedProject.title}</span>
+											<span className={`badge badge-proj-${selectedProject.status.toLowerCase()}`}>
+												{t.projectStatus[selectedProject.status]}
 											</span>
-											{area !== undefined ? <span className="badge badge-neutral">{area.name}</span> : null}
+											{selectedProject.areaId !== null ? (
+												<span className="badge badge-neutral">
+													{getAreaLabel(
+														selectedProject.areaId,
+														lang,
+														areaById.get(selectedProject.areaId)?.name,
+													)}
+												</span>
+											) : null}
 										</div>
+										{selectedProject.notes ? (
+											<p className="muted-text">{selectedProject.notes}</p>
+										) : null}
 										<div className="task-meta-line">
-											<span className="mono">
-												{t.common.versionPrefix}
-												{proj.version}
-											</span>
-											{proj.internalTargetDate !== null ? (
+											{selectedProject.internalTargetDate !== null ? (
 												<span>
-													{t.projects.targetLabel}: {formatLocalDate(proj.internalTargetDate, lang)}
+													{t.projects.targetLabel}:{" "}
+													{formatLocalDate(selectedProject.internalTargetDate, lang)}
 												</span>
 											) : null}
-											{proj.hardDeadline !== null ? (
+											{selectedProject.hardDeadline !== null ? (
 												<span>
-													{t.projects.deadlineLabel}: {formatDeadline(proj.hardDeadline, clock, lang)}
+													{t.projects.deadlineLabel}:{" "}
+													{formatDeadline(selectedProject.hardDeadline, clock, lang)}
 												</span>
 											) : null}
+											<span className="muted-text">{t.projects.clickToEditProject}</span>
 										</div>
-									</div>
-									<div className="btn-row">
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`edit-project-${proj.id}`}
-											onClick={() => openProjectEditor(proj)}
-										>
-											{isEditingProj ? t.common.close : t.projects.editProject}
-										</button>
-										{proj.status !== "Active" ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												onClick={() => void initiateProjectTransition(proj, "Active")}
-											>
-												{t.projects.setActive}
-											</button>
-										) : null}
-										{proj.status === "Active" ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												onClick={() => void initiateProjectTransition(proj, "OnHold")}
-											>
-												{t.projects.hold}
-											</button>
-										) : null}
-										{proj.status === "Active" || proj.status === "OnHold" ? (
-											<>
-												<button
-													type="button"
-													className="btn btn-primary btn-sm"
-													onClick={() => void initiateProjectTransition(proj, "Completed")}
-												>
-													{t.projects.complete}
-												</button>
-												<button
-													type="button"
-													className="btn btn-ghost btn-sm text-danger"
-													onClick={() => void initiateProjectTransition(proj, "Dropped")}
-												>
-													{t.projects.drop}
-												</button>
-											</>
-										) : null}
 									</div>
 								</div>
-
-								{isEditingProj && editingProject !== null ? (
-									<form
-										onSubmit={(e) => void handleSaveProjectEdit(e)}
-										className="inline-editor detail-grid"
-										data-testid={`project-editor-${proj.id}`}
-									>
-										<div className="span-2">
-											<label htmlFor={`edit-proj-title-${proj.id}`} className="field-label">
-												{t.projects.projectTitle}
-											</label>
-											<input
-												id={`edit-proj-title-${proj.id}`}
-												type="text"
-												value={editingProject.title}
-												onChange={(e) =>
-													setEditingProject({ ...editingProject, title: e.target.value })
-												}
-											/>
-										</div>
-
-										<div className="span-2">
-											<label htmlFor={`edit-proj-notes-${proj.id}`} className="field-label">
-												{t.projects.projectNotes}
-											</label>
-											<textarea
-												id={`edit-proj-notes-${proj.id}`}
-												rows={2}
-												value={editingProject.notes}
-												onChange={(e) =>
-													setEditingProject({ ...editingProject, notes: e.target.value })
-												}
-											/>
-										</div>
-
-										<div>
-											<label htmlFor={`edit-proj-area-${proj.id}`} className="field-label">
-												{t.projects.area}
-											</label>
-											<select
-												id={`edit-proj-area-${proj.id}`}
-												value={editingProject.areaId}
-												onChange={(e) =>
-													setEditingProject({ ...editingProject, areaId: e.target.value })
-												}
-											>
-												<option value="">{t.common.none}</option>
-												{liveAreas.map((a) => (
-													<option key={a.id} value={a.id}>
-														{a.name}
-													</option>
-												))}
-											</select>
-										</div>
-
-										<div>
-											<label htmlFor={`edit-proj-target-${proj.id}`} className="field-label">
-												{t.projects.internalTargetDate}
-											</label>
-											<DatePicker
-												id={`edit-proj-target-${proj.id}`}
-												value={editingProject.internalTargetDate}
-												referenceDate={clock.localDate}
-												ariaLabel={t.projects.internalTargetDate}
-												onChange={(nextTarget) =>
-													setEditingProject({ ...editingProject, internalTargetDate: nextTarget })
-												}
-											/>
-										</div>
-
-										<div className="span-2">
-											<DeadlineEditor
-												idPrefix={`edit-proj-dl-${proj.id}`}
-												value={editingProject.deadline}
-												referenceDate={clock.localDate}
-												onChange={(nextDl) =>
-													setEditingProject({ ...editingProject, deadline: nextDl })
-												}
-											/>
-										</div>
-
-										{editProjError !== null ? (
-											<div className="span-2 alert-inline alert-danger" role="alert">
-												{editProjError}
-											</div>
-										) : null}
-
-										<div className="span-2 btn-row-end">
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												onClick={() => setEditingProject(null)}
-											>
-												{t.common.cancel}
-											</button>
-											<button type="submit" className="btn btn-primary btn-sm" disabled={editProjSaving}>
-												{editProjSaving ? t.common.saving : t.projects.saveProject}
-											</button>
-										</div>
-									</form>
-								) : null}
 							</div>
-						);
-					}}
-				/>
+
+							{isSelectedProjectClosed ? (
+								<div className="readonly-banner" role="status" data-testid="project-closed-notice">
+									{t.projects.projectClosedNewTaskHint}
+								</div>
+							) : null}
+
+							<form
+								onSubmit={(e) => void handleCreateProjectTask(e)}
+								className="btn-row"
+								data-testid="project-new-task-form"
+							>
+								<input
+									type="text"
+									data-testid="project-new-task-input"
+									placeholder={t.projects.newTaskPlaceholder}
+									disabled={isSelectedProjectClosed || newTaskSubmitting}
+									value={newTaskTitle}
+									onChange={(e) => setNewTaskTitle(e.target.value)}
+									style={{ flex: 1 }}
+								/>
+								<button
+									type="submit"
+									className="btn btn-primary btn-sm"
+									data-testid="project-new-task-submit"
+									disabled={isSelectedProjectClosed || newTaskSubmitting}
+								>
+									{newTaskSubmitting ? t.projects.newTaskAdding : t.projects.newTaskAddBtn}
+								</button>
+							</form>
+
+							{newTaskError !== null ? (
+								<div className="alert-inline alert-danger" role="alert">
+									{newTaskError}
+								</div>
+							) : null}
+
+							<div className="panel-header">
+								<h3>{t.projects.projectTasksHeading(selectedProjectTasks.length)}</h3>
+							</div>
+
+							<div data-testid="project-tasks-list">
+								<PaginatedList
+									items={selectedProjectTasks}
+									emptyText={t.projects.projectTasksEmpty}
+									getKey={(tItem) => tItem.id}
+									renderItem={(task) => {
+										const upstreams = upstreamsByTaskId.get(task.id) ?? [];
+										const availability = computeAvailability(
+											task,
+											selectedProject,
+											upstreams,
+											clock.localDate,
+										);
+										return (
+											<div
+												className="task-card task-card-clickable"
+												role="button"
+												tabIndex={0}
+												data-testid={`project-task-${task.id}`}
+												onClick={() => onOpenTask(task.id)}
+												onKeyDown={(e) => {
+													if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+														e.preventDefault();
+														onOpenTask(task.id);
+													}
+												}}
+											>
+												<div className="task-row">
+													<div className="task-title-block">
+														<div className="task-title-line">
+															<span className="task-title">{task.title}</span>
+															<span className="badge badge-neutral">
+																{t.taskStatus[task.lifecycle.status]}
+															</span>
+															{availability !== null ? (
+																<span className={`badge badge-avail-${availability.toLowerCase()}`}>
+																	{t.availability[availability]}
+																</span>
+															) : null}
+															{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
+																<span className="badge badge-info mono">
+																	{t.projects.occBadge(task.occurrenceIndex)}
+																</span>
+															) : null}
+														</div>
+														<div className="task-meta-line">
+															{task.scheduled !== null ? (
+																<span>
+																	{t.projects.scheduledLabel}: {formatLocalDate(task.scheduled, lang)}
+																</span>
+															) : null}
+															{task.hardDeadline !== null ? (
+																<span>
+																	{t.projects.deadlineLabel}:{" "}
+																	{formatDeadline(task.hardDeadline, clock, lang)}
+																</span>
+															) : null}
+														</div>
+													</div>
+													<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+														<PriorityStarButton
+															task={task}
+															onTogglePriority={onTogglePriority}
+															disabled={isSelectedProjectClosed}
+														/>
+													</div>
+												</div>
+											</div>
+										);
+									}}
+								/>
+							</div>
+						</>
+					)}
+				</div>
 			</div>
 
 			{/* Task Dependency DAG Builder */}
@@ -988,7 +840,7 @@ export function ProjectsDagView({
 							onChange={(e) => setUpstreamId(e.target.value)}
 						>
 							<option value="">{t.projects.selectUpstream}</option>
-							{liveTasks.slice(0, 200).map((tItem) => (
+							{openProjectTasksForDag.slice(0, 200).map((tItem) => (
 								<option key={tItem.id} value={tItem.id}>
 									{tItem.title} ({t.taskStatus[tItem.lifecycle.status]})
 								</option>
@@ -1005,7 +857,7 @@ export function ProjectsDagView({
 							onChange={(e) => setDownstreamId(e.target.value)}
 						>
 							<option value="">{t.projects.selectDownstream}</option>
-							{liveTasks.slice(0, 200).map((tItem) => (
+							{openProjectTasksForDag.slice(0, 200).map((tItem) => (
 								<option key={tItem.id} value={tItem.id}>
 									{tItem.title} ({t.taskStatus[tItem.lifecycle.status]})
 								</option>
@@ -1032,6 +884,9 @@ export function ProjectsDagView({
 					renderItem={(dep) => {
 						const up = taskById.get(dep.upstreamTaskId);
 						const down = taskById.get(dep.downstreamTaskId);
+						const edgeClosed =
+							(up !== undefined && isTaskProjectClosed(up)) ||
+							(down !== undefined && isTaskProjectClosed(down));
 						return (
 							<div className="task-card">
 								<div className="task-row">
@@ -1049,6 +904,7 @@ export function ProjectsDagView({
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm text-danger"
+										disabled={edgeClosed}
 										onClick={() =>
 											void onRemoveDependency(dep.upstreamTaskId, dep.downstreamTaskId).catch((err) =>
 												setDagError(err instanceof Error ? err.message : "Failed to remove edge."),
@@ -1156,6 +1012,8 @@ export function ProjectsDagView({
 					getKey={(tItem) => tItem.id}
 					renderItem={(task) => {
 						const proj = task.projectId !== null ? (projectById.get(task.projectId) ?? null) : null;
+						const parentClosed =
+							proj !== null && (proj.status === "Completed" || proj.status === "Dropped");
 						const upstreams = upstreamsByTaskId.get(task.id) ?? [];
 						const availability = computeAvailability(task, proj, upstreams, clock.localDate);
 						const isTerminal =
@@ -1164,26 +1022,29 @@ export function ProjectsDagView({
 							task.lifecycle.status === "Dropped";
 
 						return (
-							<div className="task-card" data-testid={`explorer-task-${task.id}`}>
+							<div
+								className="task-card task-card-clickable"
+								role="button"
+								tabIndex={0}
+								data-testid={`explorer-task-${task.id}`}
+								onClick={() => onOpenTask(task.id)}
+								onKeyDown={(e) => {
+									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+										e.preventDefault();
+										onOpenTask(task.id);
+									}
+								}}
+							>
 								<div className="task-row">
 									<div className="task-title-block">
 										<div className="task-title-line">
-											<button
-												type="button"
-												className="task-title-btn"
-												onClick={() => onOpenTask(task.id)}
-											>
-												{task.title}
-											</button>
+											<span className="task-title">{task.title}</span>
 											<span className="badge badge-neutral">{t.taskStatus[task.lifecycle.status]}</span>
 											{availability !== null ? (
 												<span className={`badge badge-avail-${availability.toLowerCase()}`}>
 													{t.availability[availability]}
 												</span>
 											) : null}
-											<span className={`badge badge-priority-${task.priority.toLowerCase()}`}>
-												{formatPriorityLabel(task.priority, lang)}
-											</span>
 											{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
 												<span className="badge badge-info mono">
 													{t.projects.occBadge(task.occurrenceIndex)}
@@ -1204,23 +1065,10 @@ export function ProjectsDagView({
 													{t.projects.scheduledLabel}: {formatLocalDate(task.scheduled, lang)}
 												</span>
 											) : null}
-											{task.deferUntil !== null ? (
-												<span>
-													{t.projects.deferLabel}: {formatLocalDate(task.deferUntil, lang)}
-												</span>
-											) : null}
 										</div>
 									</div>
-									<div className="btn-row">
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`edit-task-${task.id}`}
-											onClick={() => onOpenTask(task.id)}
-										>
-											{t.taskEditor.editBtn}
-										</button>
-										{availability === "Ready" ? (
+									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+										{availability === "Ready" && !parentClosed ? (
 											<button
 												type="button"
 												className="btn btn-ghost btn-sm"
@@ -1234,9 +1082,10 @@ export function ProjectsDagView({
 												{t.projects.start}
 											</button>
 										) : null}
-										{task.lifecycle.status === "Active" ||
-										task.lifecycle.status === "InProgress" ||
-										task.lifecycle.status === "Waiting" ? (
+										{!parentClosed &&
+										(task.lifecycle.status === "Active" ||
+											task.lifecycle.status === "InProgress" ||
+											task.lifecycle.status === "Waiting") ? (
 											<button
 												type="button"
 												className="btn btn-primary btn-sm"
@@ -1250,7 +1099,8 @@ export function ProjectsDagView({
 												{t.projects.done}
 											</button>
 										) : null}
-										{task.recurrenceRuleId !== null &&
+										{!parentClosed &&
+										task.recurrenceRuleId !== null &&
 										(task.lifecycle.status === "Active" ||
 											task.lifecycle.status === "InProgress" ||
 											task.lifecycle.status === "Waiting") ? (
@@ -1271,6 +1121,7 @@ export function ProjectsDagView({
 											<button
 												type="button"
 												className="btn btn-ghost btn-sm"
+												disabled={parentClosed}
 												onClick={() =>
 													void handleTaskTransition(task, {
 														targetStatus: "Active",
@@ -1281,7 +1132,7 @@ export function ProjectsDagView({
 											>
 												{t.projects.reopen}
 											</button>
-										) : task.lifecycle.status !== "Inbox" ? (
+										) : !parentClosed && task.lifecycle.status !== "Inbox" ? (
 											<button
 												type="button"
 												className="btn btn-ghost btn-sm text-danger"
@@ -1294,6 +1145,12 @@ export function ProjectsDagView({
 												{t.projects.dropBtn}
 											</button>
 										) : null}
+										<PriorityStarButton
+											task={task}
+											onTogglePriority={onTogglePriority}
+											disabled={parentClosed}
+											testId={`explorer-priority-star-${task.id}`}
+										/>
 									</div>
 								</div>
 							</div>

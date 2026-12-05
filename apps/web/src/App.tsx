@@ -11,6 +11,7 @@ import {
 	type ProjectId,
 	type ReviewWindow,
 	type SeriesEndAction,
+	type Task,
 	type TaskId,
 	type TodayWindow,
 } from "@gtd/domain";
@@ -34,8 +35,10 @@ import {
 	type UpdateProjectPayload,
 	type UpdateSettingsPayload,
 } from "./api.js";
+import { FIXED_AREAS, ensureFixedAreas, getAreaLabel, isFixedAreaId } from "./areas.js";
 import { InboxView } from "./components/InboxView.js";
 import { LookaheadView } from "./components/LookaheadView.js";
+import { ProjectEditor } from "./components/ProjectEditor.js";
 import { ProjectsDagView } from "./components/ProjectsDagView.js";
 import { QuickCaptureModal } from "./components/QuickCaptureModal.js";
 import { ReviewView } from "./components/ReviewView.js";
@@ -79,10 +82,14 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 	const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
 	const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
 	const [selectedTaskId, setSelectedTaskId] = useState<TaskId | null>(null);
+	const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
 	const quickCaptureOpenRef = useRef(quickCaptureOpen);
 	quickCaptureOpenRef.current = quickCaptureOpen;
 	const selectedTaskIdRef = useRef(selectedTaskId);
 	selectedTaskIdRef.current = selectedTaskId;
+	const selectedProjectIdRef = useRef(selectedProjectId);
+	selectedProjectIdRef.current = selectedProjectId;
+	const seededAreasAttemptedRef = useRef(false);
 
 	const [health, setHealth] = useState<DaemonHealthSnapshot | null>(null);
 	const [snapshot, setSnapshot] = useState<DomainSnapshot | null>(null);
@@ -126,9 +133,18 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 					windowPromise,
 				]);
 
+				let finalSnapshot = nextSnapshot;
+				if (!seededAreasAttemptedRef.current) {
+					const created = await ensureFixedAreas(api, nextSnapshot.areas);
+					seededAreasAttemptedRef.current = true;
+					if (created) {
+						finalSnapshot = await api.getSnapshot();
+					}
+				}
+
 				if (nextHealth !== null) setHealth(nextHealth);
 				if (nextAlerts !== null) setAlerts(nextAlerts);
-				setSnapshot(nextSnapshot);
+				setSnapshot(finalSnapshot);
 				if (nextWindow !== null) {
 					if (nextWindow.kind === "today") setTodayWindow(nextWindow.data);
 					else if (nextWindow.kind === "lookahead") setLookaheadWindow(nextWindow.data);
@@ -182,7 +198,10 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 
 	useLayoutEffect(() => {
 		const onKeyDown = (e: KeyboardEvent): void => {
-			const hasModal = quickCaptureOpenRef.current || selectedTaskIdRef.current !== null;
+			const hasModal =
+				quickCaptureOpenRef.current ||
+				selectedTaskIdRef.current !== null ||
+				selectedProjectIdRef.current !== null;
 			const action = resolveGlobalShortcut(
 				{
 					key: e.key,
@@ -207,6 +226,8 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						setQuickCaptureOpen(false);
 					} else if (selectedTaskIdRef.current !== null) {
 						setSelectedTaskId(null);
+					} else if (selectedProjectIdRef.current !== null) {
+						setSelectedProjectId(null);
 					}
 					break;
 				case "switch_tab":
@@ -235,6 +256,32 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 			}
 		},
 		[activeTab, loadTabResources],
+	);
+
+	const handleTogglePriority = useCallback(
+		async (task: Task): Promise<void> => {
+			const nextPriority = task.priority === "P1" ? "P2" : "P1";
+			await runMutation(() =>
+				api.updateTask(task.id, {
+					priority: nextPriority,
+					expectedVersion: task.version,
+				}),
+			);
+		},
+		[api, runMutation],
+	);
+
+	const handleCreateProjectTask = useCallback(
+		async (projectId: ProjectId, title: string): Promise<void> => {
+			await runMutation(async () => {
+				const captured = await api.captureTask({ title, projectId });
+				await api.triageTask(captured.task.id, {
+					targetStatus: "Active",
+					expectedVersion: captured.task.version,
+				});
+			});
+		},
+		[api, runMutation],
 	);
 
 	const activeAlerts = useMemo(
@@ -276,6 +323,15 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		return snapshot.tasks.find((item) => item.id === selectedTaskId && item.deletedAt === null) ?? null;
 	}, [selectedTaskId, snapshot]);
 
+	const selectedProject = useMemo(() => {
+		if (selectedProjectId === null || snapshot === null) {
+			return null;
+		}
+		return (
+			snapshot.projects.find((item) => item.id === selectedProjectId && item.deletedAt === null) ?? null
+		);
+	}, [selectedProjectId, snapshot]);
+
 	async function handleAckAlert(entry: ActiveAlertEntry): Promise<void> {
 		await runMutation(() =>
 			api.ackAlert({
@@ -308,6 +364,12 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		(activeTab !== "lookahead" || lookaheadWindow !== null) &&
 		(activeTab !== "review" || reviewWindow !== null);
 
+	const activeFocusId = snapshot?.settings.activeAreaId ?? null;
+	const legacyFocusArea =
+		activeFocusId !== null && !isFixedAreaId(activeFocusId)
+			? liveAreas.find((a) => a.id === activeFocusId)
+			: undefined;
+
 	return (
 		<div className="app-shell">
 			<header className="app-header">
@@ -318,7 +380,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							<h1>{t.common.appTitle}</h1>
 							<span className="muted-mono">
 								{health !== null
-									? t.header.daemonOnline(health.port, health.timeZone)
+									? t.header.daemonOnline(health.port)
 									: offlineMessage !== null
 										? t.header.daemonOffline
 										: t.header.connecting}
@@ -358,11 +420,16 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 									}}
 								>
 									<option value="">{t.header.focusAllAreas}</option>
-									{liveAreas.map((area) => (
+									{FIXED_AREAS.map((area) => (
 										<option key={area.id} value={area.id}>
-											{t.header.focusPrefix(area.name)}
+											{t.header.focusPrefix(getAreaLabel(area.id, lang, area[lang]))}
 										</option>
 									))}
+									{legacyFocusArea !== undefined ? (
+										<option value={legacyFocusArea.id}>
+											{t.header.focusPrefix(legacyFocusArea.name)}
+										</option>
+									) : null}
 								</select>
 								{snapshot.settings.vacationMode ? (
 									<span className="badge badge-warn">{t.header.vacationMode}</span>
@@ -528,6 +595,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onTriageTask={(taskId: TaskId, payload: TriageTaskPayload) =>
 							runMutation(() => api.triageTask(taskId, payload)).then(() => undefined)
 						}
+						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenQuickCapture={() => setQuickCaptureOpen(true)}
 					/>
@@ -551,6 +619,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onBatchOverdueTriage={(items: readonly BatchOverdueTriagePayloadItem[]) =>
 							runMutation(() => api.batchOverdueTriage(items)).then(() => undefined)
 						}
+						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 					/>
 				) : activeTab === "lookahead" && lookaheadWindow !== null ? (
@@ -564,7 +633,9 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onTransitionTask={(taskId, payload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
+						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
+						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
 					/>
 				) : activeTab === "review" && reviewWindow !== null ? (
 					<ReviewView
@@ -587,7 +658,9 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onRemoveDependency={(upstream, downstream) =>
 							runMutation(() => api.removeDependency(upstream, downstream)).then(() => undefined)
 						}
+						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
+						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
 					/>
 				) : activeTab === "projects" ? (
 					<ProjectsDagView
@@ -595,18 +668,12 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						areas={snapshot.areas}
 						tasks={snapshot.tasks}
 						dependencies={snapshot.dependencies}
-						recurrenceRules={snapshot.recurrenceRules}
 						clock={clock}
 						defaultAlertLevel={snapshot.settings.defaultAlertLevel}
 						onCreateProject={(payload: CreateProjectPayload) =>
 							runMutation(() => api.createProject(payload)).then(() => undefined)
 						}
-						onUpdateProject={(projectId: ProjectId, payload: UpdateProjectPayload) =>
-							runMutation(() => api.updateProject(projectId, payload)).then(() => undefined)
-						}
-						onTransitionProject={(projectId: ProjectId, payload: TransitionProjectPayload) =>
-							runMutation(() => api.transitionProject(projectId, payload)).then(() => undefined)
-						}
+						onCreateProjectTask={handleCreateProjectTask}
 						onCreateRecurrence={(payload: CreateRecurrencePayload) =>
 							runMutation(() => api.createRecurrence(payload)).then(() => undefined)
 						}
@@ -619,18 +686,13 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onRemoveDependency={(up, down) =>
 							runMutation(() => api.removeDependency(up, down)).then(() => undefined)
 						}
+						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
+						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
 					/>
 				) : activeTab === "settings" ? (
 					<SettingsView
 						settings={snapshot.settings}
-						areas={snapshot.areas}
-						onCreateArea={(payload) =>
-							runMutation(() => api.createArea(payload)).then(() => undefined)
-						}
-						onDeleteArea={(areaId, expectedVersion) =>
-							runMutation(() => api.deleteArea(areaId, expectedVersion)).then(() => undefined)
-						}
 						onUpdateSettings={(payload: UpdateSettingsPayload) =>
 							runMutation(() => api.updateSettings(payload)).then(() => undefined)
 						}
@@ -644,11 +706,8 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 
 			<QuickCaptureModal
 				open={quickCaptureOpen}
-				defaultTz={clock.tz}
 				todayDate={clock.localDate}
 				defaultAlertLevel={snapshot?.settings.defaultAlertLevel ?? "Silent"}
-				projects={snapshot?.projects ?? []}
-				areas={snapshot?.areas ?? []}
 				onClose={() => setQuickCaptureOpen(false)}
 				onSubmit={(payload: CaptureTaskPayload) =>
 					runMutation(() => api.captureTask(payload)).then(() => undefined)
@@ -659,7 +718,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				task={selectedTask}
 				tasks={snapshot?.tasks ?? []}
 				projects={snapshot?.projects ?? []}
-				areas={snapshot?.areas ?? []}
 				dependencies={snapshot?.dependencies ?? []}
 				clock={clock}
 				onClose={() => setSelectedTaskId(null)}
@@ -669,18 +727,24 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload) =>
 					runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 				}
-				onAddToToday={(taskId: TaskId, expectedVersion: number) =>
-					runMutation(() => api.commitForToday(taskId, { expectedVersion })).then(() => undefined)
-				}
-				onRemoveFromToday={(taskId: TaskId, expectedVersion: number) =>
-					runMutation(() =>
-						api.updateTask(taskId, { committedForDate: null, expectedVersion }),
-					).then(() => undefined)
-				}
 				onSoftDeleteTask={(
 					taskId: TaskId,
 					payload: { readonly expectedVersion?: number; readonly seriesAction?: SeriesEndAction },
 				) => runMutation(() => api.softDeleteTask(taskId, payload)).then(() => undefined)}
+			/>
+
+			<ProjectEditor
+				project={selectedProject}
+				tasks={snapshot?.tasks ?? []}
+				recurrenceRules={snapshot?.recurrenceRules ?? []}
+				clock={clock}
+				onClose={() => setSelectedProjectId(null)}
+				onUpdateProject={(projectId: ProjectId, payload: UpdateProjectPayload) =>
+					runMutation(() => api.updateProject(projectId, payload)).then(() => undefined)
+				}
+				onTransitionProject={(projectId: ProjectId, payload: TransitionProjectPayload) =>
+					runMutation(() => api.transitionProject(projectId, payload)).then(() => undefined)
+				}
 			/>
 		</div>
 	);
