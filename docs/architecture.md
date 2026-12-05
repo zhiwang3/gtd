@@ -180,7 +180,7 @@ stateDiagram-v2
 ### 提醒状态机与休眠唤醒收敛
 
 - **状态与投递分离**。可变的用户交互态保存在 `alert_states`（按 `taskId + triggerKind + alertEpoch + anchorKey` 唯一，记录 `ackedAt`、`snoozedUntil`、`snoozeCount`）；只追加投递历史保存在 `alert_deliveries`（记录 `deliveryStatus: "pending" | "sent" | "failed"`、`attemptCount`、`lastError`）。任何重开任务或修改时间锚点操作均单调递增 `task.alertEpoch`，彻底避免重开或改期后被历史 `Ack` 永久静音。
-- **退避阶梯与唤醒聚合（Wake Coalescing）**。`Critical` 提醒在首次触发后按 `[0, 5, 15, 30, 60]` 分钟及此后每 `60` 分钟阶梯升级，穿透 `activeAreaId` 与 `vacationMode` 直至用户 `Ack`、Snooze 或关闭任务；`Nudge` 仅触发一次且限制在用户本地 `nudgeWindowStart` 至 `nudgeWindowEnd` 时段内。设备长时间休眠唤醒后，将所有已错过且尚未发送的逾期阶梯合并为当前最高阶梯的单次补发，再以 `nowUtc` 为起点安排下一阶梯，杜绝唤醒弹窗风暴。
+- **退避阶梯与唤醒聚合（Wake Coalescing）**。`Critical` 提醒在首次触发后按 `[0, 5, 15, 30, 60]` 分钟及此后每 `60` 分钟阶梯升级，穿透 `activeAreaId` 与 `vacationMode` 直至用户 `Ack`、Snooze 或关闭任务；`Nudge` 仅触发一次且不再受本地时段静默窗口限制（仅受 `vacationMode`、`activeAreaId`、`Someday` 与 `ProjectOnHold` 抑制）。设备长时间休眠唤醒后，将所有已错过且尚未发送的逾期阶梯合并为当前最高阶梯的单次补发，再以 `nowUtc` 为起点安排下一阶梯，杜绝唤醒弹窗风暴。
 - **投递容错与生命周期过滤**。`evaluateAlertTick` 过滤所有已删除、冲突副本与终态任务，并对 `Someday` 与 `ProjectOnHold` 任务抑制 `Nudge`（仅活跃 `Critical` 硬截止继续穿透告警）。发送前先落盘 `pending`，通道失败记为 `failed` 并记录 `system_alert` 审计事件供有限次退避重试。
 - **Windows 通知传输与 3B 边界**。`OsDesktopAlertChannel` 通过后台非阻塞队列调用原生通知脚本（Base64 UTF-16LE `-EncodedCommand` 传入 XML 转义载荷，为 `Critical` 附加 `scenario="alarm"`，并记录系统 Focus Assist 可能拦截的边界约束）。一期依决策 3B 不提供离桌手机推送，二期通过实现同一 `AlertChannel` 接口扩展。
 
@@ -219,8 +219,8 @@ stateDiagram-v2
 | `inProgressAgingDays` | `7` | `InProgress` 超龄干预天数阈值 |
 | `waitingAgingDays` | `7` | `Waiting` 超龄回顾天数阈值 |
 | `somedayReviewDays` | `30` | `Someday` 任务定期复盘天数阈值 |
-| `nudgeWindowStart` / `End` | `09:00` / `21:00` | `Nudge` 提醒允许触发的本地时段 |
-| `defaultAlertLevel` | `Nudge` | 快速捕获时的默认提醒级别 |
+| `nudgeWindowStart` / `End` | `09:00` / `21:00` | 已移除免打扰时段，仅保留兼容性字段 |
+| `defaultAlertLevel` | `Silent` | 快速捕获时的默认提醒级别 |
 | `alertTickIntervalMs` | `15000` | 守护进程提醒心跳周期（测试可配置覆盖为 `1000`） |
 
 本期明确不做如下事项。不做算法或 AI 全自动日历时间槽排程、甘特图与多资源关键路径调度；不做 Personal CRM，不维护独立联系人档案或聚会日历；禁止 AI 未经用户显式确认修改任务状态、硬截止日或删除数据；依决策 3B 一期不接外部手机强推送；一期暂不开发多端网络实时增量同步传输层。

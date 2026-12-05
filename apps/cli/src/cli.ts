@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { AnchoredDeadlineInput } from "@gtd/app";
 import type { IanaTimeZone, Task } from "@gtd/domain";
 import { parseCliArgs, type CliCommand, type DeadlineArg } from "./args.js";
@@ -105,7 +106,7 @@ async function executeParsedCommand(
 		return 0;
 	}
 
-	const client = createCliClient(clientOptions);
+	const client = await createCliClient(clientOptions);
 
 	switch (command.kind) {
 		case "status": {
@@ -121,7 +122,7 @@ async function executeParsedCommand(
 		case "add": {
 			const hardDeadline = buildDeadlineInput(command.deadline, explicitTz, env);
 			const result = await client.captureTask({
-				id: command.id,
+				id: command.id ?? crypto.randomUUID(),
 				title: command.title,
 				notes: command.notes,
 				projectId: command.projectId,
@@ -133,7 +134,6 @@ async function executeParsedCommand(
 				deferUntil: command.deferUntil,
 				hardDeadline,
 				warningLeadDays: command.warningLeadDays,
-				timeboxCapMinutes: command.timeboxCapMinutes,
 			});
 			if (json) {
 				writeJson(stdout, result);
@@ -397,7 +397,7 @@ async function executeParsedCommand(
 		case "project_create": {
 			const hardDeadline = buildDeadlineInput(command.deadline, explicitTz, env);
 			const result = await client.createProject({
-				id: command.id,
+				id: command.id ?? crypto.randomUUID(),
 				title: command.title,
 				notes: command.notes,
 				status: command.status,
@@ -442,7 +442,7 @@ async function executeParsedCommand(
 
 		case "area_create": {
 			const result = await client.createArea({
-				id: command.id,
+				id: command.id ?? crypto.randomUUID(),
 				name: command.name,
 				description: command.description,
 			});
@@ -519,8 +519,8 @@ async function executeParsedCommand(
 					: undefined;
 
 			const result = await client.createRecurrenceSeries({
-				ruleId: command.ruleId,
-				firstTaskId: command.firstTaskId,
+				ruleId: command.ruleId ?? crypto.randomUUID(),
+				firstTaskId: command.firstTaskId ?? crypto.randomUUID(),
 				title: command.title,
 				notes: command.notes,
 				mode: command.mode,
@@ -537,7 +537,6 @@ async function executeParsedCommand(
 				priority: command.priority,
 				alertLevel: command.alertLevel,
 				warningLeadDays: command.warningLeadDays,
-				timeboxCapMinutes: command.timeboxCapMinutes,
 			});
 			if (json) {
 				writeJson(stdout, result);

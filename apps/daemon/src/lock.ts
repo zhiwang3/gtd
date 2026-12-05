@@ -5,6 +5,23 @@ import { DaemonError } from "./errors.js";
 
 export const DAEMON_LOCK_FILENAME = "daemon.lock";
 export const DAEMON_PORT_FILENAME = "daemon.port";
+export const DEFAULT_STARTING_GRACE_MS = 15_000;
+export const DEFAULT_HEALTH_PROBE_TIMEOUT_MS = 1_000;
+
+export interface ProbeDaemonLivenessOptions {
+	readonly startingGraceMs?: number | undefined;
+	readonly healthTimeoutMs?: number | undefined;
+	readonly nowMs?: number | undefined;
+	readonly fetchImpl?: typeof fetch | undefined;
+}
+
+export function isSameFilePath(a: string, b: string): boolean {
+	const resolvedA = path.resolve(a);
+	const resolvedB = path.resolve(b);
+	return process.platform === "win32"
+		? resolvedA.toLowerCase() === resolvedB.toLowerCase()
+		: resolvedA === resolvedB;
+}
 
 export interface DaemonLockInfo {
 	readonly pid: number;
@@ -345,4 +362,181 @@ export function readDaemonDiscovery(dataDir: string): DaemonDiscoveryState {
 		lockAlive: true,
 		portInfo,
 	};
+}
+
+export function isStartingLockFresh(
+	lock: DaemonLockInfo,
+	nowMs: number = Date.now(),
+	startingGraceMs: number = DEFAULT_STARTING_GRACE_MS,
+): boolean {
+	const startedMs = Date.parse(lock.startedAt);
+	if (!Number.isFinite(startedMs)) {
+		return false;
+	}
+	const ageMs = nowMs - startedMs;
+	return ageMs >= -5_000 && ageMs < startingGraceMs;
+}
+
+async function probeHealthEndpoint(
+	info: DaemonPortInfo,
+	expectedPid: number,
+	timeoutMs: number,
+	fetchFn: typeof fetch,
+): Promise<"ok" | "unauthorized" | "dead"> {
+	try {
+		const response = await fetchFn(`http://127.0.0.1:${info.port}/health`, {
+			method: "GET",
+			headers: {
+				Authorization: `Bearer ${info.authToken}`,
+				Host: `127.0.0.1:${info.port}`,
+			},
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+		if (response.status === 401) {
+			return "unauthorized";
+		}
+		if (response.status !== 200) {
+			return "dead";
+		}
+		const payload: unknown = await response.json();
+		if (isRecord(payload) && payload["ok"] === true && payload["pid"] === expectedPid) {
+			return "ok";
+		}
+		return "dead";
+	} catch {
+		return "dead";
+	}
+}
+
+export async function probeDaemonLiveness(
+	dataDir: string,
+	options?: ProbeDaemonLivenessOptions,
+): Promise<DaemonDiscoveryState> {
+	const startingGraceMs = options?.startingGraceMs ?? DEFAULT_STARTING_GRACE_MS;
+	const healthTimeoutMs = options?.healthTimeoutMs ?? DEFAULT_HEALTH_PROBE_TIMEOUT_MS;
+	const nowMs = options?.nowMs ?? Date.now();
+	const fetchFn = options?.fetchImpl ?? fetch;
+
+	const lockPath = getDaemonLockPath(dataDir);
+	const portPath = getDaemonPortPath(dataDir);
+
+	const lockRaw = readFileSafe(lockPath);
+	const portRaw = readFileSafe(portPath);
+	const lock = lockRaw !== null ? parseLockInfo(lockRaw) : null;
+	const portInfo = portRaw !== null ? parsePortInfo(portRaw) : null;
+
+	if (lockRaw === null || lock === null) {
+		return {
+			status: lockRaw === null ? "stopped" : "stale",
+			lockPath,
+			portPath,
+			lock,
+			lockAlive: false,
+			portInfo,
+		};
+	}
+
+	const lockAlive = isProcessAlive(lock.pid);
+	if (!lockAlive) {
+		return {
+			status: "stale",
+			lockPath,
+			portPath,
+			lock,
+			lockAlive: false,
+			portInfo,
+		};
+	}
+
+	if (portInfo === null || portInfo.pid !== lock.pid) {
+		return {
+			status: isStartingLockFresh(lock, nowMs, startingGraceMs) ? "starting" : "stale",
+			lockPath,
+			portPath,
+			lock,
+			lockAlive: true,
+			portInfo,
+		};
+	}
+
+	let activePortInfo = portInfo;
+	const firstProbe = await probeHealthEndpoint(activePortInfo, lock.pid, healthTimeoutMs, fetchFn);
+	if (firstProbe === "ok") {
+		return {
+			status: "running",
+			lockPath,
+			portPath,
+			lock,
+			lockAlive: true,
+			portInfo: activePortInfo,
+		};
+	}
+
+	if (firstProbe === "unauthorized") {
+		const refreshedRaw = readFileSafe(portPath);
+		const refreshed = refreshedRaw !== null ? parsePortInfo(refreshedRaw) : null;
+		if (
+			refreshed !== null &&
+			refreshed.pid === lock.pid &&
+			(refreshed.port !== activePortInfo.port || refreshed.authToken !== activePortInfo.authToken)
+		) {
+			activePortInfo = refreshed;
+			const secondProbe = await probeHealthEndpoint(
+				activePortInfo,
+				lock.pid,
+				healthTimeoutMs,
+				fetchFn,
+			);
+			if (secondProbe === "ok") {
+				return {
+					status: "running",
+					lockPath,
+					portPath,
+					lock,
+					lockAlive: true,
+					portInfo: activePortInfo,
+				};
+			}
+		}
+	}
+
+	return {
+		status: "stale",
+		lockPath,
+		portPath,
+		lock,
+		lockAlive: true,
+		portInfo: activePortInfo,
+	};
+}
+
+export function cleanupStaleDaemonLock(probe: DaemonDiscoveryState): void {
+	if (probe.status !== "stale") {
+		return;
+	}
+	const currentLockRaw = readFileSafe(probe.lockPath);
+	if (currentLockRaw !== null) {
+		const currentLock = parseLockInfo(currentLockRaw);
+		const sameLock =
+			probe.lock === null
+				? currentLock === null
+				: currentLock !== null &&
+					currentLock.pid === probe.lock.pid &&
+					currentLock.startedAt === probe.lock.startedAt;
+		if (sameLock) {
+			unlinkIfExists(probe.lockPath);
+		}
+	}
+
+	const currentPortRaw = readFileSafe(probe.portPath);
+	if (currentPortRaw !== null) {
+		const currentPort = parsePortInfo(currentPortRaw);
+		const shouldRemovePort =
+			currentPort === null ||
+			!isProcessAlive(currentPort.pid) ||
+			(probe.lock !== null && currentPort.pid === probe.lock.pid);
+		if (shouldRemovePort) {
+			unlinkIfExists(probe.portPath);
+		}
+	}
 }

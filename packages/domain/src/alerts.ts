@@ -2,7 +2,6 @@ import { getEffectiveAreaId, isOpenLifecycleStatus } from "./availability.js";
 import {
 	deadlineBreachEntry,
 	deadlineWarningStartEntry,
-	isWithinNudgeWindow,
 	msToIsoUtc,
 } from "./time.js";
 import type {
@@ -255,11 +254,6 @@ export function evaluateAlertTick(
 		list.push(d);
 	}
 
-	const inNudgeWindow = isWithinNudgeWindow(
-		clock.localTimeHM,
-		snapshot.settings.nudgeWindowStart,
-		snapshot.settings.nudgeWindowEnd,
-	);
 	const dispatches: AlertDispatch[] = [];
 
 	for (let i = 0; i < snapshot.tasks.length; i += 1) {
@@ -290,11 +284,10 @@ export function evaluateAlertTick(
 		const nudgeSuppressed =
 			snapshot.settings.vacationMode ||
 			areaSuppressed ||
-			!inNudgeWindow ||
 			isSomeday ||
 			isProjectOnHold;
 
-		// 1. HardDeadline (Critical pierces vacation, activeAreaId, nudgeWindow, Someday, and ProjectOnHold)
+		// 1. HardDeadline (Critical pierces vacation, activeAreaId, Someday, and ProjectOnHold)
 		if (task.hardDeadline !== null) {
 			const breach = deadlineBreachEntry(task.hardDeadline);
 			if (nowMs >= breach.ms) {
@@ -317,7 +310,7 @@ export function evaluateAlertTick(
 				}
 			}
 
-			// 2. WarningLead (always Nudge, suppressed by vacation/area/nudgeWindow/Someday/ProjectOnHold)
+			// 2. WarningLead (always Nudge, suppressed by vacation/area/Someday/ProjectOnHold)
 			if (!nudgeSuppressed && task.warningLeadDays !== null && task.warningLeadDays > 0) {
 				const warn = deadlineWarningStartEntry(task.hardDeadline, task.warningLeadDays, breach);
 				if (nowMs >= warn.ms && nowMs < breach.ms) {

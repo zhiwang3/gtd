@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -40,7 +41,16 @@ import type {
 } from "@gtd/domain";
 import type { ExportJsonlResult, ImportJsonlResult } from "@gtd/storage";
 import type { DatabaseSync } from "node:sqlite";
-import { readDaemonDiscovery, resolveCliConfigPaths, type CliConfigPaths } from "./discovery.js";
+import {
+	DEFAULT_STARTING_GRACE_MS,
+	isSameFilePath,
+	isStartingLockFresh,
+	probeDaemonLiveness,
+	readDaemonDiscovery,
+	resolveCliConfigPaths,
+	type CliConfigPaths,
+	type ProbeDaemonLivenessOptions,
+} from "./discovery.js";
 import { CliError, toCliError } from "./errors.js";
 
 export type CliTaskMutationResult =
@@ -115,6 +125,7 @@ export interface CliClientOptions {
 	readonly retryDelaysMs?: readonly number[] | undefined;
 	readonly requestTimeoutMs?: number | undefined;
 	readonly initialPortInfo?: DaemonPortInfo | undefined;
+	readonly livenessProbeOptions?: ProbeDaemonLivenessOptions | undefined;
 }
 
 export interface GtdCliClient {
@@ -146,6 +157,44 @@ const DEFAULT_PORT_POLL_INTERVAL_MS = 25;
 const DEFAULT_PORT_WAIT_TIMEOUT_MS = 2_000;
 const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [40, 100, 200];
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+const PRE_CONNECT_REFUSED_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH"]);
+
+function isProvablyPreConnectError(error: unknown): boolean {
+	const queue: Array<{ readonly node: unknown; readonly depth: number }> = [{ node: error, depth: 0 }];
+	const seen = new Set<unknown>();
+	let foundPreConnectCode = false;
+
+	while (queue.length > 0) {
+		const { node, depth } = queue.shift()!;
+		if (node === null || typeof node !== "object" || seen.has(node) || depth > 5) {
+			continue;
+		}
+		seen.add(node);
+		const rec = node as Record<string, unknown>;
+		const name = typeof rec["name"] === "string" ? rec["name"] : undefined;
+		if (name === "TimeoutError" || name === "AbortError") {
+			return false;
+		}
+		const code = typeof rec["code"] === "string" ? rec["code"] : undefined;
+		if (code !== undefined) {
+			if (PRE_CONNECT_REFUSED_CODES.has(code)) {
+				foundPreConnectCode = true;
+			} else {
+				return false;
+			}
+		}
+		if ("cause" in rec && rec["cause"] !== undefined) {
+			queue.push({ node: rec["cause"], depth: depth + 1 });
+		}
+		if (Array.isArray(rec["errors"])) {
+			for (const inner of rec["errors"]) {
+				queue.push({ node: inner, depth: depth + 1 });
+			}
+		}
+	}
+
+	return foundPreConnectCode;
+}
 
 function defaultSleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -239,11 +288,15 @@ export class DaemonHttpClient implements GtdCliClient {
 				this.cachedPortInfo = latest.portInfo;
 				return latest.portInfo;
 			}
-			if (latest.status === "stopped" || latest.status === "stale") {
+			const expiredStarting =
+				latest.status === "starting" &&
+				(latest.lock === null || !isStartingLockFresh(latest.lock, Date.now(), DEFAULT_STARTING_GRACE_MS));
+			if (latest.status === "stopped" || latest.status === "stale" || expiredStarting) {
+				const reportedStatus = expiredStarting ? "stale" : latest.status;
 				throw new CliError({
 					category: "DAEMON_UNREACHABLE",
 					code: "DAEMON_UNREACHABLE",
-					message: `Daemon lock in ${this.paths.dataDir} is ${latest.status} before exposing HTTP discovery (${latest.portPath}).`,
+					message: `Daemon lock in ${this.paths.dataDir} is ${reportedStatus} before exposing HTTP discovery (${latest.portPath}).`,
 					hint: "Check daemon logs or restart the daemon; refusing to fall back to direct SQLite.",
 				});
 			}
@@ -325,12 +378,50 @@ export class DaemonHttpClient implements GtdCliClient {
 		});
 	}
 
+	private throwOrAllowRetry(
+		error: unknown,
+		isMutation: boolean,
+		attempt: number,
+		portInfo: DaemonPortInfo,
+		method: string,
+		route: string,
+		afterUnauthorizedRefresh: boolean,
+	): void {
+		this.cachedPortInfo = null;
+		const msg = error instanceof Error ? error.message : String(error);
+
+		if (isMutation && !isProvablyPreConnectError(error)) {
+			throw new CliError({
+				category: "DAEMON_UNREACHABLE",
+				code: "AMBIGUOUS_MUTATION_OUTCOME",
+				message: `Mutation ${method} ${route} failed with an ambiguous outcome (${msg}); it may already have been applied by the daemon.`,
+				hint: 'Do not blindly retry. Check "gtd inbox" or "gtd today" to verify whether the change was applied.',
+				cause: error,
+			});
+		}
+
+		if (attempt < this.retryDelaysMs.length) {
+			return;
+		}
+
+		throw new CliError({
+			category: "DAEMON_UNREACHABLE",
+			code: "DAEMON_UNREACHABLE",
+			message: afterUnauthorizedRefresh
+				? `Failed to reach GTD daemon after refreshing daemon.port on 401: ${msg}`
+				: `Failed to reach active GTD daemon (pid ${portInfo.pid}) at http://${portInfo.host}:${portInfo.port}${route}: ${msg}`,
+			hint: "Daemon lock is active, so direct SQLite fallback is blocked. Verify the daemon process is responsive.",
+			cause: error,
+		});
+	}
+
 	private async requestJson<T>(
 		method: string,
 		route: string,
 		body?: unknown,
 		options?: { readonly allowConflictOutcome?: boolean },
 	): Promise<T> {
+		const isMutation = method.toUpperCase() !== "GET";
 		let retriedUnauthorized = false;
 		let lastNetworkError: unknown = null;
 
@@ -341,19 +432,9 @@ export class DaemonHttpClient implements GtdCliClient {
 				res = await this.sendOnce(portInfo, method, route, body);
 			} catch (error) {
 				lastNetworkError = error;
-				this.cachedPortInfo = null;
-				if (attempt < this.retryDelaysMs.length) {
-					await this.sleepImpl(this.retryDelaysMs[attempt]!);
-					continue;
-				}
-				const msg = error instanceof Error ? error.message : String(error);
-				throw new CliError({
-					category: "DAEMON_UNREACHABLE",
-					code: "DAEMON_UNREACHABLE",
-					message: `Failed to reach active GTD daemon (pid ${portInfo.pid}) at http://${portInfo.host}:${portInfo.port}${route}: ${msg}`,
-					hint: "Daemon lock is active, so direct SQLite fallback is blocked. Verify the daemon process is responsive.",
-					cause: error,
-				});
+				this.throwOrAllowRetry(error, isMutation, attempt, portInfo, method, route, false);
+				await this.sleepImpl(this.retryDelaysMs[attempt]!);
+				continue;
 			}
 
 			if (res.status === 401 && !retriedUnauthorized) {
@@ -364,18 +445,9 @@ export class DaemonHttpClient implements GtdCliClient {
 					res = await this.sendOnce(portInfo, method, route, body);
 				} catch (error) {
 					lastNetworkError = error;
-					this.cachedPortInfo = null;
-					if (attempt < this.retryDelaysMs.length) {
-						await this.sleepImpl(this.retryDelaysMs[attempt]!);
-						continue;
-					}
-					const msg = error instanceof Error ? error.message : String(error);
-					throw new CliError({
-						category: "DAEMON_UNREACHABLE",
-						code: "DAEMON_UNREACHABLE",
-						message: `Failed to reach GTD daemon after refreshing daemon.port on 401: ${msg}`,
-						cause: error,
-					});
+					this.throwOrAllowRetry(error, isMutation, attempt, portInfo, method, route, true);
+					await this.sleepImpl(this.retryDelaysMs[attempt]!);
+					continue;
 				}
 			}
 
@@ -430,7 +502,8 @@ export class DaemonHttpClient implements GtdCliClient {
 	}
 
 	async captureTask(input: CaptureInboxTaskInput): Promise<CliCaptureResult> {
-		return this.requestJson<CliCaptureResult>("POST", "/tasks", input);
+		const payload = input.id !== undefined ? input : { ...input, id: crypto.randomUUID() };
+		return this.requestJson<CliCaptureResult>("POST", "/tasks", payload);
 	}
 
 	async getSnapshot(): Promise<DomainSnapshot> {
@@ -511,10 +584,11 @@ export class DaemonHttpClient implements GtdCliClient {
 	}
 
 	async createProject(input: CreateProjectInput): Promise<CliProjectResult> {
+		const payload = input.id !== undefined ? input : { ...input, id: crypto.randomUUID() };
 		const res = await this.requestJson<{ readonly project: Project; readonly events: readonly DomainEventDraft[] }>(
 			"POST",
 			"/projects",
-			input,
+			payload,
 		);
 		return {
 			project: res.project,
@@ -534,7 +608,8 @@ export class DaemonHttpClient implements GtdCliClient {
 	}
 
 	async createArea(input: CreateAreaInput): Promise<CliAreaResult> {
-		return this.requestJson<CliAreaResult>("POST", "/areas", input);
+		const payload = input.id !== undefined ? input : { ...input, id: crypto.randomUUID() };
+		return this.requestJson<CliAreaResult>("POST", "/areas", payload);
 	}
 
 	async addDependency(input: DependencyMutationInput): Promise<CliDependencyResult> {
@@ -546,7 +621,15 @@ export class DaemonHttpClient implements GtdCliClient {
 	}
 
 	async createRecurrenceSeries(input: CreateRecurrenceSeriesInput): Promise<CliRecurrenceResult> {
-		return this.requestJson<CliRecurrenceResult>("POST", "/recurrence", input);
+		const payload =
+			input.ruleId !== undefined && input.firstTaskId !== undefined
+				? input
+				: {
+						...input,
+						ruleId: input.ruleId ?? crypto.randomUUID(),
+						firstTaskId: input.firstTaskId ?? crypto.randomUUID(),
+					};
+		return this.requestJson<CliRecurrenceResult>("POST", "/recurrence", payload);
 	}
 }
 
@@ -594,14 +677,15 @@ export class OfflineSqliteClient implements GtdCliClient {
 		return {
 			mode: this.mode,
 			paths: this.paths,
-			discovery: readDaemonDiscovery(this.paths.dataDir),
+			discovery: await probeDaemonLiveness(this.paths.dataDir),
 			dbExists: this.paths.dbPath !== ":memory:" && fs.existsSync(this.paths.dbPath),
 		};
 	}
 
 	async captureTask(input: CaptureInboxTaskInput): Promise<CliCaptureResult> {
+		const payload = input.id !== undefined ? input : { ...input, id: crypto.randomUUID() };
 		return this.withApp((app) => {
-			const outcome = unwrapDomainResult(app.captureInboxTask(input));
+			const outcome = unwrapDomainResult(app.captureInboxTask(payload));
 			return { task: outcome.task, events: outcome.bundle.events };
 		});
 	}
@@ -691,8 +775,9 @@ export class OfflineSqliteClient implements GtdCliClient {
 	}
 
 	async createProject(input: CreateProjectInput): Promise<CliProjectResult> {
+		const payload = input.id !== undefined ? input : { ...input, id: crypto.randomUUID() };
 		return this.withApp((app) => {
-			const outcome = unwrapDomainResult(app.createProject(input));
+			const outcome = unwrapDomainResult(app.createProject(payload));
 			return {
 				project: outcome.project,
 				changedTasks: outcome.bundle.changedTasks,
@@ -715,8 +800,9 @@ export class OfflineSqliteClient implements GtdCliClient {
 	}
 
 	async createArea(input: CreateAreaInput): Promise<CliAreaResult> {
+		const payload = input.id !== undefined ? input : { ...input, id: crypto.randomUUID() };
 		return this.withApp((app) => {
-			const outcome = unwrapDomainResult(app.createArea(input));
+			const outcome = unwrapDomainResult(app.createArea(payload));
 			return { area: outcome.area, events: outcome.bundle.events };
 		});
 	}
@@ -736,8 +822,16 @@ export class OfflineSqliteClient implements GtdCliClient {
 	}
 
 	async createRecurrenceSeries(input: CreateRecurrenceSeriesInput): Promise<CliRecurrenceResult> {
+		const payload =
+			input.ruleId !== undefined && input.firstTaskId !== undefined
+				? input
+				: {
+						...input,
+						ruleId: input.ruleId ?? crypto.randomUUID(),
+						firstTaskId: input.firstTaskId ?? crypto.randomUUID(),
+					};
 		return this.withApp((app) => {
-			const outcome = unwrapDomainResult(app.createRecurrenceSeries(input));
+			const outcome = unwrapDomainResult(app.createRecurrenceSeries(payload));
 			return {
 				rule: outcome.rule,
 				firstTask: outcome.firstTask,
@@ -747,20 +841,23 @@ export class OfflineSqliteClient implements GtdCliClient {
 	}
 }
 
-export function createCliClient(options?: CliClientOptions): GtdCliClient {
+export async function createCliClient(options?: CliClientOptions): Promise<GtdCliClient> {
 	const paths = resolveCliConfigPaths({
 		dataDir: options?.dataDir,
 		dbPath: options?.dbPath,
 		env: options?.env,
 	});
-	const discovery = readDaemonDiscovery(paths.dataDir);
+	const probeOptions =
+		options?.livenessProbeOptions ??
+		(options?.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : undefined);
+	const discovery = await probeDaemonLiveness(paths.dataDir, probeOptions);
 
 	if (discovery.status === "running" || discovery.status === "starting") {
 		if (
 			paths.hasExplicitDbPath &&
 			paths.dbPath !== ":memory:" &&
 			discovery.lock !== null &&
-			path.resolve(paths.dbPath) !== path.resolve(discovery.lock.dbPath)
+			!isSameFilePath(paths.dbPath, discovery.lock.dbPath)
 		) {
 			throw new CliError({
 				category: "DAEMON_ACTIVE",

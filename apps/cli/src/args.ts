@@ -50,7 +50,6 @@ export type CliCommand =
 			readonly deferUntil?: PlainDate | undefined;
 			readonly deadline?: DeadlineArg | undefined;
 			readonly warningLeadDays?: number | undefined;
-			readonly timeboxCapMinutes?: number | undefined;
 	  }
 	| { readonly kind: "inbox" }
 	| {
@@ -181,7 +180,6 @@ export type CliCommand =
 			readonly alertLevel?: AlertLevel | undefined;
 			readonly anchorTz?: IanaTimeZone | undefined;
 			readonly warningLeadDays?: number | undefined;
-			readonly timeboxCapMinutes?: number | undefined;
 			readonly deferOffsetDays?: number | undefined;
 			readonly scheduledOffsetDays?: number | undefined;
 			readonly deadlineOffsetDays?: number | undefined;
@@ -192,7 +190,6 @@ export interface ParsedCliInvocation {
 	readonly command: CliCommand;
 }
 
-const PRIORITIES: readonly Priority[] = ["P1", "P2", "P3"];
 const ALERT_LEVELS: readonly AlertLevel[] = ["Silent", "Nudge", "Critical"];
 const TRIAGE_STATUSES: readonly TriageTargetStatus[] = ["Active", "Waiting", "Someday", "Dropped"];
 const DROP_REASONS: readonly DropReason[] = ["cancelled", "handed_off", "superseded"];
@@ -254,7 +251,6 @@ const ALL_LONG_FLAGS = new Set([
 	"--defer",
 	"--deadline",
 	"--warn-days",
-	"--timebox",
 	"--status",
 	"--waiting-on",
 	"--follow-up",
@@ -444,6 +440,25 @@ function parseEnumValue<const T extends readonly string[]>(
 	invalidArg(`${field} must be one of [${allowed.join(", ")}], received "${raw}".`, field);
 }
 
+function parsePriorityValue(raw: string, field = "priority"): Priority {
+	switch (raw.toLowerCase()) {
+		case "high":
+		case "p1":
+			return "P1";
+		case "normal":
+		case "p2":
+			return "P2";
+		case "low":
+		case "p3":
+			return "P3";
+		default:
+			invalidArg(
+				`${field} must be one of [high, normal, low] (or legacy P1, P2, P3), received "${raw}".`,
+				field,
+			);
+	}
+}
+
 function parseIntValue(raw: string, field: string, min: number): number {
 	if (!/^-?\d+$/.test(raw)) {
 		invalidArg(`${field} must be an integer, received "${raw}".`, field);
@@ -451,17 +466,6 @@ function parseIntValue(raw: string, field: string, min: number): number {
 	const num = Number(raw);
 	if (!Number.isSafeInteger(num) || num < min) {
 		invalidArg(`${field} must be an integer >= ${min}, received "${raw}".`, field);
-	}
-	return num;
-}
-
-function parsePositiveNumberValue(raw: string, field: string): number {
-	if (raw.trim().length === 0) {
-		invalidArg(`${field} must be a positive number.`, field);
-	}
-	const num = Number(raw);
-	if (!Number.isFinite(num) || num <= 0) {
-		invalidArg(`${field} must be a positive finite number, received "${raw}".`, field);
 	}
 	return num;
 }
@@ -744,7 +748,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
 					"--defer",
 					"--deadline",
 					"--warn-days",
-					"--timebox",
 				]),
 			);
 			assertExactPositionals(s.positionals, 2, 'gtd add "<title>" [options]');
@@ -760,7 +763,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
 			const rawDefer = getSingleFlag(s.flags, "--defer");
 			const rawDeadline = getSingleFlag(s.flags, "--deadline");
 			const rawWarn = getSingleFlag(s.flags, "--warn-days");
-			const rawTimebox = getSingleFlag(s.flags, "--timebox");
 
 			return {
 				global: s.global,
@@ -772,14 +774,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
 					projectId: rawProject !== undefined ? parseEntityIdValue(rawProject, "project") : undefined,
 					areaId: rawArea !== undefined ? parseEntityIdValue(rawArea, "area") : undefined,
 					tags,
-					priority: rawPri !== undefined ? parseEnumValue(rawPri, PRIORITIES, "priority") : undefined,
+					priority: rawPri !== undefined ? parsePriorityValue(rawPri, "priority") : undefined,
 					alertLevel: rawAlert !== undefined ? parseEnumValue(rawAlert, ALERT_LEVELS, "alert") : undefined,
 					scheduled: rawSched !== undefined ? parsePlainDateValue(rawSched, "scheduled") : undefined,
 					deferUntil: rawDefer !== undefined ? parsePlainDateValue(rawDefer, "defer") : undefined,
 					deadline: rawDeadline !== undefined ? parseDeadlineValue(rawDeadline, "deadline") : undefined,
 					warningLeadDays: rawWarn !== undefined ? parseIntValue(rawWarn, "warn-days", 0) : undefined,
-					timeboxCapMinutes:
-						rawTimebox !== undefined ? parsePositiveNumberValue(rawTimebox, "timebox") : undefined,
 				},
 			};
 		}
@@ -835,7 +835,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
 			const seriesAction =
 				rawSeries !== undefined ? parseEnumValue(rawSeries, SERIES_ACTIONS, "series") : undefined;
 			const rawPri = getSingleFlag(s.flags, "--priority");
-			const priority = rawPri !== undefined ? parseEnumValue(rawPri, PRIORITIES, "priority") : undefined;
+			const priority = rawPri !== undefined ? parsePriorityValue(rawPri, "priority") : undefined;
 			const rawAlert = getSingleFlag(s.flags, "--alert");
 			const alertLevel = rawAlert !== undefined ? parseEnumValue(rawAlert, ALERT_LEVELS, "alert") : undefined;
 			const notes = getSingleFlag(s.flags, "--notes");
@@ -1128,7 +1128,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
 						resolution,
 						title: rawTitle !== undefined ? parseNonEmptyText(rawTitle, "title") : undefined,
 						notes: rawNotes,
-						priority: rawPri !== undefined ? parseEnumValue(rawPri, PRIORITIES, "priority") : undefined,
+						priority: rawPri !== undefined ? parsePriorityValue(rawPri, "priority") : undefined,
 						scheduled: parseNullablePlainDateFlag(rawSched, "scheduled"),
 						deferUntil: parseNullablePlainDateFlag(rawDefer, "defer"),
 						expectedOriginalVersion:
@@ -1334,7 +1334,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
 						"--alert",
 						"--anchor-tz",
 						"--warn-days",
-						"--timebox",
 						"--defer-offset",
 						"--scheduled-offset",
 						"--deadline-offset",
@@ -1381,7 +1380,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
 				const rawAlert = getSingleFlag(s.flags, "--alert");
 				const rawAnchorTz = getSingleFlag(s.flags, "--anchor-tz");
 				const rawWarn = getSingleFlag(s.flags, "--warn-days");
-				const rawTimebox = getSingleFlag(s.flags, "--timebox");
 				const rawDeferOff = getSingleFlag(s.flags, "--defer-offset");
 				const rawSchedOff = getSingleFlag(s.flags, "--scheduled-offset");
 				const rawDeadOff = getSingleFlag(s.flags, "--deadline-offset");
@@ -1403,13 +1401,11 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
 						projectId: rawProject !== undefined ? parseEntityIdValue(rawProject, "project") : undefined,
 						areaId: rawArea !== undefined ? parseEntityIdValue(rawArea, "area") : undefined,
 						tags: getTagFlags(s.flags),
-						priority: rawPri !== undefined ? parseEnumValue(rawPri, PRIORITIES, "priority") : undefined,
+						priority: rawPri !== undefined ? parsePriorityValue(rawPri, "priority") : undefined,
 						alertLevel:
 							rawAlert !== undefined ? parseEnumValue(rawAlert, ALERT_LEVELS, "alert") : undefined,
 						anchorTz: rawAnchorTz !== undefined ? validateIanaTimeZone(rawAnchorTz, "anchor-tz") : undefined,
 						warningLeadDays: rawWarn !== undefined ? parseIntValue(rawWarn, "warn-days", 0) : undefined,
-						timeboxCapMinutes:
-							rawTimebox !== undefined ? parsePositiveNumberValue(rawTimebox, "timebox") : undefined,
 						deferOffsetDays:
 							rawDeferOff !== undefined
 								? parseIntValue(rawDeferOff, "defer-offset", Number.MIN_SAFE_INTEGER)

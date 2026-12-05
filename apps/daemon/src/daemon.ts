@@ -20,6 +20,8 @@ import {
 } from "./http.js";
 import {
 	acquireDaemonLock,
+	cleanupStaleDaemonLock,
+	probeDaemonLiveness,
 	releaseDaemonLock,
 	writePortDiscovery,
 	type DaemonPortInfo,
@@ -66,6 +68,11 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<GtdDaem
 	const initialConfig = resolveDaemonConfig(options);
 	const authToken = resolveAuthToken(options?.authToken);
 	const startedAt = new Date().toISOString();
+
+	const probe = await probeDaemonLiveness(initialConfig.dataDir);
+	if (probe.status === "stale") {
+		cleanupStaleDaemonLock(probe);
+	}
 
 	acquireDaemonLock(initialConfig.dataDir, {
 		pid: process.pid,

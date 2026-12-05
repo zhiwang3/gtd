@@ -494,7 +494,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
 	somedayReviewDays: 30,
 	nudgeWindowStart: mustParseLocalTimeHM("09:00"),
 	nudgeWindowEnd: mustParseLocalTimeHM("21:00"),
-	defaultAlertLevel: "Nudge",
+	defaultAlertLevel: "Silent",
 	alertTickIntervalMs: 15000,
 };
 

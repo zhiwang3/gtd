@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	DEFAULT_USER_SETTINGS,
 	applyAreaCommand,
 	applyProjectCommand,
 	applyRecurrenceCommand,
@@ -759,7 +760,7 @@ describe("Deterministic alert tick, alertEpoch, and Wake Coalescing", () => {
 		expect(dReopened).toHaveLength(1);
 		expect(dReopened[0]!.alertEpoch).toBe(1);
 
-		// Turn off vacationMode -> Nudge fires inside 09:00..21:00, suppressed at 22:00, Someday still suppressed
+		// Turn off vacationMode -> Nudge fires regardless of local clock (no quiet-hours restriction), Someday still suppressed
 		snap = must(
 			applySettingsCommand(snap, { kind: "UpdateSettings", vacationMode: false }, c1115),
 		).snapshot;
@@ -769,7 +770,8 @@ describe("Deterministic alert tick, alertEpoch, and Wake Coalescing", () => {
 
 		const c2200 = createClockContext(must(parseIsoUtc("2026-01-10T22:00:00Z")), UTC);
 		const dNudgeOut = evaluateAlertTick(snap, ackedStates, c2200, deliveries);
-		expect(dNudgeOut.some((d) => d.taskId === tNudge)).toBe(false);
+		expect(dNudgeOut.some((d) => d.taskId === tNudge && d.triggerKind === "ScheduledDue")).toBe(true);
+		expect(dNudgeOut.some((d) => d.taskId === tSomeday)).toBe(false);
 
 		// Snooze silences until snoozedUntil, then restarts escalation cleanly under snoozeCount=1
 		const snoozeState: AlertState[] = [
@@ -853,5 +855,82 @@ describe("Deterministic alert tick, alertEpoch, and Wake Coalescing", () => {
 		const occ2 = detachedRes.snapshot.tasks.find((t) => t.occurrenceIndex === 2)!;
 		expect(occ2.projectId).toBeNull();
 		expect(checkDomainInvariants(detachedRes.snapshot).ok).toBe(true);
+	});
+
+	it("defaults defaultAlertLevel to Silent and fires Nudge alerts outside 09:00-21:00 without quiet-hours suppression", () => {
+		expect(DEFAULT_USER_SETTINGS.defaultAlertLevel).toBe("Silent");
+
+		const c0300 = createClockContext(must(parseIsoUtc("2026-01-10T03:00:00Z")), UTC);
+		const c2330 = createClockContext(must(parseIsoUtc("2026-01-10T23:30:00Z")), UTC);
+		let snap = createEmptySnapshot();
+		const tDefault = must(parseTaskId("t-default-alert"));
+		const tNightNudge = must(parseTaskId("t-night-nudge"));
+		const tHoldProj = must(parseProjectId("p-hold-nudge"));
+		const tHeldNudge = must(parseTaskId("t-held-nudge"));
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tDefault,
+					title: "Default alert task",
+					scheduled: must(parsePlainDate("2026-01-10")),
+				},
+				c0300,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tDefault, targetStatus: "Active" }, c0300),
+		).snapshot;
+		expect(snap.tasks.find((t) => t.id === tDefault)!.alertLevel).toBe("Silent");
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tNightNudge,
+					title: "Late night nudge",
+					alertLevel: "Nudge",
+					scheduled: must(parsePlainDate("2026-01-10")),
+				},
+				c0300,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tNightNudge, targetStatus: "Active" }, c0300),
+		).snapshot;
+
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{ kind: "CreateProject", id: tHoldProj, title: "Held project", status: "OnHold" },
+				c0300,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tHeldNudge,
+					title: "Held project nudge",
+					projectId: tHoldProj,
+					alertLevel: "Nudge",
+					scheduled: must(parsePlainDate("2026-01-10")),
+				},
+				c0300,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tHeldNudge, targetStatus: "Active" }, c0300),
+		).snapshot;
+
+		const d0300 = evaluateAlertTick(snap, [], c0300);
+		expect(d0300.map((d) => d.taskId)).toEqual([tNightNudge]);
+
+		const d2330 = evaluateAlertTick(snap, [], c2330);
+		expect(d2330.map((d) => d.taskId)).toEqual([tNightNudge]);
 	});
 });

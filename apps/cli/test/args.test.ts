@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CliError, parseCliArgs, runCli } from "../src/index.js";
+import { formatCaptureText, formatInboxText, formatTodayText } from "../src/format.js";
 
 function expectParseError(argv: readonly string[]): CliError {
 	try {
@@ -30,7 +31,6 @@ describe("CLI argument parsing and validation", () => {
 			deferUntil: undefined,
 			deadline: undefined,
 			warningLeadDays: undefined,
-			timeboxCapMinutes: undefined,
 		});
 	});
 
@@ -47,7 +47,7 @@ describe("CLI argument parsing and validation", () => {
 			"--tag",
 			"deep_work",
 			"--priority",
-			"P1",
+			"high",
 			"--alert",
 			"Critical",
 			"--scheduled",
@@ -58,8 +58,6 @@ describe("CLI argument parsing and validation", () => {
 			"2026-04-05",
 			"--warn-days",
 			"3",
-			"--timebox",
-			"45",
 			"--",
 			"-dash title",
 		]);
@@ -79,8 +77,145 @@ describe("CLI argument parsing and validation", () => {
 			deferUntil: "2026-03-28",
 			deadline: { kind: "date", date: "2026-04-05" },
 			warningLeadDays: 3,
-			timeboxCapMinutes: 45,
 		});
+	});
+
+	it("accepts --priority high|normal|low (case-insensitive) plus legacy P1|P2|P3, prints High/Normal/Low, and hides --timebox", async () => {
+		expect(parseCliArgs(["add", "A", "--priority", "high"]).command).toMatchObject({ priority: "P1" });
+		expect(parseCliArgs(["add", "A", "--priority", "HIGH"]).command).toMatchObject({ priority: "P1" });
+		expect(parseCliArgs(["add", "A", "--priority", "Normal"]).command).toMatchObject({ priority: "P2" });
+		expect(parseCliArgs(["add", "A", "--priority", "low"]).command).toMatchObject({ priority: "P3" });
+		expect(parseCliArgs(["add", "A", "--priority", "P1"]).command).toMatchObject({ priority: "P1" });
+		expect(parseCliArgs(["add", "A", "--priority", "p2"]).command).toMatchObject({ priority: "P2" });
+		expect(parseCliArgs(["add", "A", "--priority", "P3"]).command).toMatchObject({ priority: "P3" });
+		expect(parseCliArgs(["triage", "t-1", "--priority", "low"]).command).toMatchObject({ priority: "P3" });
+		expect(
+			parseCliArgs([
+				"conflicts",
+				"resolve",
+				"o",
+				"c",
+				"--strategy",
+				"merge",
+				"--priority",
+				"high",
+			]).command,
+		).toMatchObject({ priority: "P1" });
+		expect(
+			parseCliArgs([
+				"recur",
+				"create",
+				"Weekly",
+				"--mode",
+				"StrictCalendar",
+				"--anchor-field",
+				"scheduled",
+				"--anchor-date",
+				"2026-04-06",
+				"--unit",
+				"week",
+				"--priority",
+				"normal",
+			]).command,
+		).toMatchObject({ priority: "P2" });
+
+		expect(expectParseError(["add", "Task", "--priority", "urgent"]).category).toBe("INVALID_ARGS");
+		expect(expectParseError(["add", "Task", "--timebox", "30"]).category).toBe("INVALID_ARGS");
+		expect(
+			expectParseError([
+				"recur",
+				"create",
+				"Weekly",
+				"--mode",
+				"StrictCalendar",
+				"--anchor-field",
+				"scheduled",
+				"--anchor-date",
+				"2026-04-06",
+				"--unit",
+				"week",
+				"--timebox",
+				"30",
+			]).category,
+		).toBe("INVALID_ARGS");
+
+		let helpText = "";
+		const helpCode = await runCli(["--help"], {
+			stdout: (s) => {
+				helpText += s;
+			},
+		});
+		expect(helpCode).toBe(0);
+		expect(helpText).toContain("--priority high|normal|low");
+		expect(helpText).not.toContain("--timebox");
+		expect(helpText).not.toContain("P1|P2|P3");
+
+		const makeTask = (id: string, priority: "P1" | "P2" | "P3") =>
+			({
+				id,
+				title: `Task ${id}`,
+				notes: "",
+				lifecycle: { status: "Inbox" as const },
+				projectId: null,
+				areaId: null,
+				tags: [],
+				priority,
+				estimatedMinutes: null,
+				timeboxCapMinutes: null,
+				deferUntil: null,
+				scheduled: null,
+				committedForDate: null,
+				hardDeadline: null,
+				warningLeadDays: null,
+				alertLevel: "Silent" as const,
+				alertEpoch: 0,
+				firstStartedAt: null,
+				recurrenceRuleId: null,
+				occurrenceIndex: null,
+				waitingProjectHoldPaused: false,
+				version: 1,
+				conflictOf: null,
+				deletedAt: null,
+				createdAt: "2026-04-01T10:00:00Z",
+				updatedAt: "2026-04-01T10:00:00Z",
+			}) as unknown as Parameters<typeof formatInboxText>[0][number];
+
+		const highTask = makeTask("t-h", "P1");
+		const normalTask = makeTask("t-n", "P2");
+		const lowTask = makeTask("t-l", "P3");
+
+		expect(formatCaptureText({ task: highTask, events: [] })).toContain("(High, Silent)");
+		const inboxOut = formatInboxText([highTask, normalTask, lowTask]);
+		expect(inboxOut).toContain(" | High | ");
+		expect(inboxOut).toContain(" | Normal | ");
+		expect(inboxOut).toContain(" | Low | ");
+		expect(inboxOut).not.toMatch(/\bP[123]\b/);
+
+		const todayOut = formatTodayText({
+			localDate: "2026-04-01" as never,
+			wipCount: 1,
+			wipCap: 5,
+			wipExceeded: false,
+			items: [
+				{
+					task: highTask,
+					availability: "Ready",
+					isAdvanceCommitment: false,
+					matchesActiveArea: true,
+				},
+			],
+			scheduledDueItems: [
+				{
+					task: lowTask,
+					effectiveAreaId: null,
+					isPastDue: false,
+				},
+			],
+			overdueTriageItems: [],
+		});
+		expect(todayOut).toContain(" | High | ");
+		expect(todayOut).toContain(" | Low | ");
+		expect(todayOut).not.toMatch(/\bP[123]\b/);
 	});
 
 	it("parses triage, today, drop, wait, ack, conflicts resolve, import, export, and helper subcommands", () => {

@@ -3,6 +3,7 @@ import type {
 	AnchoredDeadline,
 	Area,
 	LookaheadWindow,
+	Priority,
 	Project,
 	ReviewWindow,
 	Task,
@@ -19,6 +20,17 @@ import type {
 	CliStatusResult,
 	CliTaskMutationResult,
 } from "./client.js";
+
+export function formatPriorityLabel(priority: Priority): "High" | "Normal" | "Low" {
+	switch (priority) {
+		case "P1":
+			return "High";
+		case "P2":
+			return "Normal";
+		case "P3":
+			return "Low";
+	}
+}
 
 function formatTags(tags: readonly string[]): string {
 	return tags.length > 0 ? ` [${tags.join(", ")}]` : "";
@@ -110,7 +122,7 @@ export function formatTaskMutationText(
 
 export function formatCaptureText(result: CliCaptureResult): string {
 	const t = result.task;
-	return `Added ${t.id} [${t.lifecycle.status}] (${t.priority}, ${t.alertLevel}) "${t.title}"${formatTags(t.tags)}${formatTaskScheduleSuffix(t)}\n`;
+	return `Added ${t.id} [${t.lifecycle.status}] (${formatPriorityLabel(t.priority)}, ${t.alertLevel}) "${t.title}"${formatTags(t.tags)}${formatTaskScheduleSuffix(t)}\n`;
 }
 
 export function formatInboxText(tasks: readonly Task[]): string {
@@ -120,7 +132,7 @@ export function formatInboxText(tasks: readonly Task[]): string {
 	const lines: string[] = [`Inbox (${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}):`];
 	for (const t of tasks) {
 		lines.push(
-			`  ${t.id} | ${t.priority} | v${t.version} | ${t.title}${formatTags(t.tags)}${formatTaskScheduleSuffix(t)}`,
+			`  ${t.id} | ${formatPriorityLabel(t.priority)} | v${t.version} | ${t.title}${formatTags(t.tags)}${formatTaskScheduleSuffix(t)}`,
 		);
 	}
 	return `${lines.join("\n")}\n`;
@@ -158,7 +170,7 @@ export function formatTodayText(
 			const avail = item.availability ?? t.lifecycle.status;
 			const meta = tags.length > 0 ? ` [${tags.join("; ")}]` : "";
 			lines.push(
-				`  ${t.id} | ${t.priority} | ${t.lifecycle.status} (${avail})${meta} | ${t.title}${formatTags(t.tags)}`,
+				`  ${t.id} | ${formatPriorityLabel(t.priority)} | ${t.lifecycle.status} (${avail})${meta} | ${t.title}${formatTags(t.tags)}`,
 			);
 		}
 	}
@@ -169,7 +181,9 @@ export function formatTodayText(
 	} else {
 		for (const s of window.scheduledDueItems) {
 			const pastDue = s.isPastDue ? ` [PAST DUE ${s.task.scheduled}]` : "";
-			lines.push(`  ${s.task.id} | ${s.task.priority}${pastDue} | ${s.task.title}${formatTags(s.task.tags)}`);
+			lines.push(
+				`  ${s.task.id} | ${formatPriorityLabel(s.task.priority)}${pastDue} | ${s.task.title}${formatTags(s.task.tags)}`,
+			);
 		}
 	}
 
@@ -470,9 +484,9 @@ Global Options:
 
 Task & Window Commands:
   add "<title>" [--notes <text>] [--project <id>] [--area <id>] [--tag <slug>...]
-                [--priority P1|P2|P3] [--alert Silent|Nudge|Critical]
+                [--priority high|normal|low] [--alert Silent|Nudge|Critical]
                 [--scheduled YYYY-MM-DD] [--defer YYYY-MM-DD]
-                [--deadline <YYYY-MM-DD|ISO>] [--warn-days N] [--timebox N] [--id <id>]
+                [--deadline <YYYY-MM-DD|ISO>] [--warn-days N] [--id <id>]
   inbox
   triage <taskId> [--status Active|Waiting|Someday|Dropped] [--project <id|null>]
                   [--area <id|null>] [--tag <slug>...] [--waiting-on <text>]

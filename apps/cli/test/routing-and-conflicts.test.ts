@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -11,10 +12,9 @@ import {
 	type AlertChannel,
 	type GtdDaemonHandle,
 } from "@gtd/daemon";
-import { createClockContext, parseIanaTimeZone, parseIsoUtc, type AlertDispatch } from "@gtd/domain";
 import { openDatabase } from "@gtd/storage";
 import { afterEach, describe, expect, it } from "vitest";
-import { runCli } from "../src/index.js";
+import { CliError, DaemonHttpClient, isSameFilePath, probeDaemonLiveness, runCli } from "../src/index.js";
 
 const tempDirs: string[] = [];
 const daemons: GtdDaemonHandle[] = [];
@@ -65,8 +65,8 @@ function getUnusedLocalPort(): Promise<number> {
 
 class RecordingChannel implements AlertChannel {
 	readonly name = "recording-cli-test";
-	readonly dispatches: AlertDispatch[] = [];
-	async send(dispatch: AlertDispatch) {
+	readonly dispatches: unknown[] = [];
+	async send(dispatch: unknown) {
 		this.dispatches.push(dispatch);
 		return { ok: true, exitCode: 0, stdout: "", stderr: "", errorMessage: null };
 	}
@@ -89,10 +89,10 @@ describe("CLI daemon.lock routing, 401 token rotation recovery, import safety, a
 		const dir = makeTempDir();
 		const dbPath = path.join(dir, "gtd.db");
 
-		// Case 1: daemon.lock alive ("starting" without daemon.port) -> never creates/opens gtd.db
+		// Case 1: daemon.lock alive ("starting" without daemon.port, fresh startedAt) -> never creates/opens gtd.db
 		acquireDaemonLock(dir, {
 			pid: process.pid,
-			startedAt: "2026-04-01T10:00:00.000Z",
+			startedAt: new Date().toISOString(),
 			dbPath,
 		});
 		const startingRes = await execCaptured(["--data-dir", dir, "add", "Should not touch sqlite"], {
@@ -103,14 +103,29 @@ describe("CLI daemon.lock routing, 401 token rotation recovery, import safety, a
 		expect(startingRes.stderr).toContain("DAEMON_STARTING_TIMEOUT");
 		expect(fs.existsSync(dbPath)).toBe(false);
 
-		// Case 2: daemon.lock alive ("running") with unreachable port -> retries and fails, never creates gtd.db
-		const closedPort = await getUnusedLocalPort();
+		// Case 2: daemon.lock alive ("running") passes /health then closes port -> retries ECONNREFUSED and fails, never creates gtd.db
+		let deadAfterHealthSrv: http.Server;
+		deadAfterHealthSrv = http.createServer((req, res) => {
+			if (req.method === "GET" && req.url === "/health") {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(JSON.stringify({ ok: true, pid: process.pid }));
+				deadAfterHealthSrv.close();
+				deadAfterHealthSrv.closeAllConnections?.();
+				return;
+			}
+			res.writeHead(500);
+			res.end();
+		});
+		servers.push(deadAfterHealthSrv);
+		await new Promise<void>((resolve) => deadAfterHealthSrv.listen(0, "127.0.0.1", () => resolve()));
+		const closingPort = (deadAfterHealthSrv.address() as { port: number }).port;
+
 		writePortDiscovery(dir, {
 			pid: process.pid,
 			host: "127.0.0.1",
-			port: closedPort,
+			port: closingPort,
 			dbPath,
-			startedAt: "2026-04-01T10:00:00.000Z",
+			startedAt: new Date().toISOString(),
 			authToken: "token-unreachable-0123456789abcdef",
 		});
 		const deadPortRes = await execCaptured(["--data-dir", dir, "add", "Still no sqlite"], {
@@ -121,9 +136,14 @@ describe("CLI daemon.lock routing, 401 token rotation recovery, import safety, a
 		expect(deadPortRes.stderr).toContain("DAEMON_UNREACHABLE");
 		expect(fs.existsSync(dbPath)).toBe(false);
 
-		// Case 3: daemon.lock alive ("running") with server returning 503 -> retries boundedly, never touches gtd.db
+		// Case 3: daemon.lock alive ("running") with server returning 503 on POST -> retries boundedly, never touches gtd.db
 		let attempts = 0;
-		const busyServer = http.createServer((_req, res) => {
+		const busyServer = http.createServer((req, res) => {
+			if (req.method === "GET" && req.url === "/health") {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(JSON.stringify({ ok: true, pid: process.pid }));
+				return;
+			}
 			attempts += 1;
 			res.writeHead(503, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ error: { code: "SQLITE_BUSY", message: "Database busy" } }));
@@ -137,7 +157,7 @@ describe("CLI daemon.lock routing, 401 token rotation recovery, import safety, a
 			host: "127.0.0.1",
 			port: busyPort,
 			dbPath,
-			startedAt: "2026-04-01T10:00:00.000Z",
+			startedAt: new Date().toISOString(),
 			authToken: "token-busy-0123456789abcdef",
 		});
 
@@ -158,7 +178,7 @@ describe("CLI daemon.lock routing, 401 token rotation recovery, import safety, a
 
 		acquireDaemonLock(dir, {
 			pid: process.pid,
-			startedAt: "2026-04-01T10:00:00.000Z",
+			startedAt: new Date().toISOString(),
 			dbPath,
 		});
 
@@ -174,7 +194,7 @@ describe("CLI daemon.lock routing, 401 token rotation recovery, import safety, a
 					host: "127.0.0.1",
 					port,
 					dbPath,
-					startedAt: "2026-04-01T10:00:00.000Z",
+					startedAt: new Date().toISOString(),
 					authToken: rotatedToken,
 				});
 				res.writeHead(401, { "Content-Type": "application/json" });
@@ -193,7 +213,7 @@ describe("CLI daemon.lock routing, 401 token rotation recovery, import safety, a
 						dbPath,
 						timeZone: "UTC",
 						alertTickIntervalMs: 15000,
-						startedAt: "2026-04-01T10:00:00.000Z",
+						startedAt: new Date().toISOString(),
 						nowUtc: "2026-04-01T10:00:01.000Z",
 						alertEngine: {
 							channelName: "test",
@@ -212,35 +232,69 @@ describe("CLI daemon.lock routing, 401 token rotation recovery, import safety, a
 		await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
 		port = (srv.address() as { port: number }).port;
 
-		writePortDiscovery(dir, {
+		const oldPortInfo = {
 			pid: process.pid,
-			host: "127.0.0.1",
+			host: "127.0.0.1" as const,
 			port,
 			dbPath,
-			startedAt: "2026-04-01T10:00:00.000Z",
+			startedAt: new Date().toISOString(),
 			authToken: oldToken,
-		});
+		};
+		writePortDiscovery(dir, oldPortInfo);
 
+		// Test DaemonHttpClient direct 1-time 401 refresh + retry on GET /health
+		const directClient = new DaemonHttpClient(
+			{ dataDir: dir, dbPath, hasExplicitDataDir: true, hasExplicitDbPath: false },
+			{
+				status: "running",
+				lockPath: getDaemonLockPath(dir),
+				portPath: getDaemonPortPath(dir),
+				lock: { pid: process.pid, startedAt: oldPortInfo.startedAt, dbPath },
+				lockAlive: true,
+				portInfo: oldPortInfo,
+			},
+			{ initialPortInfo: oldPortInfo },
+		);
+		const directStatus = await directClient.getStatus();
+		expect(directStatus.health?.status).toBe("healthy");
+		expect(seenAuthHeaders).toEqual([`Bearer ${oldToken}`, `Bearer ${rotatedToken}`]);
+
+		// Also verify full runCli recovers cleanly across probe + command when token rotates
+		writePortDiscovery(dir, oldPortInfo);
+		const countBeforeCli = seenAuthHeaders.length;
 		const okRes = await execCaptured(["--data-dir", dir, "--json", "status"]);
 		expect(okRes.exitCode).toBe(0);
-		expect(seenAuthHeaders).toEqual([`Bearer ${oldToken}`, `Bearer ${rotatedToken}`]);
+		expect(seenAuthHeaders.slice(countBeforeCli, countBeforeCli + 2)).toEqual([
+			`Bearer ${oldToken}`,
+			`Bearer ${rotatedToken}`,
+		]);
 		const parsed = JSON.parse(okRes.stdout) as { mode: string; health: { status: string } };
 		expect(parsed.mode).toBe("online");
 		expect(parsed.health.status).toBe("healthy");
 
-		// If token remains rejected on retry, retry only ONCE (total +2 calls) and fail without SQLite fallback
-		writePortDiscovery(dir, {
-			pid: process.pid,
-			host: "127.0.0.1",
-			port,
-			dbPath,
-			startedAt: "2026-04-01T10:00:00.000Z",
+		// If token remains rejected on retry, DaemonHttpClient retries only ONCE (total +2 calls) and throws UNAUTHORIZED
+		const wrongPortInfo = {
+			...oldPortInfo,
 			authToken: "still-wrong-token-1234567890",
-		});
+		};
+		writePortDiscovery(dir, wrongPortInfo);
+		const rejectingClient = new DaemonHttpClient(
+			{ dataDir: dir, dbPath, hasExplicitDataDir: true, hasExplicitDbPath: false },
+			{
+				status: "running",
+				lockPath: getDaemonLockPath(dir),
+				portPath: getDaemonPortPath(dir),
+				lock: { pid: process.pid, startedAt: oldPortInfo.startedAt, dbPath },
+				lockAlive: true,
+				portInfo: wrongPortInfo,
+			},
+			{ initialPortInfo: wrongPortInfo },
+		);
 		const countBefore = seenAuthHeaders.length;
-		const failRes = await execCaptured(["--data-dir", dir, "status"]);
-		expect(failRes.exitCode).toBe(1);
-		expect(failRes.stderr).toContain("UNAUTHORIZED");
+		await expect(rejectingClient.getStatus()).rejects.toMatchObject({
+			category: "UNAUTHORIZED",
+			code: "UNAUTHORIZED",
+		});
 		expect(seenAuthHeaders.length - countBefore).toBe(2);
 	});
 
@@ -696,5 +750,453 @@ describe("CLI daemon.lock routing, 401 token rotation recovery, import safety, a
 				])
 			).exitCode,
 		).toBe(0);
+	});
+
+	it("never retries POST/PATCH/DELETE on timeout or ECONNRESET (AMBIGUOUS_MUTATION_OUTCOME), retries POST 503/ECONNREFUSED and GET timeout, and attaches client UUIDs on creates", async () => {
+		const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+		const dir = makeTempDir();
+		const dbPath = path.join(dir, "gtd.db");
+		const startedAt = new Date().toISOString();
+
+		let postTimeoutCalls = 0;
+		let postResetCalls = 0;
+		let deleteResetCalls = 0;
+		let getTimeoutCalls = 0;
+		let post503Calls = 0;
+		const post503Ids: string[] = [];
+
+		const srv = http.createServer((req, res) => {
+			if (req.method === "GET" && req.url === "/health") {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(JSON.stringify({ ok: true, pid: process.pid }));
+				return;
+			}
+			if (req.method === "GET" && req.url === "/windows/today") {
+				getTimeoutCalls += 1;
+				if (getTimeoutCalls < 3) {
+					// Hang long enough to trigger requestTimeoutMs on first two attempts
+					return;
+				}
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(
+					JSON.stringify({
+						localDate: "2026-04-10",
+						wipCount: 0,
+						wipCap: 5,
+						wipExceeded: false,
+						items: [],
+						scheduledDueItems: [],
+						overdueTriageItems: [],
+					}),
+				);
+				return;
+			}
+			if (req.method === "DELETE" && req.url === "/dependencies") {
+				deleteResetCalls += 1;
+				req.socket.destroy();
+				return;
+			}
+			if (req.method === "POST" && req.url === "/tasks") {
+				let raw = "";
+				req.setEncoding("utf8");
+				req.on("data", (c) => {
+					raw += c;
+				});
+				req.on("end", () => {
+					const parsed = JSON.parse(raw) as { id?: string; title?: string };
+					if (parsed.title === "hang-timeout") {
+						postTimeoutCalls += 1;
+						return;
+					}
+					if (parsed.title === "socket-reset") {
+						postResetCalls += 1;
+						req.socket.destroy();
+						return;
+					}
+					if (parsed.title === "retry-503") {
+						post503Calls += 1;
+						if (typeof parsed.id === "string") {
+							post503Ids.push(parsed.id);
+						}
+						if (post503Calls < 3) {
+							res.writeHead(503, { "Content-Type": "application/json" });
+							res.end(JSON.stringify({ error: { code: "SQLITE_BUSY", message: "Busy" } }));
+							return;
+						}
+						res.writeHead(201, { "Content-Type": "application/json" });
+						res.end(
+							JSON.stringify({
+								task: {
+									id: parsed.id,
+									title: parsed.title,
+									notes: "",
+									lifecycle: { status: "Inbox" },
+									projectId: null,
+									areaId: null,
+									tags: [],
+									priority: "P2",
+									estimatedMinutes: null,
+									timeboxCapMinutes: null,
+									deferUntil: null,
+									scheduled: null,
+									committedForDate: null,
+									hardDeadline: null,
+									warningLeadDays: null,
+									alertLevel: "Silent",
+									alertEpoch: 0,
+									firstStartedAt: null,
+									recurrenceRuleId: null,
+									occurrenceIndex: null,
+									waitingProjectHoldPaused: false,
+									version: 1,
+									conflictOf: null,
+									deletedAt: null,
+									createdAt: "2026-04-10T12:00:00Z",
+									updatedAt: "2026-04-10T12:00:00Z",
+								},
+								events: [],
+							}),
+						);
+						return;
+					}
+				});
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+		servers.push(srv);
+		await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+		const port = (srv.address() as { port: number }).port;
+
+		acquireDaemonLock(dir, { pid: process.pid, startedAt, dbPath });
+		const portInfo = {
+			pid: process.pid,
+			host: "127.0.0.1" as const,
+			port,
+			dbPath,
+			startedAt,
+			authToken: "retry-test-token-0123456789abcdef",
+		};
+		writePortDiscovery(dir, portInfo);
+
+		// 1. POST timeout -> NO retry, reports AMBIGUOUS_MUTATION_OUTCOME + gtd inbox / gtd today hint
+		const postTimeoutRes = await execCaptured(["--data-dir", dir, "add", "hang-timeout"], {
+			retryDelaysMs: [1, 1],
+			requestTimeoutMs: 60,
+		});
+		expect(postTimeoutRes.exitCode).toBe(1);
+		expect(postTimeoutCalls).toBe(1);
+		expect(postTimeoutRes.stderr).toContain("AMBIGUOUS_MUTATION_OUTCOME");
+		expect(postTimeoutRes.stderr).toContain("gtd inbox");
+		expect(postTimeoutRes.stderr).toContain("gtd today");
+
+		// 2. POST socket reset -> NO retry, reports AMBIGUOUS_MUTATION_OUTCOME
+		const postResetRes = await execCaptured(["--data-dir", dir, "add", "socket-reset"], {
+			retryDelaysMs: [1, 1],
+			requestTimeoutMs: 500,
+		});
+		expect(postResetRes.exitCode).toBe(1);
+		expect(postResetCalls).toBe(1);
+		expect(postResetRes.stderr).toContain("AMBIGUOUS_MUTATION_OUTCOME");
+
+		// 3. DELETE socket reset -> NO retry, reports AMBIGUOUS_MUTATION_OUTCOME
+		const delResetRes = await execCaptured(["--data-dir", dir, "dep", "rm", "u-1", "d-1"], {
+			retryDelaysMs: [1, 1],
+			requestTimeoutMs: 500,
+		});
+		expect(delResetRes.exitCode).toBe(1);
+		expect(deleteResetCalls).toBe(1);
+		expect(delResetRes.stderr).toContain("AMBIGUOUS_MUTATION_OUTCOME");
+
+		// 4. GET timeout -> IS retried and succeeds on attempt 3
+		const getTimeoutRes = await execCaptured(["--data-dir", dir, "today"], {
+			retryDelaysMs: [1, 1],
+			requestTimeoutMs: 60,
+		});
+		expect(getTimeoutRes.exitCode).toBe(0);
+		expect(getTimeoutCalls).toBe(3);
+
+		// 5. POST 503 -> IS retried with the exact same client-generated UUID across retries
+		const post503Res = await execCaptured(["--data-dir", dir, "--json", "add", "retry-503"], {
+			retryDelaysMs: [1, 1],
+			requestTimeoutMs: 500,
+		});
+		expect(post503Res.exitCode).toBe(0);
+		expect(post503Calls).toBe(3);
+		expect(post503Ids).toHaveLength(3);
+		expect(post503Ids[0]).toMatch(UUID_RE);
+		expect(new Set(post503Ids).size).toBe(1);
+
+		// 6. POST ECONNREFUSED IS retried with the exact same client-generated UUID, while explicit ECONNRESET on DaemonHttpClient is NOT retried
+		let refusedCalls = 0;
+		const refusedIds: string[] = [];
+		const refusedClient = new DaemonHttpClient(
+			{ dataDir: dir, dbPath, hasExplicitDataDir: true, hasExplicitDbPath: false },
+			{
+				status: "running",
+				lockPath: getDaemonLockPath(dir),
+				portPath: getDaemonPortPath(dir),
+				lock: { pid: process.pid, startedAt, dbPath },
+				lockAlive: true,
+				portInfo,
+			},
+			{
+				initialPortInfo: portInfo,
+				retryDelaysMs: [1, 1],
+				sleepImpl: async () => {},
+				fetchImpl: async (_url, init) => {
+					refusedCalls += 1;
+					const parsed = JSON.parse(String(init?.body)) as { id?: string };
+					if (typeof parsed.id === "string") {
+						refusedIds.push(parsed.id);
+					}
+					if (refusedCalls < 3) {
+						throw new TypeError("fetch failed", {
+							cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+						});
+					}
+					return new Response(
+						JSON.stringify({
+							task: {
+								id: parsed.id,
+								title: "Recovered ECONNREFUSED",
+								notes: "",
+								lifecycle: { status: "Inbox" },
+								projectId: null,
+								areaId: null,
+								tags: [],
+								priority: "P2",
+								estimatedMinutes: null,
+								timeboxCapMinutes: null,
+								deferUntil: null,
+								scheduled: null,
+								committedForDate: null,
+								hardDeadline: null,
+								warningLeadDays: null,
+								alertLevel: "Silent",
+								alertEpoch: 0,
+								firstStartedAt: null,
+								recurrenceRuleId: null,
+								occurrenceIndex: null,
+								waitingProjectHoldPaused: false,
+								version: 1,
+								conflictOf: null,
+								deletedAt: null,
+								createdAt: "2026-04-10T12:00:00Z",
+								updatedAt: "2026-04-10T12:00:00Z",
+							},
+							events: [],
+						}),
+						{ status: 201, headers: { "Content-Type": "application/json" } },
+					);
+				},
+			},
+		);
+		const recoveredRefused = await refusedClient.captureTask({ title: "Recovered ECONNREFUSED" });
+		expect(refusedCalls).toBe(3);
+		expect(recoveredRefused.task.id).toMatch(UUID_RE);
+		expect(new Set(refusedIds).size).toBe(1);
+
+		let resetDirectCalls = 0;
+		const resetClient = new DaemonHttpClient(
+			{ dataDir: dir, dbPath, hasExplicitDataDir: true, hasExplicitDbPath: false },
+			{
+				status: "running",
+				lockPath: getDaemonLockPath(dir),
+				portPath: getDaemonPortPath(dir),
+				lock: { pid: process.pid, startedAt, dbPath },
+				lockAlive: true,
+				portInfo,
+			},
+			{
+				initialPortInfo: portInfo,
+				retryDelaysMs: [1, 1],
+				sleepImpl: async () => {},
+				fetchImpl: async () => {
+					resetDirectCalls += 1;
+					throw Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+				},
+			},
+		);
+		await expect(resetClient.triageTask({ taskId: "t-1", notes: "edited" })).rejects.toMatchObject({
+			category: "DAEMON_UNREACHABLE",
+			code: "AMBIGUOUS_MUTATION_OUTCOME",
+		});
+		expect(resetDirectCalls).toBe(1);
+
+		// 7. All create endpoints supply client-generated UUIDs when omitted
+		const seenBodies: Array<{ route: string; body: Record<string, unknown> }> = [];
+		const uuidCheckClient = new DaemonHttpClient(
+			{ dataDir: dir, dbPath, hasExplicitDataDir: true, hasExplicitDbPath: false },
+			{
+				status: "running",
+				lockPath: getDaemonLockPath(dir),
+				portPath: getDaemonPortPath(dir),
+				lock: { pid: process.pid, startedAt, dbPath },
+				lockAlive: true,
+				portInfo,
+			},
+			{
+				initialPortInfo: portInfo,
+				fetchImpl: async (url, init) => {
+					const route = new URL(String(url)).pathname;
+					const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>;
+					seenBodies.push({ route, body: parsed });
+					if (route === "/tasks") {
+						return new Response(JSON.stringify({ task: { id: parsed["id"] }, events: [] }), { status: 201 });
+					}
+					if (route === "/projects") {
+						return new Response(JSON.stringify({ project: { id: parsed["id"] }, events: [] }), { status: 201 });
+					}
+					if (route === "/areas") {
+						return new Response(JSON.stringify({ area: { id: parsed["id"] }, events: [] }), { status: 201 });
+					}
+					return new Response(
+						JSON.stringify({
+							rule: { id: parsed["ruleId"] },
+							firstTask: { id: parsed["firstTaskId"] },
+							events: [],
+						}),
+						{ status: 201 },
+					);
+				},
+			},
+		);
+		await uuidCheckClient.captureTask({ title: "T" });
+		await uuidCheckClient.createProject({ title: "P" });
+		await uuidCheckClient.createArea({ name: "A" });
+		await uuidCheckClient.createRecurrenceSeries({
+			title: "R",
+			mode: "StrictCalendar",
+			anchorField: "scheduled",
+			anchorDate: "2026-04-10",
+			every: 1,
+			unit: "day",
+		});
+		expect(seenBodies[0]!.body["id"]).toMatch(UUID_RE);
+		expect(seenBodies[1]!.body["id"]).toMatch(UUID_RE);
+		expect(seenBodies[2]!.body["id"]).toMatch(UUID_RE);
+		expect(seenBodies[3]!.body["ruleId"]).toMatch(UUID_RE);
+		expect(seenBodies[3]!.body["firstTaskId"]).toMatch(UUID_RE);
+	});
+
+	it("treats mixed-case Windows DB paths as identical and handles PID-reuse stale locks cleanly", async () => {
+		const dir = makeTempDir();
+		const mixedDbPath = path.join(dir, "GtdMixedCase.db");
+		const daemon = await startDaemon({
+			dataDir: dir,
+			dbPath: mixedDbPath,
+			port: 0,
+			timeZone: "UTC",
+			alertChannel: new RecordingChannel(),
+			runInitialTick: false,
+		});
+		daemons.push(daemon);
+
+		if (process.platform === "win32") {
+			const lowerCaseArg = path.join(dir, "gtdmixedcase.DB");
+			expect(isSameFilePath(mixedDbPath, lowerCaseArg)).toBe(true);
+			const matchedRes = await execCaptured(["--data-dir", dir, "--db", lowerCaseArg, "--json", "status"]);
+			expect(matchedRes.exitCode).toBe(0);
+			const parsed = JSON.parse(matchedRes.stdout) as { mode: string };
+			expect(parsed.mode).toBe("online");
+		}
+
+		// Truly distinct DB path still triggers DAEMON_DB_MISMATCH
+		const otherDbArg = path.join(dir, "completely-different.db");
+		const mismatchRes = await execCaptured(["--data-dir", dir, "--db", otherDbArg, "status"]);
+		expect(mismatchRes.exitCode).toBe(1);
+		expect(mismatchRes.stderr).toContain("DAEMON_DB_MISMATCH");
+
+		await daemon.stop();
+		daemons.pop();
+
+		// PID reuse test: spawn live sleeper process and put its PID in daemon.lock with old startedAt & no daemon.port
+		const staleDir = makeTempDir();
+		const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+			stdio: "ignore",
+		});
+		try {
+			const reusedPid = sleeper.pid!;
+			const staleDbPath = path.join(staleDir, "gtd.db");
+
+			// 1. Fresh lock (<15s, no daemon.port) -> CLI waits/routes online and NEVER goes offline
+			acquireDaemonLock(staleDir, {
+				pid: reusedPid,
+				startedAt: new Date().toISOString(),
+				dbPath: staleDbPath,
+			});
+			const freshRes = await execCaptured(["--data-dir", staleDir, "add", "Must wait online"], {
+				portPollIntervalMs: 5,
+				portWaitTimeoutMs: 25,
+			});
+			expect(freshRes.exitCode).toBe(1);
+			expect(freshRes.stderr).toContain("DAEMON_STARTING_TIMEOUT");
+			expect(fs.existsSync(staleDbPath)).toBe(false);
+
+			// 2. Old lock (>15s, no daemon.port) with live unrelated PID -> CLI routes offline cleanly
+			fs.rmSync(getDaemonLockPath(staleDir), { force: true });
+			acquireDaemonLock(staleDir, {
+				pid: reusedPid,
+				startedAt: new Date(Date.now() - 30_000).toISOString(),
+				dbPath: staleDbPath,
+			});
+			const probeStale = await probeDaemonLiveness(staleDir);
+			expect(probeStale.status).toBe("stale");
+			expect(probeStale.lockAlive).toBe(true);
+
+			const offlineStatus = await execCaptured(["--data-dir", staleDir, "--tz", "UTC", "--json", "status"]);
+			expect(offlineStatus.exitCode).toBe(0);
+			const offlineStatusJson = JSON.parse(offlineStatus.stdout) as {
+				mode: string;
+				discovery: { status: string; lockAlive: boolean };
+			};
+			expect(offlineStatusJson.mode).toBe("offline");
+			expect(offlineStatusJson.discovery.status).toBe("stale");
+			expect(offlineStatusJson.discovery.lockAlive).toBe(true);
+
+			const offlineAdd = await execCaptured(["--data-dir", staleDir, "--tz", "UTC", "--json", "add", "Offline despite PID reuse"]);
+			expect(offlineAdd.exitCode).toBe(0);
+
+			// 3. startDaemon clears the stale lock (still held by live unrelated sleeper PID!) and starts cleanly
+			const recoveredDaemon = await startDaemon({
+				dataDir: staleDir,
+				port: 0,
+				timeZone: "UTC",
+				alertChannel: new RecordingChannel(),
+				runInitialTick: false,
+			});
+			daemons.push(recoveredDaemon);
+			const onlineAfter = await execCaptured(["--data-dir", staleDir, "--json", "inbox"]);
+			expect(onlineAfter.exitCode).toBe(0);
+			const inboxParsed = JSON.parse(onlineAfter.stdout) as { tasks: Array<{ title: string }> };
+			expect(inboxParsed.tasks.some((t) => t.title === "Offline despite PID reuse")).toBe(true);
+
+			await recoveredDaemon.stop();
+			daemons.pop();
+
+			// 4. Stale daemon.port with live unrelated PID pointing to closed port -> CLI routes offline cleanly
+			const closedPort = await getUnusedLocalPort();
+			acquireDaemonLock(staleDir, {
+				pid: reusedPid,
+				startedAt: new Date().toISOString(),
+				dbPath: staleDbPath,
+			});
+			writePortDiscovery(staleDir, {
+				pid: reusedPid,
+				host: "127.0.0.1",
+				port: closedPort,
+				dbPath: staleDbPath,
+				startedAt: new Date().toISOString(),
+				authToken: "dead-port-reused-pid-token",
+			});
+			const deadPortOffline = await execCaptured(["--data-dir", staleDir, "--tz", "UTC", "--json", "status"]);
+			expect(deadPortOffline.exitCode).toBe(0);
+			expect((JSON.parse(deadPortOffline.stdout) as { mode: string }).mode).toBe("offline");
+		} finally {
+			sleeper.kill();
+			await new Promise<void>((resolve) => sleeper.once("close", () => resolve()));
+		}
 	});
 });

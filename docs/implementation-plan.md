@@ -81,11 +81,11 @@ flowchart LR
 
 - [x] 依赖：`PR-04` 已合入，与 `PR-06` 互不阻塞。
 - [x] 涉及文件：`apps/cli/package.json`、`apps/cli/tsconfig.json`、`apps/cli/src/**`、`apps/cli/test/**`、`apps/cli/scripts/**`。
-- [x] 单一变更目标：交付终端薄壳命令 `add`、`inbox`、`today`、`done`、`skip`、`drop`、`wait`、`ack`、`review`、`conflicts`、`export` 与 `import`（外加 `triage`、`start`、`lookahead`、`project`、`area`、`dep`、`recur`、`status` 辅助命令），严格遵循 `daemon.lock` 路由策略（锁文件存在时只走 HTTP 重试而绝不退回直连 SQLite；遇 `401` 自动重读 `daemon.port` 重试一次；`import --replace` 在守护进程存活时拒绝直接覆写）。
+- [x] 单一变更目标：交付终端薄壳命令 `add`、`inbox`、`today`、`done`、`skip`、`drop`、`wait`、`ack`、`review`、`conflicts`、`export` 与 `import`（外加 `triage`、`start`、`lookahead`、`project`、`area`、`dep`、`recur`、`status` 辅助命令），严格遵循 `daemon.lock` 路由策略（锁文件存在时只走 HTTP 重试而绝不退回直连 SQLite；`POST`/`PATCH`/`DELETE` 仅在确定未提交的 `ECONNREFUSED`/`503` 重试且创建类命令附带客户端 UUID，超时或断开报错不重试；`401` 自动重读 `daemon.port` 重试一次；Windows 大小写不敏感路径校验与 `probeDaemonLiveness` 防 PID 复用陈旧锁；隐藏 `--timebox` 并支持 `--priority high|normal|low` 直白展示；`import --replace` 在守护进程存活时拒绝直接覆写）。
 - [x] 可见结果：用户在终端可通过单行命令在 5 秒内完成零结构字段快记、查看今日与回顾窗、处理冲突副本或确认提醒，在线与离线双路径共享同一套领域不变量校验。
-- [x] Unit：执行 `npm run typecheck` 与 `npm test --workspace=@gtd/cli`（2 个测试文件共 9 项测试全绿，1.10 s），覆盖全部子命令参数解析、冲突合并命令、`daemon.lock` 存在且守护进程短暂忙碌/返回 503 时不发生分叉直连、`401` 自动重读 `daemon.port` 轮换令牌重试一次恢复、`import --replace` 在守护进程存活时阻断、以及非法参数提示。
-- [x] Live：运行 `node apps/cli/scripts/live-cli-e2e.mjs` 分别在守护进程运行态（`apps/daemon` 实进程 + `401` 代理轮换恢复 + `import --replace` 阻断校验）与关闭态下执行真实 `bin.js` 闭环命令序列（快记 `add`、建项目、`triage`、拉入今日、`recur create`、`done` 触发下一周期、`ack`、版本冲突与 `conflicts resolve`、`export`），实测两种模式均返回 0 退出码且数据库最终状态与不变量完全吻合。
-- [x] Perf：运行 `node apps/cli/scripts/perf-cli-bench.mjs`，先测 `node -e ""` 10 次冷启动基线（min `40.54 ms`、median `42.94 ms`、p95 `45.82 ms`、0 错误），再连续执行 10 次冷启动 `gtd add "perf probe"`：在线模式 median `95.84 ms`（p95 `103.72 ms`，10/10 落盘、0 错误），离线模式 median `108.37 ms`（p95 `112.18 ms`，10/10 落盘、0 错误），均远低于 `250 ms` 失败阈值。
+- [x] Unit：执行 `npm run typecheck` 与 `npm test`（`domain` 24 项、`daemon` 14 项、`cli` 12 项全绿），覆盖全部子命令参数解析、客户端 UUID 与非幂等超时阻断重试、`503`/`ECONNREFUSED` 重试、Windows 混合大小写 `--db`、PID 复用陈旧锁清理与 `starting` 窗口等待、`401` 令牌轮换重试、隐藏 `--timebox` 与 `High/Normal/Low` 展示、移除 `Nudge` 时段限制及默认 `Silent` 提醒级别。
+- [x] Live：运行 `node apps/cli/scripts/live-cli-e2e.mjs`（以及 `live-bfs.mjs` 775 态、`live-daemon-alert.mjs` PASS），验证守护进程运行态（`401` 代理轮换恢复、`--priority high`、`import --replace` 阻断）与关闭态全闭环且无 `--timebox`。
+- [x] Perf：运行 `node apps/cli/scripts/perf-cli-bench.mjs`，`node -e ""` 10 次冷启动基线 median `46.58 ms`（p95 `51.8 ms`），10 次冷启动 `gtd add "perf probe"` 在线 median `133.92 ms`（p95 `141.16 ms`）、离线 median `112.45 ms`（p95 `118.49 ms`），均低于 `250 ms` 阈值（0 错误、10/10 落盘）。
 - [ ] 人工审阅门控：命令语法、冲突交互、终端表格密度与错误提示文案须经操作者实操审阅后方可合入。
 
 ### PR-06 Phase 4b 键盘优先 Web UI

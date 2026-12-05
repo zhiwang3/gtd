@@ -324,9 +324,10 @@ describe("@gtd/daemon AlertEngine", () => {
 			expect(tickReopen.queuedDispatches[0]!.alertEpoch).toBe(1);
 			await engine.drain();
 
-			// Turning off vacationMode allows Nudge task in activeAreaId to fire inside nudgeWindow
+			// Turning off vacationMode allows Nudge task in activeAreaId to fire regardless of local hour
 			must(app.updateSettings({ vacationMode: false }));
 			must(engine.ackAlert({ taskId: "t-crit" }));
+			nowIso = "2026-03-10T23:30:00.000Z";
 			const tickNudge = engine.runTick();
 			expect(tickNudge.queuedCount).toBe(1);
 			expect(tickNudge.queuedDispatches[0]!.taskId).toBe("t-nudge");
@@ -452,6 +453,61 @@ describe("@gtd/daemon AlertEngine", () => {
 			expect(tickAfterRawSql.queuedCount).toBe(1);
 			await engine.drain();
 			expect(channel.sent).toHaveLength(1);
+		} finally {
+			db.close();
+		}
+	});
+
+	it("defaults new settings to Silent and fires Nudge alerts at 03:00 and 23:30 without quiet-hours suppression", async () => {
+		const dir = makeTempDir();
+		const db = openDatabase(path.join(dir, "engine-no-quiet-hours.db"));
+		try {
+			let nowIso = "2026-03-10T03:00:00.000Z";
+			const clockProvider = (): ClockContext =>
+				createClockContext(must(parseIsoUtc(nowIso)), UTC);
+
+			const app = new GtdAppService({ db, clockProvider });
+			expect(app.getSettings().defaultAlertLevel).toBe("Silent");
+
+			const defaultCap = must(
+				app.captureInboxTask({ id: "t-silent-default", title: "Silent by default", scheduled: "2026-03-10" }),
+			);
+			expect(defaultCap.task.alertLevel).toBe("Silent");
+			must(app.transitionTask({ taskId: "t-silent-default", targetStatus: "Active" }));
+
+			must(
+				app.captureInboxTask({
+					id: "t-nudge-0300",
+					title: "Early morning nudge",
+					alertLevel: "Nudge",
+					scheduled: "2026-03-10",
+				}),
+			);
+			must(app.transitionTask({ taskId: "t-nudge-0300", targetStatus: "Active" }));
+
+			const channel = new FakeAlertChannel();
+			const engine = new AlertEngine({ db, channel, clockProvider });
+
+			const tick0300 = engine.runTick();
+			expect(tick0300.queuedCount).toBe(1);
+			expect(tick0300.queuedDispatches[0]!.taskId).toBe("t-nudge-0300");
+			await engine.drain();
+
+			must(
+				app.captureInboxTask({
+					id: "t-nudge-2330",
+					title: "Late night nudge",
+					alertLevel: "Nudge",
+					scheduled: "2026-03-10",
+				}),
+			);
+			must(app.transitionTask({ taskId: "t-nudge-2330", targetStatus: "Active" }));
+
+			nowIso = "2026-03-10T23:30:00.000Z";
+			const tick2330 = engine.runTick();
+			expect(tick2330.queuedCount).toBe(1);
+			expect(tick2330.queuedDispatches[0]!.taskId).toBe("t-nudge-2330");
+			await engine.drain();
 		} finally {
 			db.close();
 		}

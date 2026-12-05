@@ -222,6 +222,10 @@ try {
 	proxyServer = null;
 
 	// 1b. Online closed loop via real bin.js subprocesses
+	const helpRes = await mustCli(["--help"]);
+	assert.ok(helpRes.stdout.includes("--priority high|normal|low"));
+	assert.equal(helpRes.stdout.includes("--timebox"), false, "--timebox must not appear in CLI help");
+
 	const addOnline = await mustCli(["--data-dir", onlineDir, "--json", "add", "Online E2E Task"]);
 	const onlineTaskId = JSON.parse(addOnline.stdout).task.id;
 
@@ -254,11 +258,14 @@ try {
 		"--tag",
 		"@online",
 		"--priority",
-		"P1",
+		"high",
 	]);
 
 	const todayOnline = await mustCli(["--data-dir", onlineDir, "--json", "today", "--commit", onlineTaskId]);
 	assert.ok(JSON.parse(todayOnline.stdout).items.some((i) => i.task.id === onlineTaskId));
+
+	const todayOnlineText = await mustCli(["--data-dir", onlineDir, "today"]);
+	assert.ok(todayOnlineText.stdout.includes(" | High | "), "CLI text output must print High instead of P1");
 
 	await mustCli([
 		"--data-dir",
@@ -421,7 +428,7 @@ try {
 		"--tag",
 		"@offline",
 		"--priority",
-		"P1",
+		"high",
 	]);
 
 	const todayOffline = await mustCli(["--data-dir", offlineDir, "--json", "today", "--commit", offlineTaskId]);
