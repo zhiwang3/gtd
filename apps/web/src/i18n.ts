@@ -181,6 +181,10 @@ export interface Translations {
 	readonly alertLevel: Readonly<Record<AlertLevel, string>>;
 	readonly taskStatus: Readonly<Record<TaskStatus, string>>;
 	readonly projectStatus: Readonly<Record<ProjectStatus, string>>;
+	readonly recurrenceStatus: {
+		readonly active: string;
+		readonly inactive: string;
+	};
 	readonly availability: Readonly<Record<DerivedAvailability, string>>;
 	readonly dropReason: Readonly<Record<DropReason, string>>;
 	readonly seriesAction: Readonly<Record<SeriesEndAction, string>>;
@@ -312,6 +316,22 @@ export interface Translations {
 		readonly deferLabel: string;
 		readonly committedLabel: string;
 		readonly dueLabel: string;
+		readonly trashHeading: (count: number) => string;
+		readonly trashSubtitle: string;
+		readonly trashEmpty: string;
+		readonly trashTasksCount: (count: number) => string;
+		readonly trashProjectsCount: (count: number) => string;
+		readonly trashRulesCount: (count: number) => string;
+		readonly trashDeletedProjectsLabel: string;
+		readonly trashDeletedRulesLabel: string;
+		readonly trashDeletedAt: string;
+		readonly trashPreviousStatus: string;
+		readonly recallToInbox: string;
+		readonly recallSupersede: string;
+		readonly recallFailed: string;
+		readonly recallSuccessorHint: string;
+		readonly trashToggleExpand: string;
+		readonly trashToggleCollapse: string;
 	};
 	readonly today: {
 		readonly title: string;
@@ -323,15 +343,23 @@ export interface Translations {
 		readonly allAreas: string;
 		readonly activeFocus: (name: string) => string;
 		readonly allTags: string;
-		readonly inProgressHeading: (count: number) => string;
-		readonly inProgressEmpty: string;
 		readonly committedHeading: (count: number) => string;
 		readonly committedEmpty: string;
 		readonly scheduledHeading: (count: number) => string;
 		readonly scheduledEmpty: string;
+		readonly dueKinds: {
+			readonly scheduled: string;
+			readonly hardDeadline: string;
+			readonly waitingFollowUp: string;
+		};
 		readonly overdueHeading: (count: number) => string;
 		readonly overdueSubtitle: string;
 		readonly overdueEmpty: string;
+		readonly overdueKinds: {
+			readonly scheduled: string;
+			readonly hardDeadline: string;
+			readonly waitingFollowUp: string;
+		};
 		readonly ageLabel: string;
 		readonly dueLabel: string;
 		readonly committedLabel: string;
@@ -342,15 +370,18 @@ export interface Translations {
 		readonly pastScheduled: string;
 		readonly daysOverdue: (days: number) => string;
 		readonly statusLabel: string;
-		readonly start: string;
-		readonly pause: string;
+		readonly setActive: string;
 		readonly wait: string;
 		readonly done: string;
-		readonly skip: string;
 		readonly drop: string;
+		readonly overdueAddToToday: string;
+		readonly overdueAddToTodayWaitingHint: string;
+		readonly overdueRescheduleScheduled: string;
+		readonly overdueRescheduleDeadline: string;
+		readonly overdueRescheduleFollowUp: string;
+		readonly overdueDropConfirmPrompt: string;
 		readonly waitingOnAria: string;
 		readonly waitingOnPlaceholder: string;
-		readonly dropReasonAria: string;
 		readonly seriesActionAria: string;
 		readonly selectAll: (count: number) => string;
 		readonly selectOverdueAria: (title: string) => string;
@@ -360,11 +391,9 @@ export interface Translations {
 		readonly actionLabel: string;
 		readonly overdueActions: {
 			readonly reschedule: string;
-			readonly defer: string;
 			readonly wait: string;
 			readonly someday: string;
 			readonly done: string;
-			readonly skip: string;
 			readonly drop: string;
 		};
 		readonly rescheduleModeLabel: string;
@@ -374,11 +403,10 @@ export interface Translations {
 		readonly deferUntil: string;
 		readonly waitingOnRequired: string;
 		readonly followUpAt: string;
-		readonly dropReason: string;
 		readonly seriesAction: string;
 		readonly selectOverdueError: string;
-		readonly deferDateError: string;
 		readonly scheduledDateError: string;
+		readonly followUpDateError: string;
 		readonly waitError: string;
 		readonly recurringBadge: string;
 	};
@@ -387,7 +415,7 @@ export interface Translations {
 		readonly windowSummary: (startStr: string, endStr: string) => string;
 		readonly buffersHeading: (count: number) => string;
 		readonly buffersEmpty: string;
-		readonly targetVsAnchor: string;
+		readonly hardDeadlineAnchorLabel: string;
 		readonly overdue: string;
 		readonly bufferConsumed: string;
 		readonly healthyBuffer: string;
@@ -423,8 +451,6 @@ export interface Translations {
 			readonly conflicts: string;
 			readonly stalledProjects: string;
 			readonly waitingProjects: string;
-			readonly dependencyBroken: string;
-			readonly blockedBySomeday: string;
 			readonly aging: string;
 			readonly dueSomeday: string;
 		};
@@ -469,21 +495,9 @@ export interface Translations {
 		readonly earliestFollowUp: string;
 		readonly noneSet: string;
 		readonly waitingOnInline: (taskTitle: string, waitingOn: string) => string;
-		readonly brokenHeading: (count: number) => string;
-		readonly brokenEmpty: string;
-		readonly upstreamStatus: (title: string, status: string) => string;
-		readonly deletedStatus: string;
-		readonly unlink: (title: string) => string;
-		readonly blockedSomedayHeading: (count: number) => string;
-		readonly blockedSomedayEmpty: string;
-		readonly parkedUpstream: (title: string) => string;
-		readonly activate: (title: string) => string;
-		readonly agingInProgressHeading: (count: number) => string;
-		readonly agingInProgressEmpty: string;
 		readonly agingWaitingHeading: (count: number) => string;
 		readonly agingWaitingEmpty: string;
 		readonly ageWithLimit: (age: number, limit: number) => string;
-		readonly pause: string;
 		readonly done: string;
 		readonly dueSomedayHeading: (count: number) => string;
 		readonly dueSomedayEmpty: string;
@@ -499,7 +513,6 @@ export interface Translations {
 		readonly projectNotesPlaceholder: string;
 		readonly area: string;
 		readonly initialStatus: string;
-		readonly internalTargetDate: string;
 		readonly createProjectBtn: string;
 		readonly creating: string;
 		readonly projectTitleError: string;
@@ -525,7 +538,6 @@ export interface Translations {
 		readonly childDisposition: string;
 		readonly recurrenceDisposition: string;
 		readonly confirmClose: (status: string) => string;
-		readonly targetLabel: string;
 		readonly deadlineLabel: string;
 		readonly editProject: string;
 		readonly saveProject: string;
@@ -533,17 +545,15 @@ export interface Translations {
 		readonly hold: string;
 		readonly complete: string;
 		readonly drop: string;
-		readonly dagHeading: (count: number) => string;
-		readonly dagSubtitle: string;
-		readonly upstreamLabel: string;
-		readonly selectUpstream: string;
-		readonly downstreamLabel: string;
-		readonly selectDownstream: string;
-		readonly addDependency: string;
-		readonly adding: string;
-		readonly selectBothError: string;
-		readonly remove: string;
-		readonly dagEmpty: string;
+		readonly recurrenceRulesHeading: (count: number) => string;
+		readonly recurrenceRulesEmpty: string;
+		readonly setRuleInactive: string;
+		readonly setRuleActive: string;
+		readonly deleteRule: string;
+		readonly confirmDeleteRulePrompt: string;
+		readonly confirmDeleteRule: string;
+		readonly everyInterval: (every: number, unit: string) => string;
+		readonly occurrenceCount: (count: number) => string;
 		readonly explorerHeading: (count: number) => string;
 		readonly filterProjectAria: string;
 		readonly allProjects: string;
@@ -551,16 +561,14 @@ export interface Translations {
 		readonly filterTasksAria: string;
 		readonly filterTasksPlaceholder: string;
 		readonly dropHeading: (title: string) => string;
-		readonly dropReason: string;
 		readonly seriesAction: string;
 		readonly confirmDrop: string;
 		readonly explorerEmpty: string;
 		readonly occBadge: (idx: number) => string;
 		readonly scheduledLabel: string;
 		readonly deferLabel: string;
-		readonly start: string;
+		readonly setTaskActive: string;
 		readonly done: string;
-		readonly skip: string;
 		readonly reopen: string;
 		readonly dropBtn: string;
 		readonly selectProjectHint: string;
@@ -645,11 +653,9 @@ export interface Translations {
 		readonly savedNotice: string;
 		readonly transitionsHeading: string;
 		readonly transitionTo: string;
-		readonly dropReason: string;
 		readonly seriesAction: string;
 		readonly supersedeSuccessor: string;
 		readonly applyTransition: string;
-		readonly readyRequiredHint: string;
 		readonly dangerZone: string;
 		readonly deleteTask: string;
 		readonly confirmDeletePrompt: string;
@@ -667,7 +673,6 @@ export interface Translations {
 		readonly titleRequired: string;
 		readonly notesLabel: string;
 		readonly areaLabel: string;
-		readonly internalTargetLabel: string;
 		readonly saveChanges: string;
 		readonly saving: string;
 		readonly savedNotice: string;
@@ -681,6 +686,9 @@ export interface Translations {
 		readonly childDisposition: string;
 		readonly recurrenceDisposition: string;
 		readonly confirmClose: (status: string) => string;
+		readonly deleteProject: string;
+		readonly confirmDeletePrompt: string;
+		readonly confirmDelete: string;
 	};
 }
 
@@ -727,7 +735,7 @@ export const zh: Translations = {
 		today: "今日",
 		lookahead: "前瞻",
 		review: "回顾",
-		projects: "项目与依赖",
+		projects: "项目",
 		settings: "设置",
 	},
 	alerts: {
@@ -760,29 +768,33 @@ export const zh: Translations = {
 	},
 	taskStatus: {
 		Inbox: "收集箱",
-		Active: "可执行",
-		InProgress: "进行中",
-		Waiting: "等待中",
-		Someday: "将来/也许",
+		Active: "活跃",
+		InProgress: "活跃",
+		Waiting: "等待",
+		Someday: "非活跃",
 		Done: "已完成",
-		Skipped: "已跳过",
+		Skipped: "已放弃",
 		Dropped: "已放弃",
 	},
 	projectStatus: {
-		Active: "进行中",
-		OnHold: "已搁置",
+		Active: "活跃",
+		OnHold: "非活跃",
 		Completed: "已完成",
 		Dropped: "已放弃",
+	},
+	recurrenceStatus: {
+		active: "活跃",
+		inactive: "非活跃",
 	},
 	availability: {
 		Ready: "就绪",
 		Deferred: "已推迟",
 		Blocked: "被前置阻塞",
 		DependencyBroken: "依赖断裂",
-		ProjectOnHold: "项目搁置",
+		ProjectOnHold: "项目非活跃",
 	},
 	dropReason: {
-		cancelled: "已取消",
+		cancelled: "已放弃",
 		handed_off: "已转交",
 		superseded: "已被替代",
 	},
@@ -893,8 +905,8 @@ export const zh: Translations = {
 		invalidLeadDays: "提前预警天数必须为非负整数。",
 	},
 	inbox: {
-		title: "收集箱整理",
-		subtitlePrefix: "将收集事项明确整理为可执行、等待中、将来/也许或放弃。默认提醒方式：",
+		title: "收集箱",
+		subtitlePrefix: "将收集事项明确整理为活跃、等待、非活跃或放弃，或在回收站中召回已删除任务。默认提醒方式：",
 		defaultAlertLabel: "默认提醒",
 		searchLabel: "筛选收集箱任务",
 		searchPlaceholder: "搜索收集箱...",
@@ -924,7 +936,7 @@ export const zh: Translations = {
 		alertLevel: "提醒方式",
 		priority: "重要程度",
 		warningLeadDays: "提前预警天数",
-		sendToActive: "设为可执行",
+		sendToActive: "转为活跃",
 		triageBtn: "整理...",
 		closeBtn: "收起",
 		applyTriage: "确认整理",
@@ -933,33 +945,57 @@ export const zh: Translations = {
 		leadNonNegativeError: "提前预警天数必须为非负整数。",
 		triageFailed: "整理任务失败。",
 		batchFailed: "批量整理失败。",
-		activateFailed: "转为可执行失败。",
+		activateFailed: "转为活跃失败。",
 		scheduledLabel: "计划",
 		deferLabel: "推迟至",
 		committedLabel: "承诺日期",
 		dueLabel: "截止",
+		trashHeading: (count) => `回收站 (${count})`,
+		trashSubtitle: "轻量级软删除回收站，可手动将已删除任务召回至收集箱。",
+		trashEmpty: "回收站暂无已删除项目。",
+		trashTasksCount: (count) => `已删除任务 ${count}`,
+		trashProjectsCount: (count) => `已删除项目 ${count}`,
+		trashRulesCount: (count) => `已删除重复规则 ${count}`,
+		trashDeletedProjectsLabel: "已删除项目",
+		trashDeletedRulesLabel: "已删除重复规则",
+		trashDeletedAt: "删除时间",
+		trashPreviousStatus: "原状态",
+		recallToInbox: "召回至收集箱",
+		recallSupersede: "召回并替代当前后续任务",
+		recallFailed: "召回任务失败。",
+		recallSuccessorHint: "该重复系列已有未完成的后续任务，可点击「召回并替代当前后续任务」替换后召回。",
+		trashToggleExpand: "展开",
+		trashToggleCollapse: "收起",
 	},
 	today: {
 		title: "今日执行",
 		localDateLine: (dateStr) => `本地日期 ${dateStr}`,
 		softWip: "今日软上限 (WIP)",
 		wipWarning: (count, cap) =>
-			`今日任务数已超出软上限 (${count} / ${cap})。请专注完成、暂停或移出部分任务，避免过载。`,
+			`今日任务数已超出软上限 (${count} / ${cap})。请专注完成或移出部分任务，避免过载。`,
 		areaFilterAria: "按领域筛选",
 		tagFilterAria: "按标签筛选",
 		allAreas: "全部领域",
 		activeFocus: (name) => `当前聚焦 (${name})`,
 		allTags: "全部标签",
-		inProgressHeading: (count) => `正在进行 (${count})`,
-		inProgressEmpty: "当前没有进行中的任务。可从下方就绪任务点击开始。",
 		committedHeading: (count: number) => `今日承诺 (${count})`,
 		committedEmpty: "暂无今日承诺任务。",
-		scheduledHeading: (count) => `计划到期 · 待拉取 (${count})`,
-		scheduledEmpty: "暂无今日到期的计划任务。",
+		scheduledHeading: (count) => `到期 (${count})`,
+		scheduledEmpty: "暂无今日到期的任务。",
+		dueKinds: {
+			scheduled: "计划到期",
+			hardDeadline: "硬截止到期",
+			waitingFollowUp: "等待到期",
+		},
 		overdueHeading: (count) => `温和逾期清理 (${count})`,
-		overdueSubtitle: "此前日期承诺但未完成的事项，可在此批量无压力重新安排。",
-		overdueEmpty: "没有逾期未清理的今日承诺。",
-		ageLabel: "已进行",
+		overdueSubtitle: "此前日期承诺、截止或跟进已逾期的事项，可按分类无压力清理或重新安排。",
+		overdueEmpty: "没有逾期未清理的任务。",
+		overdueKinds: {
+			scheduled: "计划日期逾期",
+			hardDeadline: "硬截止逾期",
+			waitingFollowUp: "等待跟进逾期",
+		},
+		ageLabel: "已停留",
 		dueLabel: "截止",
 		committedLabel: "承诺日",
 		scheduledLabel: "计划",
@@ -969,43 +1005,43 @@ export const zh: Translations = {
 		pastScheduled: "已过计划日",
 		daysOverdue: (days) => `逾期 ${days} 天`,
 		statusLabel: "状态",
-		start: "开始",
-		pause: "暂停",
+		setActive: "转为活跃",
 		wait: "等待",
 		done: "完成",
-		skip: "跳过",
 		drop: "放弃",
+		overdueAddToToday: "纳入今日",
+		overdueAddToTodayWaitingHint: "纳入今日并转为活跃",
+		overdueRescheduleScheduled: "重选计划日期",
+		overdueRescheduleDeadline: "重选截止日期",
+		overdueRescheduleFollowUp: "重选跟进日期",
+		overdueDropConfirmPrompt: "选择重复系列处理方式：",
 		waitingOnAria: "等待对象",
 		waitingOnPlaceholder: "等待谁或什么...",
-		dropReasonAria: "放弃原因",
 		seriesActionAria: "重复系列处理",
 		selectAll: (count) => `全选 (${count})`,
 		selectOverdueAria: (title) => `选择逾期任务 ${title}`,
 		selectedCount: (count) => `已选 ${count} 项`,
-		applyOverdue: "应用逾期整理",
+		applyOverdue: "应用批量清理",
 		applying: "正在应用...",
 		actionLabel: "处理方式",
 		overdueActions: {
-			reschedule: "改期 / 加入今日",
-			defer: "推迟至日期",
+			reschedule: "改期 / 纳入今日",
 			wait: "转为等待",
-			someday: "移入将来/也许",
-			done: "标记完成",
-			skip: "跳过本次",
+			someday: "转为非活跃",
+			done: "完成",
 			drop: "放弃",
 		},
 		rescheduleModeLabel: "改期方式",
-		rescheduleToToday: "加入今日",
-			rescheduleToScheduled: "改为指定计划日期",
+		rescheduleToToday: "纳入今日",
+		rescheduleToScheduled: "改为指定计划日期",
 		rescheduleScheduledDate: "新计划日期",
 		deferUntil: "推迟至",
 		waitingOnRequired: "等待对象 *",
 		followUpAt: "跟进时间",
-		dropReason: "放弃原因",
 		seriesAction: "重复系列处理",
 		selectOverdueError: "请至少选择一条逾期任务。",
-		deferDateError: "请选择推迟日期。",
 		scheduledDateError: "请选择新的计划日期。",
+		followUpDateError: "请选择新的跟进日期与时间。",
 		waitError: "等待状态必须填写等待对象。",
 		recurringBadge: "重复",
 	},
@@ -1013,8 +1049,8 @@ export const zh: Translations = {
 		title: "前瞻视野",
 		windowSummary: (startStr, endStr) => `时间窗口：${startStr} → ${endStr}`,
 		buffersHeading: (count) => `项目缓冲 (${count})`,
-		buffersEmpty: "暂无包含硬性截止时间的活跃或搁置项目。",
-		targetVsAnchor: "内部目标 / 截止日期：",
+		buffersEmpty: "暂无包含硬性截止时间的活跃或非活跃项目。",
+		hardDeadlineAnchorLabel: "硬截止日期：",
 		overdue: "已逾期",
 		bufferConsumed: "缓冲已消耗",
 		healthyBuffer: "缓冲健康",
@@ -1042,7 +1078,7 @@ export const zh: Translations = {
 		followUpDue: "需要跟进",
 		waitingOn: "等待对象",
 		followUpAt: "跟进时间",
-		moveToActive: "转为可执行",
+		moveToActive: "转为活跃",
 		done: "完成",
 	},
 	review: {
@@ -1053,10 +1089,8 @@ export const zh: Translations = {
 			conflicts: "未解决冲突",
 			stalledProjects: "停滞项目",
 			waitingProjects: "仅剩等待项目",
-			dependencyBroken: "依赖断裂",
-			blockedBySomeday: "被将来/也许阻塞",
-			aging: "久未推进 (进行/等待)",
-			dueSomeday: "待重审将来/也许",
+			aging: "老化等待",
+			dueSomeday: "待重审非活跃",
 		},
 		conflictsHeading: (count) => `未解决的版本冲突 (${count})`,
 		conflictsSubtitle: "并发编辑保留为冲突副本 (INV-10)，请对比字段并明确选择保留或合并。",
@@ -1088,7 +1122,7 @@ export const zh: Translations = {
 		confirmMerge: "确认合并",
 		mergedTitleError: "合并后的标题不能为空。",
 		stalledHeading: (count) => `停滞项目 (${count})`,
-		stalledSubtitle: "处于进行中但没有任何就绪、进行中或等待子任务的活跃项目。",
+		stalledSubtitle: "处于活跃状态但没有任何就绪或等待子任务的项目。",
 		stalledEmpty: "暂无停滞的活跃项目。",
 		openProjects: "前往项目视图",
 		stalledBadge: "已停滞",
@@ -1099,27 +1133,15 @@ export const zh: Translations = {
 		earliestFollowUp: "最早跟进时间",
 		noneSet: "未设置",
 		waitingOnInline: (taskTitle, waitingOn) => `${taskTitle} — 等待：${waitingOn}`,
-		brokenHeading: (count) => `依赖断裂 (${count})`,
-		brokenEmpty: "暂无依赖断裂的任务。",
-		upstreamStatus: (title, status) => `前置「${title}」(${status})`,
-		deletedStatus: "已删除",
-		unlink: (title) => `解除依赖「${title}」`,
-		blockedSomedayHeading: (count) => `被将来/也许阻塞 (${count})`,
-		blockedSomedayEmpty: "暂无被将来/也许任务阻塞的项目。",
-		parkedUpstream: (title) => `搁置中的前置：${title}`,
-		activate: (title) => `激活「${title}」`,
-		agingInProgressHeading: (count) => `久滞进行中 (${count})`,
-		agingInProgressEmpty: "暂无超龄的进行中任务。",
-		agingWaitingHeading: (count) => `久滞等待中 (${count})`,
+		agingWaitingHeading: (count) => `老化等待 (${count})`,
 		agingWaitingEmpty: "暂无超龄的等待任务。",
-		ageWithLimit: (age, limit) => `已停留 ${age} 天（阈值 ${limit} 天）`,
-		pause: "暂停",
+		ageWithLimit: (age, limit) => `已等待 ${age} 天（阈值 ${limit} 天）`,
 		done: "完成",
-		dueSomedayHeading: (count) => `待重审的将来/也许 (${count})`,
-		dueSomedayEmpty: "暂无到期需要重审的将来/也许任务。",
+		dueSomedayHeading: (count) => `待重审的非活跃任务 (${count})`,
+		dueSomedayEmpty: "暂无到期需要重审的非活跃任务。",
 		somedayAge: (age, threshold) => `已停放/距上次重审 ${age} 天（阈值 ${threshold} 天）`,
 		markReviewed: "标记已重审",
-		activateBtn: "激活",
+		activateBtn: "转为活跃",
 		dropBtn: "放弃",
 	},
 	projects: {
@@ -1129,7 +1151,6 @@ export const zh: Translations = {
 		projectNotesPlaceholder: "目标背景或备忘...",
 		area: "所属领域",
 		initialStatus: "初始状态",
-		internalTargetDate: "内部目标日期",
 		createProjectBtn: "创建项目",
 		creating: "正在创建...",
 		projectTitleError: "项目名称不能为空。",
@@ -1155,25 +1176,22 @@ export const zh: Translations = {
 		childDisposition: "未完成子任务处理方式",
 		recurrenceDisposition: "关联重复规则处理方式",
 		confirmClose: (status) => `确认设为${status}`,
-		targetLabel: "目标",
 		deadlineLabel: "截止",
 		editProject: "编辑项目",
 		saveProject: "保存项目修改",
-		setActive: "设为进行中",
-		hold: "搁置",
+		setActive: "设为活跃",
+		hold: "设为非活跃",
 		complete: "完成",
 		drop: "放弃",
-		dagHeading: (count) => `依赖有向图 (${count} 条边)`,
-		dagSubtitle: "前置任务必须完成后，下游任务才会变为就绪（自动检测循环依赖 INV-05）。",
-		upstreamLabel: "前置任务（先决条件）",
-		selectUpstream: "选择前置任务...",
-		downstreamLabel: "下游任务（被阻塞）",
-		selectDownstream: "选择下游任务...",
-		addDependency: "添加依赖",
-		adding: "正在添加...",
-		selectBothError: "请同时选择前置任务与下游任务。",
-		remove: "移除",
-		dagEmpty: "暂无依赖关系。",
+		recurrenceRulesHeading: (count) => `重复规则 (${count})`,
+		recurrenceRulesEmpty: "暂无重复规则。",
+		setRuleInactive: "设为非活跃",
+		setRuleActive: "设为活跃",
+		deleteRule: "删除",
+		confirmDeleteRulePrompt: "确认删除此重复规则？",
+		confirmDeleteRule: "确认删除",
+		everyInterval: (every, unit) => `每 ${every} ${unit}`,
+		occurrenceCount: (count) => `已生成 #${count}`,
 		explorerHeading: (count) => `全部任务与可用性 (${count})`,
 		filterProjectAria: "按项目筛选任务",
 		allProjects: "全部项目",
@@ -1181,17 +1199,15 @@ export const zh: Translations = {
 		filterTasksAria: "搜索全部任务",
 		filterTasksPlaceholder: "筛选任务...",
 		dropHeading: (title) => `放弃「${title}」`,
-		dropReason: "放弃原因",
 		seriesAction: "重复系列处理",
 		confirmDrop: "确认放弃",
 		explorerEmpty: "没有符合当前条件的任务。",
 		occBadge: (idx) => `第 #${idx} 次`,
 		scheduledLabel: "计划",
 		deferLabel: "推迟",
-		start: "开始",
+		setTaskActive: "转为活跃",
 		done: "完成",
-		skip: "跳过",
-		reopen: "重新打开",
+		reopen: "转为活跃",
 		dropBtn: "放弃",
 		selectProjectHint: "请选择左侧项目以查看详情及下属任务。",
 		clickToEditProject: "点击卡片查看或编辑项目详情",
@@ -1228,8 +1244,8 @@ export const zh: Translations = {
 		todayWipCap: "今日任务软上限 (WIP Cap)",
 		lookaheadHorizonDays: "前瞻天数",
 		inProgressAgingDays: "进行中超龄阈值（天）",
-		waitingAgingDays: "等待中超龄阈值（天）",
-		somedayReviewDays: "将来/也许重审周期（天）",
+		waitingAgingDays: "等待超龄阈值（天）",
+		somedayReviewDays: "非活跃重审周期（天）",
 		defaultAlertLevel: "默认提醒方式",
 		alertTickIntervalMs: "提醒检查间隔（毫秒，最小 100）",
 		saveSettingsBtn: "保存设置",
@@ -1275,42 +1291,42 @@ export const zh: Translations = {
 		savedNotice: "任务修改已保存。",
 		transitionsHeading: "状态流转",
 		transitionTo: "目标状态",
-		dropReason: "放弃原因",
 		seriesAction: "重复系列处理",
 		supersedeSuccessor: "自动替代已有未完成的后续重复实例",
 		applyTransition: "执行状态流转",
-		readyRequiredHint: "仅当任务可用性为「就绪」时才可进入「进行中」。",
-		dangerZone: "删除操作",
+		dangerZone: "删除任务",
 		deleteTask: "删除任务",
-		confirmDeletePrompt: "确认软删除此任务？",
+		confirmDeletePrompt: "确认删除此任务？",
 		confirmDelete: "确认删除",
-		readonlyNotice: "任务已处于完成、跳过、放弃或删除状态，当前仅支持只读查看。如需编辑，请先将其重新激活为「可执行」。",
+		readonlyNotice: "任务已处于已完成、已放弃或已删除状态，当前仅支持只读查看。如需编辑，请先将其重新激活为「活跃」。",
 		derivedFromProject: (title) => `继承自所属项目「${title}」`,
 	},
 	projectEditor: {
 		heading: "项目详情与编辑",
 		closeAria: "关闭项目编辑",
-		readonlyNotice: "项目已处于完成、放弃或删除状态，当前仅支持只读查看。如需编辑，请先点击下方「重新激活项目」。",
+		readonlyNotice: "项目已处于已完成、已放弃或已删除状态，当前仅支持只读查看。如需编辑，请先点击下方「重新激活项目」。",
 		statusLabel: "项目状态",
 		versionLabel: "版本",
 		titleLabel: "项目名称",
 		titleRequired: "项目名称不能为空。",
 		notesLabel: "项目备注",
 		areaLabel: "所属领域",
-		internalTargetLabel: "内部目标日期",
 		saveChanges: "保存项目修改",
 		saving: "正在保存...",
 		savedNotice: "项目修改已保存。",
 		transitionsHeading: "项目状态流转",
 		reopenProject: "重新激活项目",
-		setActive: "设为进行中",
-		hold: "搁置",
+		setActive: "设为活跃",
+		hold: "设为非活跃",
 		complete: "完成",
 		drop: "放弃",
 		closingPrompt: (title, status) => `正在将项目「${title}」切换为 ${status}`,
 		childDisposition: "未完成子任务处理方式",
 		recurrenceDisposition: "关联重复规则处理方式",
 		confirmClose: (status) => `确认设为${status}`,
+		deleteProject: "删除项目",
+		confirmDeletePrompt: "确认删除此项目？",
+		confirmDelete: "确认删除",
 	},
 };
 
@@ -1357,7 +1373,7 @@ export const en: Translations = {
 		today: "Today",
 		lookahead: "Lookahead",
 		review: "Review",
-		projects: "Projects & DAG",
+		projects: "Projects",
 		settings: "Settings",
 	},
 	alerts: {
@@ -1391,43 +1407,47 @@ export const en: Translations = {
 	taskStatus: {
 		Inbox: "Inbox",
 		Active: "Active",
-		InProgress: "InProgress",
+		InProgress: "Active",
 		Waiting: "Waiting",
-		Someday: "Someday",
-		Done: "Done",
-		Skipped: "Skipped",
-		Dropped: "Dropped",
+		Someday: "Inactive",
+		Done: "Completed",
+		Skipped: "Abandoned",
+		Dropped: "Abandoned",
 	},
 	projectStatus: {
 		Active: "Active",
-		OnHold: "OnHold",
+		OnHold: "Inactive",
 		Completed: "Completed",
-		Dropped: "Dropped",
+		Dropped: "Abandoned",
+	},
+	recurrenceStatus: {
+		active: "Active",
+		inactive: "Inactive",
 	},
 	availability: {
 		Ready: "Ready",
 		Deferred: "Deferred",
 		Blocked: "Blocked",
 		DependencyBroken: "Dependency Broken",
-		ProjectOnHold: "Project On Hold",
+		ProjectOnHold: "Project Inactive",
 	},
 	dropReason: {
-		cancelled: "cancelled",
-		handed_off: "handed_off",
-		superseded: "superseded",
+		cancelled: "Abandoned",
+		handed_off: "Handed off",
+		superseded: "Superseded",
 	},
 	seriesAction: {
 		advance_next: "advance_next",
 		end_series: "end_series",
 	},
 	childDisposition: {
-		complete_remaining: "complete_remaining",
-		drop_remaining: "drop_remaining",
-		detach: "detach",
+		complete_remaining: "Complete remaining tasks",
+		drop_remaining: "Abandon remaining tasks",
+		detach: "Detach as standalone tasks",
 	},
 	recurrenceDisposition: {
-		end_series: "end_series",
-		detach: "detach",
+		end_series: "End recurrence rules",
+		detach: "Detach recurrence rules",
 	},
 	recurrenceMode: {
 		StrictCalendar: "StrictCalendar (+)",
@@ -1435,9 +1455,9 @@ export const en: Translations = {
 		FromCompletion: "FromCompletion (.+)",
 	},
 	recurrenceAnchorField: {
-		scheduled: "scheduled",
-		hardDeadline: "hardDeadline",
-		deferUntil: "deferUntil",
+		scheduled: "Scheduled",
+		hardDeadline: "Hard Deadline",
+		deferUntil: "Defer Until",
 	},
 	recurrenceUnit: {
 		day: "day",
@@ -1523,8 +1543,8 @@ export const en: Translations = {
 		invalidLeadDays: "Warning lead days must be a non-negative integer.",
 	},
 	inbox: {
-		title: "Inbox Triage",
-		subtitlePrefix: "Clarify captured items into Active, Waiting, Someday, or Dropped. Default alert level:",
+		title: "Inbox",
+		subtitlePrefix: "Clarify captured items into Active, Waiting, Inactive, or Abandoned, or recall soft-deleted tasks from Trash. Default alert level:",
 		defaultAlertLabel: "Default alert level",
 		searchLabel: "Filter inbox tasks",
 		searchPlaceholder: "Search inbox...",
@@ -1540,7 +1560,7 @@ export const en: Translations = {
 		waitingOnRequired: "Waiting On *",
 		waitingOnPlaceholder: "Who or what...",
 		followUpAt: "Follow-up At",
-		dropReasonLabel: "Drop Reason *",
+		dropReasonLabel: "Abandon Reason *",
 		project: "Project",
 		area: "Area",
 		todayCommitment: "Today Commitment",
@@ -1554,7 +1574,7 @@ export const en: Translations = {
 		alertLevel: "Alert Level",
 		priority: "Priority",
 		warningLeadDays: "Warning lead days",
-		sendToActive: "Send to Active",
+		sendToActive: "Set Active",
 		triageBtn: "Triage...",
 		closeBtn: "Close",
 		applyTriage: "Apply Triage",
@@ -1563,32 +1583,56 @@ export const en: Translations = {
 		leadNonNegativeError: "Warning lead days must be a non-negative integer.",
 		triageFailed: "Failed to triage task.",
 		batchFailed: "Batch triage failed.",
-		activateFailed: "Failed to move task to Active.",
+		activateFailed: "Failed to set task Active.",
 		scheduledLabel: "Scheduled",
 		deferLabel: "Defer until",
 		committedLabel: "Committed",
 		dueLabel: "Due",
+		trashHeading: (count) => `Trash (${count})`,
+		trashSubtitle: "Lightweight soft-delete Trash. Manually recall deleted tasks back to Inbox.",
+		trashEmpty: "Trash is empty.",
+		trashTasksCount: (count) => `Deleted tasks: ${count}`,
+		trashProjectsCount: (count) => `Deleted projects: ${count}`,
+		trashRulesCount: (count) => `Deleted rules: ${count}`,
+		trashDeletedProjectsLabel: "Deleted Projects",
+		trashDeletedRulesLabel: "Deleted Recurrence Rules",
+		trashDeletedAt: "Deleted",
+		trashPreviousStatus: "Previous status",
+		recallToInbox: "Recall to Inbox",
+		recallSupersede: "Recall & Supersede Successor",
+		recallFailed: "Failed to recall task.",
+		recallSuccessorHint: "An open successor exists for this recurrence series. Click 'Recall & Supersede Successor' to replace it and recall this task.",
+		trashToggleExpand: "Show",
+		trashToggleCollapse: "Hide",
 	},
 	today: {
 		title: "Today Execution",
 		localDateLine: (dateStr) => `Local date ${dateStr}`,
 		softWip: "Soft WIP",
 		wipWarning: (count, cap) =>
-			`Soft WIP cap exceeded (${count} / ${cap}). Pull carefully — finish, pause, or reschedule commitments rather than overloading Today.`,
+			`Soft WIP cap exceeded (${count} / ${cap}). Pull carefully — finish or reschedule commitments rather than overloading Today.`,
 		areaFilterAria: "Filter by Area",
 		tagFilterAria: "Filter by Tag",
 		allAreas: "All Areas",
 		activeFocus: (name) => `Active Focus (${name})`,
 		allTags: "All Tags",
-		inProgressHeading: (count) => `In Progress (${count})`,
-		inProgressEmpty: "No tasks currently InProgress. Start a Ready commitment below.",
-		committedHeading: (count) => `Committed (${count})`,
+		committedHeading: (count) => `Committed for Today (${count})`,
 		committedEmpty: "No committed tasks for Today.",
-		scheduledHeading: (count) => `Scheduled Due — Pull Candidates (${count})`,
-		scheduledEmpty: "No Ready scheduled candidates due today.",
-		overdueHeading: (count) => `Low-Shame Overdue Triage (${count})`,
-		overdueSubtitle: "Prior commitments from earlier dates. Reset cleanly in batch without penalty.",
-		overdueEmpty: "No overdue commitments.",
+		scheduledHeading: (count) => `Due Today (${count})`,
+		scheduledEmpty: "No items due today.",
+		dueKinds: {
+			scheduled: "Scheduled",
+			hardDeadline: "Deadline",
+			waitingFollowUp: "Follow-Up",
+		},
+		overdueHeading: (count) => `Gentle Overdue Triage (${count})`,
+		overdueSubtitle: "Overdue commitments, deadlines, or waiting follow-ups. Reset cleanly without penalty.",
+		overdueEmpty: "No overdue items.",
+		overdueKinds: {
+			scheduled: "Scheduled Overdue",
+			hardDeadline: "Deadline Overdue",
+			waitingFollowUp: "Follow-Up Overdue",
+		},
 		ageLabel: "Age",
 		dueLabel: "Due",
 		committedLabel: "Committed",
@@ -1599,15 +1643,18 @@ export const en: Translations = {
 		pastScheduled: "Past Scheduled",
 		daysOverdue: (days) => `${days}d overdue`,
 		statusLabel: "Status",
-		start: "Start",
-		pause: "Pause",
+		setActive: "Set Active",
 		wait: "Wait",
-		done: "Done",
-		skip: "Skip",
-		drop: "Drop",
+		done: "Complete",
+		drop: "Abandon",
+		overdueAddToToday: "Add to Today",
+		overdueAddToTodayWaitingHint: "Add to Today and set Active",
+		overdueRescheduleScheduled: "Reschedule Date",
+		overdueRescheduleDeadline: "Reschedule Deadline",
+		overdueRescheduleFollowUp: "Reschedule Follow-Up",
+		overdueDropConfirmPrompt: "Choose recurrence series action:",
 		waitingOnAria: "Waiting on",
 		waitingOnPlaceholder: "Waiting on...",
-		dropReasonAria: "Drop reason",
 		seriesActionAria: "Recurrence series action",
 		selectAll: (count) => `Select all (${count})`,
 		selectOverdueAria: (title) => `Select overdue ${title}`,
@@ -1616,13 +1663,11 @@ export const en: Translations = {
 		applying: "Applying...",
 		actionLabel: "Action",
 		overdueActions: {
-			reschedule: "reschedule",
-			defer: "defer",
-			wait: "wait",
-			someday: "someday",
-			done: "done",
-			skip: "skip",
-			drop: "drop",
+			reschedule: "Reschedule / Add to Today",
+			wait: "Set Waiting",
+			someday: "Set Inactive",
+			done: "Complete",
+			drop: "Abandon",
 		},
 		rescheduleModeLabel: "Reschedule Target",
 		rescheduleToToday: "Add to Today",
@@ -1631,11 +1676,10 @@ export const en: Translations = {
 		deferUntil: "Defer Until",
 		waitingOnRequired: "Waiting On *",
 		followUpAt: "Follow-up At",
-		dropReason: "Drop Reason",
 		seriesAction: "Recurring Series Action",
 		selectOverdueError: "Select at least one overdue item.",
-		deferDateError: "Defer requires a valid date.",
 		scheduledDateError: "Reschedule to scheduled requires a valid date.",
+		followUpDateError: "Please select a valid follow-up date and time.",
 		waitError: "Waiting requires non-empty Waiting On.",
 		recurringBadge: "Recurring",
 	},
@@ -1643,8 +1687,8 @@ export const en: Translations = {
 		title: "Lookahead Horizon",
 		windowSummary: (startStr, endStr) => `Window: ${startStr} → ${endStr}`,
 		buffersHeading: (count) => `Project Buffers (${count})`,
-		buffersEmpty: "No active or on-hold projects with anchored hard deadlines.",
-		targetVsAnchor: "Target vs Anchor:",
+		buffersEmpty: "No active or inactive projects with anchored hard deadlines.",
+		hardDeadlineAnchorLabel: "Hard Deadline:",
 		overdue: "Overdue",
 		bufferConsumed: "Buffer Consumed",
 		healthyBuffer: "Healthy Buffer",
@@ -1672,8 +1716,8 @@ export const en: Translations = {
 		followUpDue: "Follow-Up Due",
 		waitingOn: "Waiting on",
 		followUpAt: "Follow-up",
-		moveToActive: "Move to Active",
-		done: "Done",
+		moveToActive: "Set Active",
+		done: "Complete",
 	},
 	review: {
 		title: "Periodic Review",
@@ -1682,11 +1726,9 @@ export const en: Translations = {
 		stats: {
 			conflicts: "Unresolved Conflicts",
 			stalledProjects: "Stalled Projects",
-			waitingProjects: "WaitingOnly Projects",
-			dependencyBroken: "DependencyBroken",
-			blockedBySomeday: "BlockedBySomeday",
-			aging: "Aging InProgress / Waiting",
-			dueSomeday: "Due Someday",
+			waitingProjects: "Waiting-Only Projects",
+			aging: "Aging Waiting",
+			dueSomeday: "Due Inactive",
 		},
 		conflictsHeading: (count) => `Unresolved Conflicts (${count})`,
 		conflictsSubtitle: "Concurrent edits preserved as conflict copies (INV-10). Compare fields and resolve explicitly.",
@@ -1718,39 +1760,27 @@ export const en: Translations = {
 		confirmMerge: "Confirm Merge",
 		mergedTitleError: "Merged title cannot be empty.",
 		stalledHeading: (count) => `Stalled Projects (${count})`,
-		stalledSubtitle: "Active projects with zero InProgress, Ready, or Waiting actions.",
+		stalledSubtitle: "Active projects with zero Ready or Waiting actions.",
 		stalledEmpty: "No stalled active projects.",
 		openProjects: "Open Projects",
 		stalledBadge: "Stalled",
-		waitingProjectsHeading: (count) => `WaitingOnly Projects (${count})`,
+		waitingProjectsHeading: (count) => `Waiting-Only Projects (${count})`,
 		waitingProjectsSubtitle: "Active projects blocked solely on delegated/external Waiting items.",
-		waitingProjectsEmpty: "No WaitingOnly projects.",
+		waitingProjectsEmpty: "No waiting-only projects.",
 		waitingOnlyBadge: (count) => `Waiting Only (${count})`,
 		earliestFollowUp: "Earliest follow-up",
 		noneSet: "None set",
 		waitingOnInline: (taskTitle, waitingOn) => `${taskTitle} — waiting on ${waitingOn}`,
-		brokenHeading: (count) => `DependencyBroken (${count})`,
-		brokenEmpty: "No DependencyBroken tasks.",
-		upstreamStatus: (title, status) => `Upstream "${title}" (${status})`,
-		deletedStatus: "Deleted",
-		unlink: (title) => `Unlink ${title}`,
-		blockedSomedayHeading: (count) => `BlockedBySomeday (${count})`,
-		blockedSomedayEmpty: "No tasks blocked by a Someday upstream.",
-		parkedUpstream: (title) => `Parked upstream: ${title}`,
-		activate: (title) => `Activate "${title}"`,
-		agingInProgressHeading: (count) => `Aging InProgress (${count})`,
-		agingInProgressEmpty: "No aging InProgress tasks.",
 		agingWaitingHeading: (count) => `Aging Waiting (${count})`,
 		agingWaitingEmpty: "No aging Waiting tasks.",
 		ageWithLimit: (age, limit) => `${age}d (limit ${limit}d)`,
-		pause: "Pause",
-		done: "Done",
-		dueSomedayHeading: (count) => `Due Someday Review (${count})`,
-		dueSomedayEmpty: "No Someday tasks due for periodic review.",
+		done: "Complete",
+		dueSomedayHeading: (count) => `Due Inactive Review (${count})`,
+		dueSomedayEmpty: "No Inactive tasks due for periodic review.",
 		somedayAge: (age, threshold) => `${age}d since parked/reviewed (threshold ${threshold}d)`,
 		markReviewed: "Mark Reviewed",
-		activateBtn: "Activate",
-		dropBtn: "Drop",
+		activateBtn: "Set Active",
+		dropBtn: "Abandon",
 	},
 	projects: {
 		createProjectHeading: "Create Project",
@@ -1759,7 +1789,6 @@ export const en: Translations = {
 		projectNotesPlaceholder: "Scope, context, or outcome notes...",
 		area: "Area",
 		initialStatus: "Initial status",
-		internalTargetDate: "Internal target date",
 		createProjectBtn: "Create Project",
 		creating: "Creating...",
 		projectTitleError: "Project title cannot be empty.",
@@ -1785,44 +1814,39 @@ export const en: Translations = {
 		childDisposition: "Child Task Disposition",
 		recurrenceDisposition: "Recurrence Rule Disposition",
 		confirmClose: (status) => `Confirm ${status}`,
-		targetLabel: "Target",
 		deadlineLabel: "Deadline",
 		editProject: "Edit Project",
 		saveProject: "Save Project",
 		setActive: "Set Active",
-		hold: "Hold",
+		hold: "Set Inactive",
 		complete: "Complete",
-		drop: "Drop",
-		dagHeading: (count) => `Dependency DAG (${count} edges)`,
-		dagSubtitle: "Upstream task must reach Done before downstream becomes Ready (INV-05 cycle detection).",
-		upstreamLabel: "Upstream Task (prerequisite)",
-		selectUpstream: "Select upstream...",
-		downstreamLabel: "Downstream Task (blocked)",
-		selectDownstream: "Select downstream...",
-		addDependency: "Add Dependency",
-		adding: "Adding...",
-		selectBothError: "Select both an upstream and downstream task.",
-		remove: "Remove",
-		dagEmpty: "No dependency edges defined.",
-		explorerHeading: (count) => `All Tasks & Derived Availability (${count})`,
+		drop: "Abandon",
+		recurrenceRulesHeading: (count) => `Recurrence Rules (${count})`,
+		recurrenceRulesEmpty: "No recurrence rules yet.",
+		setRuleInactive: "Set Inactive",
+		setRuleActive: "Set Active",
+		deleteRule: "Delete",
+		confirmDeleteRulePrompt: "Delete this recurrence rule?",
+		confirmDeleteRule: "Confirm Delete",
+		everyInterval: (every, unit) => `Every ${every} ${unit}`,
+		occurrenceCount: (count) => `occ #${count}`,
+		explorerHeading: (count) => `All Tasks & Availability (${count})`,
 		filterProjectAria: "Filter tasks by project",
 		allProjects: "All Projects",
 		standaloneTasks: "Standalone Tasks",
 		filterTasksAria: "Search all tasks",
 		filterTasksPlaceholder: "Filter tasks...",
-		dropHeading: (title) => `Drop "${title}"`,
-		dropReason: "Drop Reason",
+		dropHeading: (title) => `Abandon "${title}"`,
 		seriesAction: "Series Action",
-		confirmDrop: "Confirm Drop",
+		confirmDrop: "Confirm Abandon",
 		explorerEmpty: "No tasks match current filter.",
 		occBadge: (idx) => `occ #${idx}`,
 		scheduledLabel: "Scheduled",
 		deferLabel: "Defer",
-		start: "Start",
-		done: "Done",
-		skip: "Skip",
-		reopen: "Reopen",
-		dropBtn: "Drop",
+		setTaskActive: "Set Active",
+		done: "Complete",
+		reopen: "Set Active",
+		dropBtn: "Abandon",
 		selectProjectHint: "Select a project on the left to inspect its details and tasks.",
 		clickToEditProject: "Click bar to view or edit project details",
 		projectTasksHeading: (count) => `All Tasks in Project (${count})`,
@@ -1831,7 +1855,7 @@ export const en: Translations = {
 		newTaskAddBtn: "Add Task",
 		newTaskAdding: "Adding...",
 		newTaskTitleError: "New task title cannot be empty.",
-		projectClosedNewTaskHint: "Project is closed (Completed/Dropped). Reopen it above before adding or editing tasks.",
+		projectClosedNewTaskHint: "Project is closed (Completed or Abandoned). Reopen it above before adding or editing tasks.",
 	},
 	settings: {
 		areasHeading: "Areas (Responsibility Domains)",
@@ -1859,7 +1883,7 @@ export const en: Translations = {
 		lookaheadHorizonDays: "Lookahead Horizon Days",
 		inProgressAgingDays: "InProgress Aging Days",
 		waitingAgingDays: "Waiting Aging Days",
-		somedayReviewDays: "Someday Review Days",
+		somedayReviewDays: "Inactive Review Days",
 		defaultAlertLevel: "Default Alert Level",
 		alertTickIntervalMs: "Alert Tick Interval (ms, min 100)",
 		saveSettingsBtn: "Save Settings",
@@ -1884,7 +1908,7 @@ export const en: Translations = {
 		recurrenceLabel: "Recurrence",
 		waitingOnLabel: "Waiting On",
 		followUpAtLabel: "Follow-up At",
-		dropReasonLabel: "Drop Reason",
+		dropReasonLabel: "Abandon Reason",
 		todayStatusLabel: "Today Commitment",
 		notCommitted: "Not in Today",
 		committedFor: (dateStr) => `Committed for ${dateStr}`,
@@ -1905,42 +1929,42 @@ export const en: Translations = {
 		savedNotice: "Changes saved.",
 		transitionsHeading: "Status Transitions",
 		transitionTo: "Target Status",
-		dropReason: "Drop Reason",
 		seriesAction: "Series Action",
 		supersedeSuccessor: "Supersede open successor occurrence",
 		applyTransition: "Apply Transition",
-		readyRequiredHint: "Task must have Ready availability before entering InProgress.",
 		dangerZone: "Delete Task",
 		deleteTask: "Delete Task",
-		confirmDeletePrompt: "Soft-delete this task?",
+		confirmDeletePrompt: "Delete this task?",
 		confirmDelete: "Confirm Delete",
-		readonlyNotice: "This task is Done, Skipped, Dropped, or deleted and is read-only. Reopen it to Active below before editing.",
+		readonlyNotice: "This task is Completed, Abandoned, or deleted and is read-only. Reopen it to Active below before editing.",
 		derivedFromProject: (title) => `Derived from project "${title}"`,
 	},
 	projectEditor: {
 		heading: "Project Details & Edit",
 		closeAria: "Close Project Editor",
-		readonlyNotice: "This project is Completed, Dropped, or deleted and is read-only. Reopen it below before editing.",
+		readonlyNotice: "This project is Completed, Abandoned, or deleted and is read-only. Reopen it below before editing.",
 		statusLabel: "Status",
 		versionLabel: "Version",
 		titleLabel: "Project title",
 		titleRequired: "Project title cannot be empty.",
 		notesLabel: "Notes",
 		areaLabel: "Area",
-		internalTargetLabel: "Internal target date",
 		saveChanges: "Save Project",
 		saving: "Saving...",
 		savedNotice: "Project changes saved.",
 		transitionsHeading: "Project Lifecycle",
 		reopenProject: "Reopen Project",
 		setActive: "Set Active",
-		hold: "Hold",
+		hold: "Set Inactive",
 		complete: "Complete",
-		drop: "Drop",
+		drop: "Abandon",
 		closingPrompt: (title, status) => `Closing "${title}" → ${status}`,
 		childDisposition: "Child Task Disposition",
 		recurrenceDisposition: "Recurrence Rule Disposition",
 		confirmClose: (status) => `Confirm ${status}`,
+		deleteProject: "Delete Project",
+		confirmDeletePrompt: "Delete this project?",
+		confirmDelete: "Confirm Delete",
 	},
 };
 

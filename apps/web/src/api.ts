@@ -24,6 +24,7 @@ import type {
 	RecurrenceAnchorField,
 	RecurrenceMode,
 	RecurrenceRule,
+	RecurrenceRuleId,
 	RecurrenceUnit,
 	ReviewWindow,
 	SeriesEndAction,
@@ -218,6 +219,23 @@ export interface TransitionProjectPayload {
 	readonly recurrenceDisposition?: ProjectRecurrenceDisposition | undefined;
 }
 
+export interface RestoreTaskPayload {
+	readonly expectedVersion?: number | undefined;
+	readonly restoreToInbox?: boolean | undefined;
+	readonly supersedeOpenSuccessor?: boolean | undefined;
+}
+
+export interface SoftDeleteProjectPayload {
+	readonly expectedVersion?: number | undefined;
+	readonly childDisposition?: ProjectChildDisposition | undefined;
+	readonly recurrenceDisposition?: ProjectRecurrenceDisposition | undefined;
+}
+
+export interface UpdateRecurrencePayload {
+	readonly expectedVersion?: number | undefined;
+	readonly active?: boolean | undefined;
+}
+
 export interface CreateRecurrencePayload {
 	readonly title: string;
 	readonly notes?: string | undefined;
@@ -287,13 +305,26 @@ export interface GtdApiClient {
 		taskId: TaskId,
 		payload?: { readonly expectedVersion?: number | undefined; readonly seriesAction?: SeriesEndAction | undefined },
 	): Promise<TaskMutationResponse>;
+	restoreTask(taskId: TaskId, payload?: RestoreTaskPayload): Promise<TaskMutationResponse>;
 	resolveConflict(originalTaskId: TaskId, payload: ResolveConflictPayload): Promise<{ readonly originalTask: Task; readonly conflictTask: Task }>;
 	addDependency(upstreamTaskId: TaskId, downstreamTaskId: TaskId): Promise<{ readonly dependency: TaskDependency }>;
 	removeDependency(upstreamTaskId: TaskId, downstreamTaskId: TaskId): Promise<{ readonly dependency: TaskDependency }>;
 	createProject(payload: CreateProjectPayload): Promise<{ readonly project: Project }>;
 	updateProject(projectId: ProjectId, payload: UpdateProjectPayload): Promise<{ readonly project: Project }>;
 	transitionProject(projectId: ProjectId, payload: TransitionProjectPayload): Promise<{ readonly project: Project }>;
+	softDeleteProject(
+		projectId: ProjectId,
+		payload?: SoftDeleteProjectPayload,
+	): Promise<{ readonly project: Project }>;
 	createRecurrence(payload: CreateRecurrencePayload): Promise<{ readonly rule: RecurrenceRule; readonly firstTask: Task }>;
+	updateRecurrence(
+		ruleId: RecurrenceRuleId,
+		payload: UpdateRecurrencePayload,
+	): Promise<{ readonly rule: RecurrenceRule }>;
+	softDeleteRecurrence(
+		ruleId: RecurrenceRuleId,
+		expectedVersion?: number,
+	): Promise<{ readonly rule: RecurrenceRule }>;
 	createArea(payload: {
 		readonly id?: string | undefined;
 		readonly name: string;
@@ -394,6 +425,8 @@ export function createGtdApiClient(
 			),
 		softDeleteTask: (taskId, payload) =>
 			request("DELETE", `/tasks/${encodeURIComponent(taskId)}`, payload ?? {}),
+		restoreTask: (taskId, payload) =>
+			request("POST", `/tasks/${encodeURIComponent(taskId)}/restore`, payload ?? {}),
 		resolveConflict: (originalTaskId, payload) =>
 			request("POST", `/tasks/${encodeURIComponent(originalTaskId)}/resolve-conflict`, payload),
 		addDependency: (upstreamTaskId, downstreamTaskId) =>
@@ -405,7 +438,17 @@ export function createGtdApiClient(
 			request("PATCH", `/projects/${encodeURIComponent(projectId)}`, payload),
 		transitionProject: (projectId, payload) =>
 			request("POST", `/projects/${encodeURIComponent(projectId)}/transition`, payload),
+		softDeleteProject: (projectId, payload) =>
+			request("DELETE", `/projects/${encodeURIComponent(projectId)}`, payload ?? {}),
 		createRecurrence: (payload) => request("POST", "/recurrence", payload),
+		updateRecurrence: (ruleId, payload) =>
+			request("PATCH", `/recurrence/${encodeURIComponent(ruleId)}`, payload),
+		softDeleteRecurrence: (ruleId, expectedVersion) =>
+			request(
+				"DELETE",
+				`/recurrence/${encodeURIComponent(ruleId)}`,
+				expectedVersion !== undefined ? { expectedVersion } : {},
+			),
 		createArea: (payload) => request("POST", "/areas", payload),
 		deleteArea: (areaId, expectedVersion) =>
 			request(

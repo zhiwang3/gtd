@@ -3,7 +3,6 @@ import {
 	isOpenLifecycleStatus,
 	type AreaId,
 	type ClockContext,
-	type PlainDate,
 	type Project,
 	type ProjectChildDisposition,
 	type ProjectId,
@@ -12,12 +11,15 @@ import {
 	type RecurrenceRule,
 	type Task,
 } from "@gtd/domain";
-import type { TransitionProjectPayload, UpdateProjectPayload } from "../api.js";
+import type {
+	SoftDeleteProjectPayload,
+	TransitionProjectPayload,
+	UpdateProjectPayload,
+} from "../api.js";
 import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ } from "../areas.js";
 import { useI18n } from "../i18n.js";
 import { deadlineToDraft, parseDeadlineDraft, type DeadlineDraft } from "../validation.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
-import { DatePicker } from "./DatePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 
 export interface ProjectEditorProps {
@@ -33,6 +35,10 @@ export interface ProjectEditorProps {
 	readonly onTransitionProject: (
 		projectId: ProjectId,
 		payload: TransitionProjectPayload,
+	) => Promise<void>;
+	readonly onSoftDeleteProject: (
+		projectId: ProjectId,
+		payload?: SoftDeleteProjectPayload,
 	) => Promise<void>;
 }
 
@@ -50,13 +56,13 @@ export function ProjectEditor({
 	onClose,
 	onUpdateProject,
 	onTransitionProject,
+	onSoftDeleteProject,
 }: ProjectEditorProps) {
 	const { t } = useI18n();
 
 	const [title, setTitle] = useState("");
 	const [notes, setNotes] = useState("");
 	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
-	const [internalTargetDate, setInternalTargetDate] = useState<PlainDate | "">("");
 	const [deadline, setDeadline] = useState<DeadlineDraft>(() =>
 		deadlineToDraft(null, DEFAULT_BEIJING_TZ),
 	);
@@ -64,6 +70,10 @@ export function ProjectEditor({
 	const [pendingClosure, setPendingClosure] = useState<PendingClosure | null>(null);
 	const [childDisp, setChildDisp] = useState<ProjectChildDisposition>("complete_remaining");
 	const [recDisp, setRecDisp] = useState<ProjectRecurrenceDisposition>("end_series");
+
+	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [delChildDisp, setDelChildDisp] = useState<ProjectChildDisposition>("drop_remaining");
+	const [delRecDisp, setDelRecDisp] = useState<ProjectRecurrenceDisposition>("end_series");
 
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -81,9 +91,11 @@ export function ProjectEditor({
 		setTitle(project.title);
 		setNotes(project.notes);
 		setAreaId(project.areaId ?? DEFAULT_AREA_ID);
-		setInternalTargetDate(project.internalTargetDate ?? "");
 		setDeadline(deadlineToDraft(project.hardDeadline, DEFAULT_BEIJING_TZ));
 		setPendingClosure(null);
+		setConfirmDelete(false);
+		setDelChildDisp("drop_remaining");
+		setDelRecDisp("end_series");
 		setError(null);
 		if (prevProjectIdRef.current !== projectId) {
 			setSavedMessage(null);
@@ -148,7 +160,6 @@ export function ProjectEditor({
 				title: trimmedTitle,
 				notes,
 				areaId,
-				internalTargetDate: internalTargetDate === "" ? null : internalTargetDate,
 				hardDeadline: dlRes.value,
 			});
 			setSavedMessage(t.projectEditor.savedNotice);
@@ -163,6 +174,7 @@ export function ProjectEditor({
 		if (project === null) return;
 		setError(null);
 		setSavedMessage(null);
+		setConfirmDelete(false);
 
 		if (targetStatus === "Completed" || targetStatus === "Dropped") {
 			const hasOpenChildren = openChildrenCount > 0;
@@ -211,6 +223,30 @@ export function ProjectEditor({
 			setBusy(false);
 		}
 	}
+
+	async function handleDeleteProject(): Promise<void> {
+		if (project === null) return;
+		setError(null);
+		setSavedMessage(null);
+		setBusy(true);
+		try {
+			const needsDisposition =
+				project.status !== "Completed" && project.status !== "Dropped";
+			await onSoftDeleteProject(project.id, {
+				expectedVersion: project.version,
+				...(needsDisposition && openChildrenCount > 0 ? { childDisposition: delChildDisp } : {}),
+				...(needsDisposition && activeRulesCount > 0 ? { recurrenceDisposition: delRecDisp } : {}),
+			});
+			onClose();
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Failed to delete project.");
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	const needsDeleteDisposition =
+		!isClosed && (openChildrenCount > 0 || activeRulesCount > 0);
 
 	return (
 		<div className="modal-backdrop" role="presentation" onClick={onClose}>
@@ -315,20 +351,6 @@ export function ProjectEditor({
 						/>
 					</div>
 
-					<div>
-						<label htmlFor="pe-target" className="field-label">
-							{t.projectEditor.internalTargetLabel}
-						</label>
-						<DatePicker
-							id="pe-target"
-							value={internalTargetDate}
-							referenceDate={clock.localDate}
-							ariaLabel={t.projectEditor.internalTargetLabel}
-							disabled={isClosed || busy}
-							onChange={setInternalTargetDate}
-						/>
-					</div>
-
 					<div className="span-2">
 						<DeadlineEditor
 							idPrefix="pe-dl"
@@ -352,123 +374,205 @@ export function ProjectEditor({
 				</form>
 
 				{project.deletedAt === null ? (
-					<div className="inline-editor stack-md" data-testid="project-editor-transitions">
-						<h3>{t.projectEditor.transitionsHeading}</h3>
-						<div className="btn-row">
-							{project.status === "Completed" || project.status === "Dropped" ? (
-								<button
-									type="button"
-									className="btn btn-primary btn-sm"
-									disabled={busy}
-									data-testid="project-editor-reopen"
-									onClick={() => void initiateTransition("Active")}
-								>
-									{t.projectEditor.reopenProject}
-								</button>
-							) : (
-								<>
-									{project.status === "OnHold" ? (
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											disabled={busy}
-											onClick={() => void initiateTransition("Active")}
-										>
-											{t.projectEditor.setActive}
-										</button>
-									) : null}
-									{project.status === "Active" ? (
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											disabled={busy}
-											onClick={() => void initiateTransition("OnHold")}
-										>
-											{t.projectEditor.hold}
-										</button>
-									) : null}
+					<>
+						<div className="inline-editor stack-md" data-testid="project-editor-transitions">
+							<h3>{t.projectEditor.transitionsHeading}</h3>
+							<div className="btn-row">
+								{project.status === "Completed" || project.status === "Dropped" ? (
 									<button
 										type="button"
 										className="btn btn-primary btn-sm"
 										disabled={busy}
-										data-testid="project-editor-complete"
-										onClick={() => void initiateTransition("Completed")}
+										data-testid="project-editor-reopen"
+										onClick={() => void initiateTransition("Active")}
 									>
-										{t.projectEditor.complete}
+										{t.projectEditor.reopenProject}
 									</button>
+								) : (
+									<>
+										{project.status === "OnHold" ? (
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm"
+												disabled={busy}
+												onClick={() => void initiateTransition("Active")}
+											>
+												{t.projectEditor.setActive}
+											</button>
+										) : null}
+										{project.status === "Active" ? (
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm"
+												disabled={busy}
+												onClick={() => void initiateTransition("OnHold")}
+											>
+												{t.projectEditor.hold}
+											</button>
+										) : null}
+										<button
+											type="button"
+											className="btn btn-primary btn-sm"
+											disabled={busy}
+											data-testid="project-editor-complete"
+											onClick={() => void initiateTransition("Completed")}
+										>
+											{t.projectEditor.complete}
+										</button>
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm text-danger"
+											disabled={busy}
+											data-testid="project-editor-drop"
+											onClick={() => void initiateTransition("Dropped")}
+										>
+											{t.projectEditor.drop}
+										</button>
+									</>
+								)}
+							</div>
+
+							{pendingClosure !== null ? (
+								<form
+									onSubmit={(e) => void confirmClosure(e)}
+									className="batch-box"
+									data-testid="project-editor-closure-prompt"
+								>
+									<strong>
+										{t.projectEditor.closingPrompt(
+											project.title,
+											t.projectStatus[pendingClosure.targetStatus],
+										)}
+									</strong>
+									<div className="detail-grid">
+										{pendingClosure.hasOpenChildren ? (
+											<div>
+												<label htmlFor="pe-child-disp" className="field-label">
+													{t.projectEditor.childDisposition}
+												</label>
+												<select
+													id="pe-child-disp"
+													value={childDisp}
+													onChange={(e) => setChildDisp(e.target.value as ProjectChildDisposition)}
+												>
+													<option value="complete_remaining">{t.childDisposition.complete_remaining}</option>
+													<option value="drop_remaining">{t.childDisposition.drop_remaining}</option>
+													<option value="detach">{t.childDisposition.detach}</option>
+												</select>
+											</div>
+										) : null}
+										{pendingClosure.hasActiveRules ? (
+											<div>
+												<label htmlFor="pe-rec-disp" className="field-label">
+													{t.projectEditor.recurrenceDisposition}
+												</label>
+												<select
+													id="pe-rec-disp"
+													value={recDisp}
+													onChange={(e) => setRecDisp(e.target.value as ProjectRecurrenceDisposition)}
+												>
+													<option value="end_series">{t.recurrenceDisposition.end_series}</option>
+													<option value="detach">{t.recurrenceDisposition.detach}</option>
+												</select>
+											</div>
+										) : null}
+									</div>
+									<div className="btn-row">
+										<button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+											{t.projectEditor.confirmClose(t.projectStatus[pendingClosure.targetStatus])}
+										</button>
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm"
+											onClick={() => setPendingClosure(null)}
+										>
+											{t.common.cancel}
+										</button>
+									</div>
+								</form>
+							) : null}
+						</div>
+
+						{/* Soft Delete Project */}
+						<div className="stack-md" data-testid="project-editor-delete-zone">
+							{!confirmDelete ? (
+								<div className="btn-row">
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm text-danger"
 										disabled={busy}
-										data-testid="project-editor-drop"
-										onClick={() => void initiateTransition("Dropped")}
+										data-testid="project-editor-delete"
+										onClick={() => {
+											setPendingClosure(null);
+											setDelChildDisp("drop_remaining");
+											setDelRecDisp("end_series");
+											setConfirmDelete(true);
+										}}
 									>
-										{t.projectEditor.drop}
+										{t.projectEditor.deleteProject}
 									</button>
-								</>
+								</div>
+							) : (
+								<div className="batch-box" data-testid="project-editor-delete-prompt">
+									<strong className="text-danger">{t.projectEditor.confirmDeletePrompt}</strong>
+									{needsDeleteDisposition ? (
+										<div className="detail-grid">
+											{openChildrenCount > 0 ? (
+												<div>
+													<label htmlFor="pe-del-child-disp" className="field-label">
+														{t.projectEditor.childDisposition}
+													</label>
+													<select
+														id="pe-del-child-disp"
+														value={delChildDisp}
+														onChange={(e) => setDelChildDisp(e.target.value as ProjectChildDisposition)}
+													>
+														<option value="complete_remaining">{t.childDisposition.complete_remaining}</option>
+														<option value="drop_remaining">{t.childDisposition.drop_remaining}</option>
+														<option value="detach">{t.childDisposition.detach}</option>
+													</select>
+												</div>
+											) : null}
+											{activeRulesCount > 0 ? (
+												<div>
+													<label htmlFor="pe-del-rec-disp" className="field-label">
+														{t.projectEditor.recurrenceDisposition}
+													</label>
+													<select
+														id="pe-del-rec-disp"
+														value={delRecDisp}
+														onChange={(e) => setDelRecDisp(e.target.value as ProjectRecurrenceDisposition)}
+													>
+														<option value="end_series">{t.recurrenceDisposition.end_series}</option>
+														<option value="detach">{t.recurrenceDisposition.detach}</option>
+													</select>
+												</div>
+											) : null}
+										</div>
+									) : null}
+									<div className="btn-row">
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm text-danger"
+											disabled={busy}
+											data-testid="project-editor-confirm-delete"
+											onClick={() => void handleDeleteProject()}
+										>
+											{t.projectEditor.confirmDelete}
+										</button>
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm"
+											disabled={busy}
+											onClick={() => setConfirmDelete(false)}
+										>
+											{t.common.cancel}
+										</button>
+									</div>
+								</div>
 							)}
 						</div>
-
-						{pendingClosure !== null ? (
-							<form
-								onSubmit={(e) => void confirmClosure(e)}
-								className="batch-box"
-								data-testid="project-editor-closure-prompt"
-							>
-								<strong>
-									{t.projectEditor.closingPrompt(
-										project.title,
-										t.projectStatus[pendingClosure.targetStatus],
-									)}
-								</strong>
-								<div className="detail-grid">
-									{pendingClosure.hasOpenChildren ? (
-										<div>
-											<label htmlFor="pe-child-disp" className="field-label">
-												{t.projectEditor.childDisposition}
-											</label>
-											<select
-												id="pe-child-disp"
-												value={childDisp}
-												onChange={(e) => setChildDisp(e.target.value as ProjectChildDisposition)}
-											>
-												<option value="complete_remaining">{t.childDisposition.complete_remaining}</option>
-												<option value="drop_remaining">{t.childDisposition.drop_remaining}</option>
-												<option value="detach">{t.childDisposition.detach}</option>
-											</select>
-										</div>
-									) : null}
-									{pendingClosure.hasActiveRules ? (
-										<div>
-											<label htmlFor="pe-rec-disp" className="field-label">
-												{t.projectEditor.recurrenceDisposition}
-											</label>
-											<select
-												id="pe-rec-disp"
-												value={recDisp}
-												onChange={(e) => setRecDisp(e.target.value as ProjectRecurrenceDisposition)}
-											>
-												<option value="end_series">{t.recurrenceDisposition.end_series}</option>
-												<option value="detach">{t.recurrenceDisposition.detach}</option>
-											</select>
-										</div>
-									) : null}
-								</div>
-								<div className="btn-row">
-									<button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-										{t.projectEditor.confirmClose(t.projectStatus[pendingClosure.targetStatus])}
-									</button>
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm"
-										onClick={() => setPendingClosure(null)}
-									>
-										{t.common.cancel}
-									</button>
-								</div>
-							</form>
-						) : null}
-					</div>
+					</>
 				) : null}
 			</div>
 		</div>

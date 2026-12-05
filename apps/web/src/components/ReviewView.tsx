@@ -9,7 +9,6 @@ import type {
 	ProjectId,
 	ReviewWindow,
 	Task,
-	TaskDependency,
 	TaskId,
 } from "@gtd/domain";
 import type { ResolveConflictPayload, TransitionTaskPayload } from "../api.js";
@@ -33,13 +32,11 @@ export interface ReviewViewProps {
 	readonly tasks: readonly Task[];
 	readonly projects: readonly Project[];
 	readonly areas: readonly Area[];
-	readonly dependencies: readonly TaskDependency[];
 	readonly clock: ClockContext;
 	readonly onSwitchTab: (tab: WorkspaceTab) => void;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
 	readonly onReviewSomeday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
 	readonly onResolveConflict: (originalTaskId: TaskId, payload: ResolveConflictPayload) => Promise<void>;
-	readonly onRemoveDependency: (upstreamTaskId: TaskId, downstreamTaskId: TaskId) => Promise<void>;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
 	readonly onOpenProject: (projectId: ProjectId) => void;
@@ -62,15 +59,12 @@ interface MergeDraft {
 export function ReviewView({
 	review,
 	tasks,
-	projects,
 	areas,
-	dependencies,
 	clock,
 	onSwitchTab,
 	onTransitionTask,
 	onReviewSomeday,
 	onResolveConflict,
-	onRemoveDependency,
 	onTogglePriority,
 	onOpenTask,
 	onOpenProject,
@@ -81,23 +75,7 @@ export function ReviewView({
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 
 	const taskById = useMemo(() => new Map(tasks.map((tItem) => [tItem.id, tItem])), [tasks]);
-	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 	const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
-
-	const upstreamsByTaskId = useMemo(() => {
-		const map = new Map<TaskId, Task[]>();
-		for (const dep of dependencies) {
-			const up = taskById.get(dep.upstreamTaskId);
-			if (up === undefined) continue;
-			let list = map.get(dep.downstreamTaskId);
-			if (list === undefined) {
-				list = [];
-				map.set(dep.downstreamTaskId, list);
-			}
-			list.push(up);
-		}
-		return map;
-	}, [dependencies, taskById]);
 
 	async function runBusy(key: string, fn: () => Promise<void>): Promise<void> {
 		setActionError(null);
@@ -197,18 +175,8 @@ export function ReviewView({
 						<strong>{review.waitingOnlyProjects.length}</strong>
 					</div>
 					<div className="stat-box">
-						<span>{t.review.stats.dependencyBroken}</span>
-						<strong>{review.dependencyBrokenTasks.length}</strong>
-					</div>
-					<div className="stat-box">
-						<span>{t.review.stats.blockedBySomeday}</span>
-						<strong>{review.blockedBySomedayTasks.length}</strong>
-					</div>
-					<div className="stat-box">
 						<span>{t.review.stats.aging}</span>
-						<strong>
-							{review.agingInProgressTasks.length} / {review.agingWaitingTasks.length}
-						</strong>
+						<strong>{review.agingWaitingTasks.length}</strong>
 					</div>
 					<div className="stat-box">
 						<span>{t.review.stats.dueSomeday}</span>
@@ -614,308 +582,83 @@ export function ReviewView({
 				</div>
 			</div>
 
-			{/* DependencyBroken & BlockedBySomeday */}
-			<div className="two-col-grid">
-				<div className="panel" data-testid="review-dependency-broken-section">
-					<div className="panel-header">
-						<h3>{t.review.brokenHeading(review.dependencyBrokenTasks.length)}</h3>
-					</div>
-					<PaginatedList
-						items={review.dependencyBrokenTasks}
-						emptyText={t.review.brokenEmpty}
-						getKey={(tItem) => tItem.id}
-						renderItem={(task) => {
-							const upstreams = upstreamsByTaskId.get(task.id) ?? [];
-							const brokenUpstreams = upstreams.filter(
-								(u) =>
-									u.deletedAt !== null ||
-									u.lifecycle.status === "Dropped" ||
-									u.lifecycle.status === "Skipped",
-							);
-							const proj = task.projectId !== null ? projectById.get(task.projectId) : undefined;
-							return (
-								<div
-									className="task-card task-card-clickable"
-									role="button"
-									tabIndex={0}
-									data-testid={`broken-task-${task.id}`}
-									onClick={() => onOpenTask(task.id)}
-									onKeyDown={(e) => {
-										if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-											e.preventDefault();
-											onOpenTask(task.id);
-										}
-									}}
-								>
-									<div className="task-row">
-										<div className="task-title-block">
-											<div className="task-title-line">
-												<span className="task-title">{task.title}</span>
-												<span className="badge badge-danger">{t.availability.DependencyBroken}</span>
-												{proj !== undefined ? <span className="badge badge-neutral">{proj.title}</span> : null}
-											</div>
-											<div className="task-meta-line">
-												{brokenUpstreams.map((up) => (
-													<span key={up.id}>
-														{t.review.upstreamStatus(
-															up.title,
-															up.deletedAt !== null
-																? t.review.deletedStatus
-																: t.taskStatus[up.lifecycle.status],
-														)}
-													</span>
-												))}
-											</div>
-										</div>
-										<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-											{brokenUpstreams.map((up) => (
-												<button
-													key={up.id}
-													type="button"
-													className="btn btn-ghost btn-sm"
-													onClick={() =>
-														void runBusy(`unlink-${up.id}-${task.id}`, () =>
-															onRemoveDependency(up.id, task.id),
-														)
-													}
-												>
-													{t.review.unlink(up.title)}
-												</button>
-											))}
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm text-danger"
-												onClick={() =>
-													void runBusy(`drop-${task.id}`, () =>
-														onTransitionTask(task.id, {
-															targetStatus: "Dropped",
-															expectedVersion: task.version,
-															dropReason: "cancelled",
-														}),
-													)
-												}
-											>
-												{t.review.dropBtn}
-											</button>
-											<PriorityStarButton task={task} onTogglePriority={onTogglePriority} />
-										</div>
-									</div>
-								</div>
-							);
-						}}
-					/>
+			{/* Aging Waiting */}
+			<div className="panel" data-testid="review-aging-waiting-section">
+				<div className="panel-header">
+					<h3>{t.review.agingWaitingHeading(review.agingWaitingTasks.length)}</h3>
 				</div>
-
-				<div className="panel" data-testid="review-blocked-someday-section">
-					<div className="panel-header">
-						<h3>{t.review.blockedSomedayHeading(review.blockedBySomedayTasks.length)}</h3>
-					</div>
-					<PaginatedList
-						items={review.blockedBySomedayTasks}
-						emptyText={t.review.blockedSomedayEmpty}
-						getKey={(tItem) => tItem.id}
-						renderItem={(task) => {
-							const somedayUps = (upstreamsByTaskId.get(task.id) ?? []).filter(
-								(u) => u.deletedAt === null && u.lifecycle.status === "Someday",
-							);
-							return (
-								<div
-									className="task-card task-card-clickable"
-									role="button"
-									tabIndex={0}
-									data-testid={`blocked-someday-${task.id}`}
-									onClick={() => onOpenTask(task.id)}
-									onKeyDown={(e) => {
-										if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-											e.preventDefault();
-											onOpenTask(task.id);
-										}
-									}}
-								>
-									<div className="task-row">
-										<div className="task-title-block">
-											<div className="task-title-line">
-												<span className="task-title">{task.title}</span>
-												<span className="badge badge-warn">{t.review.stats.blockedBySomeday}</span>
-											</div>
-											<div className="task-meta-line">
-												{somedayUps.map((u) => (
-													<span key={u.id}>{t.review.parkedUpstream(u.title)}</span>
-												))}
-											</div>
-										</div>
-										<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-											{somedayUps.map((up) => (
-												<button
-													key={up.id}
-													type="button"
-													className="btn btn-primary btn-sm"
-													onClick={() =>
-														void runBusy(`act-${up.id}`, () =>
-															onTransitionTask(up.id, {
-																targetStatus: "Active",
-																expectedVersion: up.version,
-															}),
-														)
-													}
-												>
-													{t.review.activate(up.title)}
-												</button>
-											))}
-											<PriorityStarButton task={task} onTogglePriority={onTogglePriority} />
-										</div>
+				<PaginatedList
+					items={review.agingWaitingTasks}
+					emptyText={t.review.agingWaitingEmpty}
+					getKey={(entry) => entry.task.id}
+					renderItem={(entry) => (
+						<div
+							className="task-card task-card-clickable"
+							role="button"
+							tabIndex={0}
+							data-testid={`aging-waiting-${entry.task.id}`}
+							onClick={() => onOpenTask(entry.task.id)}
+							onKeyDown={(e) => {
+								if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+									e.preventDefault();
+									onOpenTask(entry.task.id);
+								}
+							}}
+						>
+							<div className="task-row">
+								<div className="task-title-block">
+									<div className="task-title-line">
+										<span className="task-title">{entry.task.title}</span>
+										<span className="badge badge-warn">
+											{t.review.ageWithLimit(entry.ageDays, entry.thresholdDays)}
+										</span>
 									</div>
-								</div>
-							);
-						}}
-					/>
-				</div>
-			</div>
-
-			{/* Aging InProgress & Aging Waiting */}
-			<div className="two-col-grid">
-				<div className="panel" data-testid="review-aging-inprogress-section">
-					<div className="panel-header">
-						<h3>{t.review.agingInProgressHeading(review.agingInProgressTasks.length)}</h3>
-					</div>
-					<PaginatedList
-						items={review.agingInProgressTasks}
-						emptyText={t.review.agingInProgressEmpty}
-						getKey={(entry) => entry.task.id}
-						renderItem={(entry) => (
-							<div
-								className="task-card task-card-clickable"
-								role="button"
-								tabIndex={0}
-								onClick={() => onOpenTask(entry.task.id)}
-								onKeyDown={(e) => {
-									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-										e.preventDefault();
-										onOpenTask(entry.task.id);
-									}
-								}}
-							>
-								<div className="task-row">
-									<div className="task-title-block">
-										<div className="task-title-line">
-											<span className="task-title">{entry.task.title}</span>
-											<span className="badge badge-warn">
-												{t.review.ageWithLimit(entry.ageDays, entry.thresholdDays)}
+									{entry.task.lifecycle.status === "Waiting" &&
+									entry.task.lifecycle.followUpAt !== null ? (
+										<div className="task-meta-line">
+											<span>
+												{t.today.followUpLabel}:{" "}
+												{formatDateTime(entry.task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
 											</span>
 										</div>
-									</div>
-									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											onClick={() =>
-												void runBusy(`pause-${entry.task.id}`, () =>
-													onTransitionTask(entry.task.id, {
-														targetStatus: "Active",
-														expectedVersion: entry.task.version,
-													}),
-												)
-											}
-										>
-											{t.review.pause}
-										</button>
-										<button
-											type="button"
-											className="btn btn-primary btn-sm"
-											onClick={() =>
-												void runBusy(`done-${entry.task.id}`, () =>
-													onTransitionTask(entry.task.id, {
-														targetStatus: "Done",
-														expectedVersion: entry.task.version,
-													}),
-												)
-											}
-										>
-											{t.review.done}
-										</button>
-										<PriorityStarButton task={entry.task} onTogglePriority={onTogglePriority} />
-									</div>
+									) : null}
+								</div>
+								<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+									<button
+										type="button"
+										className="btn btn-ghost btn-sm"
+										data-testid={`review-activate-${entry.task.id}`}
+										onClick={() =>
+											void runBusy(`act-${entry.task.id}`, () =>
+												onTransitionTask(entry.task.id, {
+													targetStatus: "Active",
+													expectedVersion: entry.task.version,
+												}),
+											)
+										}
+									>
+										{t.review.activateBtn}
+									</button>
+									<button
+										type="button"
+										className="btn btn-primary btn-sm"
+										onClick={() =>
+											void runBusy(`done-${entry.task.id}`, () =>
+												onTransitionTask(entry.task.id, {
+													targetStatus: "Done",
+													expectedVersion: entry.task.version,
+												}),
+											)
+										}
+									>
+										{t.review.done}
+									</button>
+									<PriorityStarButton task={entry.task} onTogglePriority={onTogglePriority} />
 								</div>
 							</div>
-						)}
-					/>
-				</div>
-
-				<div className="panel" data-testid="review-aging-waiting-section">
-					<div className="panel-header">
-						<h3>{t.review.agingWaitingHeading(review.agingWaitingTasks.length)}</h3>
-					</div>
-					<PaginatedList
-						items={review.agingWaitingTasks}
-						emptyText={t.review.agingWaitingEmpty}
-						getKey={(entry) => entry.task.id}
-						renderItem={(entry) => (
-							<div
-								className="task-card task-card-clickable"
-								role="button"
-								tabIndex={0}
-								onClick={() => onOpenTask(entry.task.id)}
-								onKeyDown={(e) => {
-									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-										e.preventDefault();
-										onOpenTask(entry.task.id);
-									}
-								}}
-							>
-								<div className="task-row">
-									<div className="task-title-block">
-										<div className="task-title-line">
-											<span className="task-title">{entry.task.title}</span>
-											<span className="badge badge-warn">
-												{t.review.ageWithLimit(entry.ageDays, entry.thresholdDays)}
-											</span>
-										</div>
-										{entry.task.lifecycle.status === "Waiting" &&
-										entry.task.lifecycle.followUpAt !== null ? (
-											<div className="task-meta-line">
-												<span>
-													{t.today.followUpLabel}:{" "}
-													{formatDateTime(entry.task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
-												</span>
-											</div>
-										) : null}
-									</div>
-									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											onClick={() =>
-												void runBusy(`act-${entry.task.id}`, () =>
-													onTransitionTask(entry.task.id, {
-														targetStatus: "Active",
-														expectedVersion: entry.task.version,
-													}),
-												)
-											}
-										>
-											{t.review.activateBtn}
-										</button>
-										<button
-											type="button"
-											className="btn btn-primary btn-sm"
-											onClick={() =>
-												void runBusy(`done-${entry.task.id}`, () =>
-													onTransitionTask(entry.task.id, {
-														targetStatus: "Done",
-														expectedVersion: entry.task.version,
-													}),
-												)
-											}
-										>
-											{t.review.done}
-										</button>
-										<PriorityStarButton task={entry.task} onTogglePriority={onTogglePriority} />
-									</div>
-								</div>
-							</div>
-						)}
-					/>
-				</div>
+						</div>
+					)}
+				/>
 			</div>
 
 			{/* Due Someday */}

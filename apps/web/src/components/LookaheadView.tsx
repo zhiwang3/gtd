@@ -112,11 +112,8 @@ export function LookaheadView({
 										<div className="task-meta-line">
 											<span>{formatProjectBuffer(buffer, lang)}</span>
 											<span>
-												{t.lookahead.targetVsAnchor}{" "}
-												{proj?.internalTargetDate != null
-													? formatLocalDate(proj.internalTargetDate, lang)
-													: "—"}{" "}
-												/ {formatLocalDate(buffer.anchorDeadlineDate, lang)}
+												{t.lookahead.hardDeadlineAnchorLabel}{" "}
+												{formatLocalDate(buffer.anchorDeadlineDate, lang)}
 											</span>
 										</div>
 									</div>

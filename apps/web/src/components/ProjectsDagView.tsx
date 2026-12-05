@@ -5,22 +5,23 @@ import {
 	type Area,
 	type AreaId,
 	type ClockContext,
-	type DropReason,
 	type PlainDate,
 	type Project,
 	type ProjectId,
 	type RecurrenceAnchorField,
 	type RecurrenceMode,
+	type RecurrenceRule,
+	type RecurrenceRuleId,
 	type RecurrenceUnit,
 	type SeriesEndAction,
 	type Task,
-	type TaskDependency,
 	type TaskId,
 } from "@gtd/domain";
 import type {
 	CreateProjectPayload,
 	CreateRecurrencePayload,
 	TransitionTaskPayload,
+	UpdateRecurrencePayload,
 } from "../api.js";
 import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ, getAreaLabel } from "../areas.js";
 import {
@@ -40,19 +41,27 @@ import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
 
+const EMPTY_UPSTREAMS: readonly Task[] = [];
+
 export interface ProjectsDagViewProps {
 	readonly projects: readonly Project[];
 	readonly areas: readonly Area[];
 	readonly tasks: readonly Task[];
-	readonly dependencies: readonly TaskDependency[];
+	readonly recurrenceRules: readonly RecurrenceRule[];
 	readonly clock: ClockContext;
 	readonly defaultAlertLevel?: AlertLevel | undefined;
 	readonly onCreateProject: (payload: CreateProjectPayload) => Promise<void>;
 	readonly onCreateProjectTask: (projectId: ProjectId, title: string) => Promise<void>;
 	readonly onCreateRecurrence: (payload: CreateRecurrencePayload) => Promise<void>;
+	readonly onUpdateRecurrence: (
+		ruleId: RecurrenceRuleId,
+		payload: UpdateRecurrencePayload,
+	) => Promise<void>;
+	readonly onSoftDeleteRecurrence: (
+		ruleId: RecurrenceRuleId,
+		expectedVersion?: number,
+	) => Promise<void>;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
-	readonly onAddDependency: (upstreamTaskId: TaskId, downstreamTaskId: TaskId) => Promise<void>;
-	readonly onRemoveDependency: (upstreamTaskId: TaskId, downstreamTaskId: TaskId) => Promise<void>;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
 	readonly onOpenProject: (projectId: ProjectId) => void;
@@ -62,15 +71,15 @@ export function ProjectsDagView({
 	projects,
 	areas,
 	tasks,
-	dependencies,
+	recurrenceRules,
 	clock,
 	defaultAlertLevel = "Silent",
 	onCreateProject,
 	onCreateProjectTask,
 	onCreateRecurrence,
+	onUpdateRecurrence,
+	onSoftDeleteRecurrence,
 	onTransitionTask,
-	onAddDependency,
-	onRemoveDependency,
 	onTogglePriority,
 	onOpenTask,
 	onOpenProject,
@@ -82,7 +91,6 @@ export function ProjectsDagView({
 	const [projNotes, setProjNotes] = useState("");
 	const [projAreaId, setProjAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
 	const [projStatus, setProjStatus] = useState<"Active" | "OnHold">("Active");
-	const [projInternalTarget, setProjInternalTarget] = useState<PlainDate | "">("");
 	const [projDeadline, setProjDeadline] = useState<DeadlineDraft>(() =>
 		createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ),
 	);
@@ -108,18 +116,16 @@ export function ProjectsDagView({
 	const [recError, setRecError] = useState<string | null>(null);
 	const [recSubmitting, setRecSubmitting] = useState(false);
 
-	// Dependency DAG builder
-	const [upstreamId, setUpstreamId] = useState("");
-	const [downstreamId, setDownstreamId] = useState("");
-	const [dagError, setDagError] = useState<string | null>(null);
-	const [dagSubmitting, setDagSubmitting] = useState(false);
+	// Recurrence Rules management state
+	const [recListError, setRecListError] = useState<string | null>(null);
+	const [busyRuleId, setBusyRuleId] = useState<RecurrenceRuleId | null>(null);
+	const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<RecurrenceRuleId | null>(null);
 
 	// Task Explorer filters & drop prompt
 	const [taskProjectFilter, setTaskProjectFilter] = useState("__all__");
 	const [taskSearch, setTaskSearch] = useState("");
 	const [taskError, setTaskError] = useState<string | null>(null);
 	const [dropTarget, setDropTarget] = useState<Task | null>(null);
-	const [dropReason, setDropReason] = useState<DropReason>("cancelled");
 	const [dropSeriesAction, setDropSeriesAction] = useState<SeriesEndAction>("advance_next");
 
 	const liveAreas = useMemo(
@@ -134,9 +140,12 @@ export function ProjectsDagView({
 		() => tasks.filter((tItem) => tItem.deletedAt === null && tItem.conflictOf === null),
 		[tasks],
 	);
+	const liveRules = useMemo(
+		() => recurrenceRules.filter((r) => r.deletedAt === null && r.conflictOf === null),
+		[recurrenceRules],
+	);
 	const areaById = useMemo(() => new Map(liveAreas.map((a) => [a.id, a])), [liveAreas]);
 	const projectById = useMemo(() => new Map(liveProjects.map((p) => [p.id, p])), [liveProjects]);
-	const taskById = useMemo(() => new Map(liveTasks.map((tItem) => [tItem.id, tItem])), [liveTasks]);
 
 	const selectedProject = useMemo(() => {
 		if (selectedProjectId !== null) {
@@ -154,31 +163,6 @@ export function ProjectsDagView({
 	const isSelectedProjectClosed =
 		selectedProject !== null &&
 		(selectedProject.status === "Completed" || selectedProject.status === "Dropped");
-
-	const upstreamsByTaskId = useMemo(() => {
-		const map = new Map<TaskId, Task[]>();
-		for (const dep of dependencies) {
-			const up = taskById.get(dep.upstreamTaskId);
-			if (up === undefined) continue;
-			let list = map.get(dep.downstreamTaskId);
-			if (list === undefined) {
-				list = [];
-				map.set(dep.downstreamTaskId, list);
-			}
-			list.push(up);
-		}
-		return map;
-	}, [dependencies, taskById]);
-
-	const openProjectTasksForDag = useMemo(
-		() =>
-			liveTasks.filter((tItem) => {
-				if (tItem.projectId === null) return true;
-				const p = projectById.get(tItem.projectId);
-				return p === undefined || (p.status !== "Completed" && p.status !== "Dropped");
-			}),
-		[liveTasks, projectById],
-	);
 
 	const filteredTasks = useMemo(() => {
 		const needle = taskSearch.trim().toLowerCase();
@@ -219,13 +203,11 @@ export function ProjectsDagView({
 				...(projNotes.trim().length > 0 ? { notes: projNotes.trim() } : {}),
 				status: projStatus,
 				areaId: projAreaId,
-				internalTargetDate: projInternalTarget === "" ? null : projInternalTarget,
 				hardDeadline: dlRes.value,
 			});
 			setProjTitle("");
 			setProjNotes("");
 			setProjAreaId(DEFAULT_AREA_ID);
-			setProjInternalTarget("");
 			setProjDeadline(createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ));
 		} catch (err) {
 			setProjError(err instanceof Error ? err.message : "Failed to create project.");
@@ -292,22 +274,31 @@ export function ProjectsDagView({
 		}
 	}
 
-	async function handleAddDependency(e: FormEvent): Promise<void> {
-		e.preventDefault();
-		if (!upstreamId || !downstreamId) {
-			setDagError(t.projects.selectBothError);
-			return;
-		}
-		setDagError(null);
-		setDagSubmitting(true);
+	async function handleToggleRuleActive(rule: RecurrenceRule): Promise<void> {
+		setRecListError(null);
+		setBusyRuleId(rule.id);
 		try {
-			await onAddDependency(upstreamId as TaskId, downstreamId as TaskId);
-			setUpstreamId("");
-			setDownstreamId("");
+			await onUpdateRecurrence(rule.id, {
+				expectedVersion: rule.version,
+				active: !rule.active,
+			});
 		} catch (err) {
-			setDagError(err instanceof Error ? err.message : "Failed to add dependency.");
+			setRecListError(err instanceof Error ? err.message : "Failed to update recurrence rule.");
 		} finally {
-			setDagSubmitting(false);
+			setBusyRuleId(null);
+		}
+	}
+
+	async function handleDeleteRule(rule: RecurrenceRule): Promise<void> {
+		setRecListError(null);
+		setBusyRuleId(rule.id);
+		try {
+			await onSoftDeleteRecurrence(rule.id, rule.version);
+			setConfirmDeleteRuleId(null);
+		} catch (err) {
+			setRecListError(err instanceof Error ? err.message : "Failed to delete recurrence rule.");
+		} finally {
+			setBusyRuleId(null);
 		}
 	}
 
@@ -326,16 +317,10 @@ export function ProjectsDagView({
 		await handleTaskTransition(dropTarget, {
 			targetStatus: "Dropped",
 			expectedVersion: dropTarget.version,
-			dropReason,
+			dropReason: "cancelled",
 			...(dropTarget.recurrenceRuleId !== null ? { seriesAction: dropSeriesAction } : {}),
 		});
 		setDropTarget(null);
-	}
-
-	function isTaskProjectClosed(task: Task): boolean {
-		if (task.projectId === null) return false;
-		const p = projectById.get(task.projectId);
-		return p !== undefined && (p.status === "Completed" || p.status === "Dropped");
 	}
 
 	return (
@@ -383,32 +368,18 @@ export function ProjectsDagView({
 							/>
 						</div>
 
-						<div className="detail-grid">
-							<div>
-								<label htmlFor="proj-status" className="field-label">
-									{t.projects.initialStatus}
-								</label>
-								<select
-									id="proj-status"
-									value={projStatus}
-									onChange={(e) => setProjStatus(e.target.value as "Active" | "OnHold")}
-								>
-									<option value="Active">{t.projectStatus.Active}</option>
-									<option value="OnHold">{t.projectStatus.OnHold}</option>
-								</select>
-							</div>
-							<div>
-								<label htmlFor="proj-target" className="field-label">
-									{t.projects.internalTargetDate}
-								</label>
-								<DatePicker
-									id="proj-target"
-									value={projInternalTarget}
-									referenceDate={clock.localDate}
-									ariaLabel={t.projects.internalTargetDate}
-									onChange={setProjInternalTarget}
-								/>
-							</div>
+						<div>
+							<label htmlFor="proj-status" className="field-label">
+								{t.projects.initialStatus}
+							</label>
+							<select
+								id="proj-status"
+								value={projStatus}
+								onChange={(e) => setProjStatus(e.target.value as "Active" | "OnHold")}
+							>
+								<option value="Active">{t.projectStatus.Active}</option>
+								<option value="OnHold">{t.projectStatus.OnHold}</option>
+							</select>
 						</div>
 
 						<DeadlineEditor
@@ -628,11 +599,6 @@ export function ProjectsDagView({
 											{t.common.versionPrefix}
 											{proj.version}
 										</span>
-										{proj.internalTargetDate !== null ? (
-											<span>
-												{t.projects.targetLabel}: {formatLocalDate(proj.internalTargetDate, lang)}
-											</span>
-										) : null}
 										{proj.hardDeadline !== null ? (
 											<span>
 												{t.projects.deadlineLabel}: {formatDeadline(proj.hardDeadline, clock, lang)}
@@ -685,12 +651,6 @@ export function ProjectsDagView({
 											<p className="muted-text">{selectedProject.notes}</p>
 										) : null}
 										<div className="task-meta-line">
-											{selectedProject.internalTargetDate !== null ? (
-												<span>
-													{t.projects.targetLabel}:{" "}
-													{formatLocalDate(selectedProject.internalTargetDate, lang)}
-												</span>
-											) : null}
 											{selectedProject.hardDeadline !== null ? (
 												<span>
 													{t.projects.deadlineLabel}:{" "}
@@ -749,11 +709,10 @@ export function ProjectsDagView({
 									emptyText={t.projects.projectTasksEmpty}
 									getKey={(tItem) => tItem.id}
 									renderItem={(task) => {
-										const upstreams = upstreamsByTaskId.get(task.id) ?? [];
 										const availability = computeAvailability(
 											task,
 											selectedProject,
-											upstreams,
+											EMPTY_UPSTREAMS,
 											clock.localDate,
 										);
 										return (
@@ -820,99 +779,114 @@ export function ProjectsDagView({
 				</div>
 			</div>
 
-			{/* Task Dependency DAG Builder */}
-			<div className="panel" data-testid="dag-section">
+			{/* Recurrence Rules Management */}
+			<div className="panel" data-testid="recurrence-rules-section">
 				<div className="panel-header">
-					<div>
-						<h3>{t.projects.dagHeading(dependencies.length)}</h3>
-						<p className="muted-text">{t.projects.dagSubtitle}</p>
-					</div>
+					<h3>{t.projects.recurrenceRulesHeading(liveRules.length)}</h3>
 				</div>
 
-				<form onSubmit={(e) => void handleAddDependency(e)} className="batch-fields" data-testid="add-dependency-form">
-					<div>
-						<label htmlFor="dag-upstream" className="field-label">
-							{t.projects.upstreamLabel}
-						</label>
-						<select
-							id="dag-upstream"
-							value={upstreamId}
-							onChange={(e) => setUpstreamId(e.target.value)}
-						>
-							<option value="">{t.projects.selectUpstream}</option>
-							{openProjectTasksForDag.slice(0, 200).map((tItem) => (
-								<option key={tItem.id} value={tItem.id}>
-									{tItem.title} ({t.taskStatus[tItem.lifecycle.status]})
-								</option>
-							))}
-						</select>
-					</div>
-					<div>
-						<label htmlFor="dag-downstream" className="field-label">
-							{t.projects.downstreamLabel}
-						</label>
-						<select
-							id="dag-downstream"
-							value={downstreamId}
-							onChange={(e) => setDownstreamId(e.target.value)}
-						>
-							<option value="">{t.projects.selectDownstream}</option>
-							{openProjectTasksForDag.slice(0, 200).map((tItem) => (
-								<option key={tItem.id} value={tItem.id}>
-									{tItem.title} ({t.taskStatus[tItem.lifecycle.status]})
-								</option>
-							))}
-						</select>
-					</div>
-					<div className="align-end">
-						<button type="submit" className="btn btn-primary" disabled={dagSubmitting}>
-							{dagSubmitting ? t.projects.adding : t.projects.addDependency}
-						</button>
-					</div>
-				</form>
-
-				{dagError !== null ? (
-					<div className="alert-inline alert-danger" role="alert" data-testid="dag-error">
-						{dagError}
+				{recListError !== null ? (
+					<div className="alert-inline alert-danger" role="alert">
+						{recListError}
 					</div>
 				) : null}
 
 				<PaginatedList
-					items={dependencies}
-					emptyText={t.projects.dagEmpty}
-					getKey={(d) => `${d.upstreamTaskId}->${d.downstreamTaskId}`}
-					renderItem={(dep) => {
-						const up = taskById.get(dep.upstreamTaskId);
-						const down = taskById.get(dep.downstreamTaskId);
-						const edgeClosed =
-							(up !== undefined && isTaskProjectClosed(up)) ||
-							(down !== undefined && isTaskProjectClosed(down));
+					items={liveRules}
+					emptyText={t.projects.recurrenceRulesEmpty}
+					getKey={(r) => r.id}
+					renderItem={(rule) => {
+						const proj = rule.projectId !== null ? projectById.get(rule.projectId) : undefined;
+						const effectiveAreaId = rule.projectId !== null ? (proj?.areaId ?? null) : rule.areaId;
+						const area = effectiveAreaId !== null ? areaById.get(effectiveAreaId) : undefined;
+						const busy = busyRuleId === rule.id;
+						const confirmingDelete = confirmDeleteRuleId === rule.id;
+
 						return (
-							<div className="task-card">
+							<div className="task-card" data-testid={`recurrence-rule-${rule.id}`}>
 								<div className="task-row">
-									<div className="mono">
-										<span>{up?.title ?? dep.upstreamTaskId}</span>{" "}
-										<span className="badge badge-neutral">
-											{up ? t.taskStatus[up.lifecycle.status] : "?"}
-										</span>{" "}
-										→{" "}
-										<span>{down?.title ?? dep.downstreamTaskId}</span>{" "}
-										<span className="badge badge-neutral">
-											{down ? t.taskStatus[down.lifecycle.status] : "?"}
-										</span>
+									<div className="task-title-block">
+										<div className="task-title-line">
+											<span className="task-title">{rule.title}</span>
+											<span
+												className={`badge ${rule.active ? "badge-avail-ready" : "badge-neutral"}`}
+												data-testid={`rule-status-${rule.id}`}
+											>
+												{rule.active ? t.recurrenceStatus.active : t.recurrenceStatus.inactive}
+											</span>
+											<span className="badge badge-info">{t.recurrenceMode[rule.mode]}</span>
+											<span className="badge badge-neutral mono">
+												{t.projects.occurrenceCount(rule.lastOccurrenceIndex)}
+											</span>
+											{proj !== undefined ? <span className="badge badge-neutral">{proj.title}</span> : null}
+											{effectiveAreaId !== null ? (
+												<span className="badge badge-neutral">
+													{getAreaLabel(effectiveAreaId, lang, area?.name)}
+												</span>
+											) : null}
+										</div>
+										<div className="task-meta-line">
+											<span>
+												{t.projects.everyInterval(rule.every, t.recurrenceUnit[rule.unit])}
+											</span>
+											<span>
+												{t.recurrenceAnchorField[rule.anchorField]}:{" "}
+												{formatLocalDate(rule.anchorDate, lang)}
+											</span>
+											<span className={`badge badge-alert-${rule.alertLevel.toLowerCase()}`}>
+												{formatAlertLevelLabel(rule.alertLevel, lang)}
+											</span>
+										</div>
 									</div>
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm text-danger"
-										disabled={edgeClosed}
-										onClick={() =>
-											void onRemoveDependency(dep.upstreamTaskId, dep.downstreamTaskId).catch((err) =>
-												setDagError(err instanceof Error ? err.message : "Failed to remove edge."),
-											)
-										}
-									>
-										{t.projects.remove}
-									</button>
+
+									<div className="btn-row">
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm"
+											data-testid={`toggle-rule-${rule.id}`}
+											disabled={busy}
+											onClick={() => void handleToggleRuleActive(rule)}
+										>
+											{rule.active ? t.projects.setRuleInactive : t.projects.setRuleActive}
+										</button>
+										{!confirmingDelete ? (
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm text-danger"
+												data-testid={`delete-rule-${rule.id}`}
+												disabled={busy}
+												onClick={() => {
+													setRecListError(null);
+													setConfirmDeleteRuleId(rule.id);
+												}}
+											>
+												{t.projects.deleteRule}
+											</button>
+										) : (
+											<>
+												<span className="muted-text text-danger">
+													{t.projects.confirmDeleteRulePrompt}
+												</span>
+												<button
+													type="button"
+													className="btn btn-ghost btn-sm text-danger"
+													data-testid={`confirm-delete-rule-${rule.id}`}
+													disabled={busy}
+													onClick={() => void handleDeleteRule(rule)}
+												>
+													{t.projects.confirmDeleteRule}
+												</button>
+												<button
+													type="button"
+													className="btn btn-ghost btn-sm"
+													disabled={busy}
+													onClick={() => setConfirmDeleteRuleId(null)}
+												>
+													{t.common.cancel}
+												</button>
+											</>
+										)}
+									</div>
 								</div>
 							</div>
 						);
@@ -960,37 +934,21 @@ export function ProjectsDagView({
 				{dropTarget !== null ? (
 					<form onSubmit={(e) => void handleConfirmDrop(e)} className="batch-box">
 						<strong>{t.projects.dropHeading(dropTarget.title)}</strong>
-						<div className="batch-fields">
+						{dropTarget.recurrenceRuleId !== null ? (
 							<div>
-								<label htmlFor="explorer-drop-reason" className="field-label">
-									{t.projects.dropReason}
+								<label htmlFor="explorer-series-action" className="field-label">
+									{t.projects.seriesAction}
 								</label>
 								<select
-									id="explorer-drop-reason"
-									value={dropReason}
-									onChange={(e) => setDropReason(e.target.value as DropReason)}
+									id="explorer-series-action"
+									value={dropSeriesAction}
+									onChange={(e) => setDropSeriesAction(e.target.value as SeriesEndAction)}
 								>
-									<option value="cancelled">{t.dropReason.cancelled}</option>
-									<option value="handed_off">{t.dropReason.handed_off}</option>
-									<option value="superseded">{t.dropReason.superseded}</option>
+									<option value="advance_next">{t.seriesAction.advance_next}</option>
+									<option value="end_series">{t.seriesAction.end_series}</option>
 								</select>
 							</div>
-							{dropTarget.recurrenceRuleId !== null ? (
-								<div>
-									<label htmlFor="explorer-series-action" className="field-label">
-										{t.projects.seriesAction}
-									</label>
-									<select
-										id="explorer-series-action"
-										value={dropSeriesAction}
-										onChange={(e) => setDropSeriesAction(e.target.value as SeriesEndAction)}
-									>
-										<option value="advance_next">{t.seriesAction.advance_next}</option>
-										<option value="end_series">{t.seriesAction.end_series}</option>
-									</select>
-								</div>
-							) : null}
-						</div>
+						) : null}
 						<div className="btn-row">
 							<button type="submit" className="btn btn-primary btn-sm">
 								{t.projects.confirmDrop}
@@ -1014,8 +972,7 @@ export function ProjectsDagView({
 						const proj = task.projectId !== null ? (projectById.get(task.projectId) ?? null) : null;
 						const parentClosed =
 							proj !== null && (proj.status === "Completed" || proj.status === "Dropped");
-						const upstreams = upstreamsByTaskId.get(task.id) ?? [];
-						const availability = computeAvailability(task, proj, upstreams, clock.localDate);
+						const availability = computeAvailability(task, proj, EMPTY_UPSTREAMS, clock.localDate);
 						const isTerminal =
 							task.lifecycle.status === "Done" ||
 							task.lifecycle.status === "Skipped" ||
@@ -1068,18 +1025,18 @@ export function ProjectsDagView({
 										</div>
 									</div>
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										{availability === "Ready" && !parentClosed ? (
+										{!parentClosed && task.lifecycle.status === "Waiting" ? (
 											<button
 												type="button"
 												className="btn btn-ghost btn-sm"
 												onClick={() =>
 													void handleTaskTransition(task, {
-														targetStatus: "InProgress",
+														targetStatus: "Active",
 														expectedVersion: task.version,
 													})
 												}
 											>
-												{t.projects.start}
+												{t.projects.setTaskActive}
 											</button>
 										) : null}
 										{!parentClosed &&
@@ -1097,24 +1054,6 @@ export function ProjectsDagView({
 												}
 											>
 												{t.projects.done}
-											</button>
-										) : null}
-										{!parentClosed &&
-										task.recurrenceRuleId !== null &&
-										(task.lifecycle.status === "Active" ||
-											task.lifecycle.status === "InProgress" ||
-											task.lifecycle.status === "Waiting") ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												onClick={() =>
-													void handleTaskTransition(task, {
-														targetStatus: "Skipped",
-														expectedVersion: task.version,
-													})
-												}
-											>
-												{t.projects.skip}
 											</button>
 										) : null}
 										{isTerminal ? (
@@ -1137,9 +1076,16 @@ export function ProjectsDagView({
 												type="button"
 												className="btn btn-ghost btn-sm text-danger"
 												onClick={() => {
-													setDropReason("cancelled");
-													setDropSeriesAction("advance_next");
-													setDropTarget(task);
+													if (task.recurrenceRuleId !== null) {
+														setDropSeriesAction("advance_next");
+														setDropTarget(task);
+													} else {
+														void handleTaskTransition(task, {
+															targetStatus: "Dropped",
+															expectedVersion: task.version,
+															dropReason: "cancelled",
+														});
+													}
 												}}
 											>
 												{t.projects.dropBtn}

@@ -162,23 +162,6 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						</div>
 
 						<div>
-							<label htmlFor="set-ip-aging" className="field-label">
-								{t.settings.inProgressAgingDays}
-							</label>
-							<input
-								id="set-ip-aging"
-								type="number"
-								value={draft.inProgressAgingDays}
-								onChange={(e) => setDraft({ ...draft, inProgressAgingDays: e.target.value })}
-							/>
-							{fieldErrors.inProgressAgingDays ? (
-								<div className="field-error" role="alert" data-testid="settings-error-inProgressAgingDays">
-									{fieldErrors.inProgressAgingDays}
-								</div>
-							) : null}
-						</div>
-
-						<div>
 							<label htmlFor="set-wait-aging" className="field-label">
 								{t.settings.waitingAgingDays}
 							</label>

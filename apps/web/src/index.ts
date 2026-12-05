@@ -24,12 +24,15 @@ export {
 	type DaemonHealthSnapshot,
 	type GtdApiClient,
 	type ResolveConflictPayload,
+	type RestoreTaskPayload,
+	type SoftDeleteProjectPayload,
 	type TaskConflictPayload,
 	type TaskMutationResponse,
 	type TransitionProjectPayload,
 	type TransitionTaskPayload,
 	type TriageTaskPayload,
 	type UpdateProjectPayload,
+	type UpdateRecurrencePayload,
 	type UpdateSettingsPayload,
 } from "./api.js";
 export {

@@ -9,6 +9,7 @@ import {
 	type DomainSnapshot,
 	type LookaheadWindow,
 	type ProjectId,
+	type RecurrenceRuleId,
 	type ReviewWindow,
 	type SeriesEndAction,
 	type Task,
@@ -28,11 +29,14 @@ import {
 	type DaemonHealthSnapshot,
 	type GtdApiClient,
 	type ResolveConflictPayload,
+	type RestoreTaskPayload,
+	type SoftDeleteProjectPayload,
 	type TaskConflictPayload,
 	type TransitionProjectPayload,
 	type TransitionTaskPayload,
 	type TriageTaskPayload,
 	type UpdateProjectPayload,
+	type UpdateRecurrencePayload,
 	type UpdateSettingsPayload,
 } from "./api.js";
 import { FIXED_AREAS, ensureFixedAreas, getAreaLabel, isFixedAreaId } from "./areas.js";
@@ -590,10 +594,16 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						tasks={snapshot.tasks}
 						projects={snapshot.projects}
 						areas={snapshot.areas}
+						recurrenceRules={snapshot.recurrenceRules}
 						clock={clock}
 						defaultAlertLevel={snapshot.settings.defaultAlertLevel}
 						onTriageTask={(taskId: TaskId, payload: TriageTaskPayload) =>
 							runMutation(() => api.triageTask(taskId, payload)).then(() => undefined)
+						}
+						onRestoreTask={(taskId: TaskId, payload: RestoreTaskPayload) =>
+							runMutation(() => api.restoreTask(taskId, { restoreToInbox: true, ...payload })).then(
+								() => undefined,
+							)
 						}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
@@ -643,7 +653,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						tasks={snapshot.tasks}
 						projects={snapshot.projects}
 						areas={snapshot.areas}
-						dependencies={snapshot.dependencies}
 						clock={clock}
 						onSwitchTab={switchTab}
 						onTransitionTask={(taskId, payload) =>
@@ -655,9 +664,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onResolveConflict={(originalTaskId: TaskId, payload: ResolveConflictPayload) =>
 							runMutation(() => api.resolveConflict(originalTaskId, payload)).then(() => undefined)
 						}
-						onRemoveDependency={(upstream, downstream) =>
-							runMutation(() => api.removeDependency(upstream, downstream)).then(() => undefined)
-						}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
@@ -667,7 +673,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						projects={snapshot.projects}
 						areas={snapshot.areas}
 						tasks={snapshot.tasks}
-						dependencies={snapshot.dependencies}
+						recurrenceRules={snapshot.recurrenceRules}
 						clock={clock}
 						defaultAlertLevel={snapshot.settings.defaultAlertLevel}
 						onCreateProject={(payload: CreateProjectPayload) =>
@@ -677,14 +683,14 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onCreateRecurrence={(payload: CreateRecurrencePayload) =>
 							runMutation(() => api.createRecurrence(payload)).then(() => undefined)
 						}
+						onUpdateRecurrence={(ruleId: RecurrenceRuleId, payload: UpdateRecurrencePayload) =>
+							runMutation(() => api.updateRecurrence(ruleId, payload)).then(() => undefined)
+						}
+						onSoftDeleteRecurrence={(ruleId: RecurrenceRuleId, expectedVersion?: number) =>
+							runMutation(() => api.softDeleteRecurrence(ruleId, expectedVersion)).then(() => undefined)
+						}
 						onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
-						}
-						onAddDependency={(up, down) =>
-							runMutation(() => api.addDependency(up, down)).then(() => undefined)
-						}
-						onRemoveDependency={(up, down) =>
-							runMutation(() => api.removeDependency(up, down)).then(() => undefined)
 						}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
@@ -718,7 +724,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				task={selectedTask}
 				tasks={snapshot?.tasks ?? []}
 				projects={snapshot?.projects ?? []}
-				dependencies={snapshot?.dependencies ?? []}
 				clock={clock}
 				onClose={() => setSelectedTaskId(null)}
 				onUpdateTask={(taskId: TaskId, payload: TriageTaskPayload) =>
@@ -744,6 +749,9 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				}
 				onTransitionProject={(projectId: ProjectId, payload: TransitionProjectPayload) =>
 					runMutation(() => api.transitionProject(projectId, payload)).then(() => undefined)
+				}
+				onSoftDeleteProject={(projectId: ProjectId, payload?: SoftDeleteProjectPayload) =>
+					runMutation(() => api.softDeleteProject(projectId, payload)).then(() => undefined)
 				}
 			/>
 		</div>

@@ -5,13 +5,11 @@ import {
 	type AlertLevel,
 	type AreaId,
 	type ClockContext,
-	type DropReason,
 	type IsoUtc,
 	type PlainDate,
 	type Project,
 	type SeriesEndAction,
 	type Task,
-	type TaskDependency,
 	type TaskId,
 	type TaskStatus,
 } from "@gtd/domain";
@@ -32,9 +30,9 @@ import { DeadlineEditor } from "./DeadlineEditor.js";
 
 const ALLOWED_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
 	Inbox: ["Active", "Waiting", "Someday", "Dropped"],
-	Active: ["InProgress", "Waiting", "Someday", "Done", "Skipped", "Dropped"],
-	InProgress: ["Active", "Waiting", "Done", "Skipped", "Dropped"],
-	Waiting: ["Active", "InProgress", "Done", "Skipped", "Dropped"],
+	Active: ["Waiting", "Someday", "Done", "Dropped"],
+	InProgress: ["Active", "Waiting", "Done", "Dropped"],
+	Waiting: ["Active", "Done", "Dropped"],
 	Someday: ["Active", "Dropped"],
 	Done: ["Active"],
 	Skipped: ["Active"],
@@ -45,7 +43,6 @@ export interface TaskEditorProps {
 	readonly task: Task | null;
 	readonly tasks: readonly Task[];
 	readonly projects: readonly Project[];
-	readonly dependencies: readonly TaskDependency[];
 	readonly clock: ClockContext;
 	readonly onClose: () => void;
 	readonly onUpdateTask: (taskId: TaskId, payload: TriageTaskPayload) => Promise<void>;
@@ -60,7 +57,6 @@ export function TaskEditor({
 	task,
 	tasks,
 	projects,
-	dependencies,
 	clock,
 	onClose,
 	onUpdateTask,
@@ -83,7 +79,6 @@ export function TaskEditor({
 	// Transition controls
 	const [targetStatus, setTargetStatus] = useState<TaskStatus>("Active");
 	const [transFollowUpAt, setTransFollowUpAt] = useState<IsoUtc | "">("");
-	const [dropReason, setDropReason] = useState<DropReason>("cancelled");
 	const [seriesAction, setSeriesAction] = useState<SeriesEndAction>("advance_next");
 	const [supersedeSuccessor, setSupersedeSuccessor] = useState(false);
 
@@ -103,9 +98,7 @@ export function TaskEditor({
 		if (task === null) {
 			return [] as readonly TaskStatus[];
 		}
-		return ALLOWED_TRANSITIONS[task.lifecycle.status].filter(
-			(st) => st !== "Skipped" || task.recurrenceRuleId !== null,
-		);
+		return ALLOWED_TRANSITIONS[task.lifecycle.status];
 	}, [task]);
 
 	const hasOpenRecurringSuccessor = useMemo(() => {
@@ -137,14 +130,11 @@ export function TaskEditor({
 			task.lifecycle.status === "Waiting" ? (task.lifecycle.followUpAt ?? "") : "",
 		);
 
-		const targets = ALLOWED_TRANSITIONS[task.lifecycle.status].filter(
-			(st) => st !== "Skipped" || task.recurrenceRuleId !== null,
-		);
+		const targets = ALLOWED_TRANSITIONS[task.lifecycle.status];
 		setTargetStatus(targets[0] ?? "Active");
 		setTransFollowUpAt(
 			task.lifecycle.status === "Waiting" ? (task.lifecycle.followUpAt ?? "") : "",
 		);
-		setDropReason("cancelled");
 		setSeriesAction("advance_next");
 		setSupersedeSuccessor(hasOpenRecurringSuccessor);
 		setConfirmDelete(false);
@@ -162,12 +152,7 @@ export function TaskEditor({
 
 	const currentProject =
 		task.projectId !== null ? (projects.find((p) => p.id === task.projectId) ?? null) : null;
-	const taskById = new Map(tasks.map((item) => [item.id, item]));
-	const upstreams = dependencies
-		.filter((d) => d.downstreamTaskId === task.id)
-		.map((d) => taskById.get(d.upstreamTaskId))
-		.filter((u): u is Task => u !== undefined);
-	const availability = computeAvailability(task, currentProject, upstreams, clock.localDate);
+	const availability = computeAvailability(task, currentProject, [], clock.localDate);
 	const isConflictCopy = task.conflictOf !== null;
 	const isTerminal =
 		task.lifecycle.status === "Done" ||
@@ -256,7 +241,7 @@ export function TaskEditor({
 					: {}),
 				...(targetStatus === "Dropped"
 					? {
-							dropReason,
+							dropReason: "cancelled",
 							...(needsSeriesAction ? { seriesAction } : {}),
 						}
 					: {}),
@@ -372,7 +357,7 @@ export function TaskEditor({
 						</div>
 					) : null}
 
-					{task.lifecycle.status === "Dropped" ? (
+					{task.lifecycle.status === "Dropped" && task.lifecycle.dropReason !== "cancelled" ? (
 						<div className="task-meta-line">
 							<span>
 								{t.taskEditor.dropReasonLabel}: {t.dropReason[task.lifecycle.dropReason]}
@@ -579,46 +564,23 @@ export function TaskEditor({
 									</div>
 								) : null}
 
-								{targetStatus === "Dropped" ? (
-									<>
-										<div>
-											<label htmlFor="te-trans-drop-reason" className="field-label">
-												{t.taskEditor.dropReason}
-											</label>
-											<select
-												id="te-trans-drop-reason"
-												disabled={task.deletedAt !== null || busy}
-												value={dropReason}
-												onChange={(e) => setDropReason(e.target.value as DropReason)}
-											>
-												<option value="cancelled">{t.dropReason.cancelled}</option>
-												<option value="handed_off">{t.dropReason.handed_off}</option>
-												<option value="superseded">{t.dropReason.superseded}</option>
-											</select>
-										</div>
-										{needsSeriesAction ? (
-											<div>
-												<label htmlFor="te-trans-series" className="field-label">
-													{t.taskEditor.seriesAction}
-												</label>
-												<select
-													id="te-trans-series"
-													disabled={task.deletedAt !== null || busy}
-													value={seriesAction}
-													onChange={(e) => setSeriesAction(e.target.value as SeriesEndAction)}
-												>
-													<option value="advance_next">{t.seriesAction.advance_next}</option>
-													<option value="end_series">{t.seriesAction.end_series}</option>
-												</select>
-											</div>
-										) : null}
-									</>
+								{targetStatus === "Dropped" && needsSeriesAction ? (
+									<div>
+										<label htmlFor="te-trans-series" className="field-label">
+											{t.taskEditor.seriesAction}
+										</label>
+										<select
+											id="te-trans-series"
+											disabled={task.deletedAt !== null || busy}
+											value={seriesAction}
+											onChange={(e) => setSeriesAction(e.target.value as SeriesEndAction)}
+										>
+											<option value="advance_next">{t.seriesAction.advance_next}</option>
+											<option value="end_series">{t.seriesAction.end_series}</option>
+										</select>
+									</div>
 								) : null}
 							</div>
-
-							{targetStatus === "InProgress" && availability !== "Ready" ? (
-								<div className="muted-text">{t.taskEditor.readyRequiredHint}</div>
-							) : null}
 
 							{isReopenTransition && task.recurrenceRuleId !== null && hasOpenRecurringSuccessor ? (
 								<label className="checkbox-label">
@@ -635,11 +597,7 @@ export function TaskEditor({
 								<button
 									type="submit"
 									className="btn btn-ghost btn-sm"
-									disabled={
-										task.deletedAt !== null ||
-										busy ||
-										(targetStatus === "InProgress" && availability !== "Ready")
-									}
+									disabled={task.deletedAt !== null || busy}
 								>
 									{t.taskEditor.applyTransition}
 								</button>

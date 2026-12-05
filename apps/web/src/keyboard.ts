@@ -15,7 +15,7 @@ export const WORKSPACE_TABS: readonly {
 	{ id: "today", shortcut: "2", label: "Today" },
 	{ id: "lookahead", shortcut: "3", label: "Lookahead" },
 	{ id: "review", shortcut: "4", label: "Review" },
-	{ id: "projects", shortcut: "5", label: "Projects & DAG" },
+	{ id: "projects", shortcut: "5", label: "Projects" },
 	{ id: "settings", shortcut: "6", label: "Settings" },
 ];
 

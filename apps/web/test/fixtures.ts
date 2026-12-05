@@ -186,13 +186,21 @@ export function createStubApi(overrides?: Partial<GtdApiClient>): GtdApiClient {
 		batchOverdueTriage: async () => ({ changedTasks: [] }),
 		reviewSomedayTask: async () => ({ status: "applied", task: okTask, changedTasks: [okTask] }),
 		softDeleteTask: async () => ({ status: "applied", task: okTask, changedTasks: [okTask] }),
+		restoreTask: async () => ({ status: "applied", task: okTask, changedTasks: [okTask] }),
 		resolveConflict: async () => ({ originalTask: okTask, conflictTask: okTask }),
 		addDependency: async (u, d) => ({ dependency: { upstreamTaskId: u, downstreamTaskId: d } }),
 		removeDependency: async (u, d) => ({ dependency: { upstreamTaskId: u, downstreamTaskId: d } }),
 		createProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
 		updateProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
 		transitionProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
+		softDeleteProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
 		createRecurrence: async () => {
+			throw new Error("not stubbed");
+		},
+		updateRecurrence: async () => {
+			throw new Error("not stubbed");
+		},
+		softDeleteRecurrence: async () => {
 			throw new Error("not stubbed");
 		},
 		createArea: async () => {

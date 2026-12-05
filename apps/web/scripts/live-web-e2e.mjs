@@ -190,9 +190,11 @@ try {
 	await page.goto(webUrl, { waitUntil: "domcontentloaded" });
 	await page.waitForSelector('main[data-ready="today"]');
 
-	// Assert default zh language, zero native date/time inputs, hidden timezone, and seeded 4 fixed areas
+	// Assert default zh language, zero native date/time inputs, hidden timezone, hidden InProgress section, and seeded 4 fixed areas
 	assert.equal(await page.evaluate(() => document.documentElement.lang), "zh-CN");
 	assert.equal(await page.locator('input[type="date"], input[type="datetime-local"], input[type="time"]').count(), 0);
+	assert.equal(await page.locator('[data-testid="today-inprogress-section"]').count(), 0);
+	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "5项目");
 	const headerText = await page.locator("header").textContent();
 	assert.ok(headerText && !headerText.includes(daemonTz) && !headerText.includes("Asia/Shanghai"), `Header must hide timezone, got: ${headerText}`);
 
@@ -200,7 +202,7 @@ try {
 	const seededAreaIds = initialSnap.data.areas.filter((a) => a.deletedAt === null).map((a) => a.id).sort();
 	assert.deepEqual(seededAreaIds, ["area-life", "area-other", "area-study", "area-work"]);
 
-	// 1. Keyboard quick-capture 2 tasks ('c' and 'Ctrl+K')
+	// 1. Keyboard quick-capture 2 tasks ('c' and 'Ctrl+K') + Inbox isolation check
 	await page.keyboard.press("c");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]');
 	await page.keyboard.type("Live Alpha");
@@ -213,37 +215,82 @@ try {
 	await page.keyboard.press("Enter");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
 
-	// 2. Settings ('6'): verify area CRUD & nudge window inputs are hidden, fixed area radios exist, set todayWipCap = 2
+	// Create an Inbox task with today's scheduled & committed dates -> verify Inbox isolation in Today & Lookahead!
+	const isoProbeRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		title: "Inbox Isolation Probe",
+		scheduled: todayLocal,
+		committedForDate: todayLocal,
+	});
+	assert.equal(isoProbeRes.status, 201);
+
+	await page.keyboard.press("2");
+	await page.waitForSelector('main[data-ready="today"]');
+	assert.equal(await page.locator('text="Inbox Isolation Probe"').count(), 0);
+
+	await page.keyboard.press("3");
+	await page.waitForSelector('main[data-ready="lookahead"]');
+	assert.equal(await page.locator('text="Inbox Isolation Probe"').count(), 0);
+
+	// 2. Settings ('6'): verify area CRUD, nudge window, & inProgressAgingDays are hidden, set todayWipCap = 2
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
 	assert.equal(await page.locator('[data-testid="create-area-form"]').count(), 0);
-	assert.equal(await page.locator("#set-nudge-start, #set-nudge-end").count(), 0);
+	assert.equal(await page.locator("#set-nudge-start, #set-nudge-end, #set-ip-aging").count(), 0);
 	assert.equal(await page.locator('[data-testid^="settings-area-"]').count(), 5);
 	await page.fill("#set-wip-cap", "2");
 	await page.click('[data-testid="settings-form"] button[type="submit"]');
 	await page.waitForSelector('text="设置已保存。"');
 
-	// 3. Switch to Inbox ('1'): verify no batch form, no triage button, no edit button
+	// 3. Switch to Inbox ('1'): verify title "收集箱", no batch form, no triage button, no edit button
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
+	assert.equal(await page.locator('[data-testid="inbox-view"] h2').textContent(), "收集箱");
 	await page.waitForSelector('text="Live Alpha"');
 	await page.waitForSelector('text="Live Beta"');
 	assert.equal(await page.locator('[data-testid="inbox-batch-form"]').count(), 0);
 	assert.equal(await page.locator('[data-testid^="edit-task-"]').count(), 0);
 	assert.equal(await page.locator('button:has-text("整理...")').count(), 0);
 
-	// Click Live Alpha bar -> open TaskEditor -> set scheduled = todayLocal -> Save -> Close -> Send to Active
-	const alphaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Alpha" });
-	await alphaCard.click();
+	// Soft-delete Inbox Isolation Probe in TaskEditor -> recall from Trash back to Inbox
+	const probeCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Inbox Isolation Probe" });
+	await probeCard.click();
 	const taskEditor = page.locator('[data-testid="task-editor-modal"]');
 	await taskEditor.waitFor({ state: "visible" });
+	await taskEditor.locator('button:has-text("删除任务")').click();
+	await taskEditor.locator('[data-testid="task-editor-confirm-delete"]').click();
+	await taskEditor.waitFor({ state: "detached" });
+	await probeCard.waitFor({ state: "detached" });
+
+	await page.click('[data-testid="inbox-recycle-bin-toggle"]');
+	const trashBody = page.locator('[data-testid="inbox-recycle-bin-body"]');
+	await trashBody.waitFor({ state: "visible" });
+	const trashProbeRow = trashBody.locator('[data-testid^="trash-task-"]', { hasText: "Inbox Isolation Probe" });
+	await trashProbeRow.waitFor({ state: "visible" });
+	await trashProbeRow.locator('[data-testid^="recall-task-"]').click();
+	await probeCard.waitFor({ state: "visible" });
+	// Clean up probe by abandoning it via TaskEditor (verifying no dropReason select exists)
+	await probeCard.click();
+	await taskEditor.waitFor({ state: "visible" });
+	assert.equal(await taskEditor.locator("#te-trans-drop-reason").count(), 0);
+	await taskEditor.locator("#te-trans-target").selectOption("Dropped");
+	assert.equal(await taskEditor.locator("#te-trans-drop-reason").count(), 0);
+	await taskEditor.locator('[data-testid="task-editor-transition-form"] button[type="submit"]').click();
+	await page.keyboard.press("Escape");
+	await taskEditor.waitFor({ state: "detached" });
+	await probeCard.waitFor({ state: "detached" });
+
+	// Click Live Alpha bar -> open TaskEditor -> verify InProgress omitted -> set scheduled = todayLocal -> Save -> Close -> 转为活跃
+	const alphaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Alpha" });
+	await alphaCard.click();
+	await taskEditor.waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator('[data-testid="task-editor-add-today"], #te-project, #te-priority, #te-tags, #te-defer').count(), 0);
+	assert.equal(await taskEditor.locator('#te-trans-target option[value="InProgress"]').count(), 0);
 	await pickCalendarDate(page, "#te-scheduled", todayLocal);
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.locator('text="任务修改已保存。"').waitFor({ state: "visible" });
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
-	await alphaCard.locator('button:has-text("设为可执行")').click();
+	await alphaCard.locator('button:has-text("转为活跃")').click();
 	await alphaCard.waitFor({ state: "detached" });
 
 	// Click Live Beta bar -> open TaskEditor -> set scheduled = todayLocal -> Save -> Transition to Active in TaskEditor
@@ -259,7 +306,7 @@ try {
 	await taskEditor.waitFor({ state: "detached" });
 	await betaCard.waitFor({ state: "detached" });
 
-	// Capture Live Gamma via 'c', expand details -> verify area-other default, pick area-work, set scheduled = todayLocal
+	// Capture Live Gamma via 'c', expand details -> pick area-work, set scheduled = todayLocal
 	await page.keyboard.press("c");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]');
 	await page.keyboard.type("Live Gamma");
@@ -271,19 +318,37 @@ try {
 	await page.click('[data-testid="quick-capture-modal"] button[type="submit"]');
 	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
 
-	// Toggle star on Live Gamma in Inbox, then Send to Active
+	// Toggle star on Live Gamma in Inbox, then 转为活跃
 	const gammaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Gamma" });
 	const gammaStar = gammaCard.locator('[data-testid^="priority-star-"]');
 	assert.equal(await gammaStar.textContent(), "☆");
 	await gammaStar.click();
 	await waitFor(async () => (await gammaStar.textContent()) === "★", 3000, 50, "Inbox star toggle");
-	await gammaCard.locator('button:has-text("设为可执行")').click();
+	await gammaCard.locator('button:has-text("转为活跃")').click();
 	await gammaCard.waitFor({ state: "detached" });
 
-	// 4. Today ('2'): pull Alpha, Beta, Gamma to Today -> triggers Soft WIP 3 / 2
+	// Also seed a task with hardDeadline = todayLocal (Due Today: 硬截止到期)
+	const dueDlRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		title: "Today Hard Deadline Candidate",
+		hardDeadline: { kind: "date", date: todayLocal, tz: daemonTz },
+	});
+	assert.equal(dueDlRes.status, 201);
+	await daemonHttpJson(portInfo, "POST", `/tasks/${dueDlRes.data.task.id}/triage`, {
+		expectedVersion: dueDlRes.data.task.version,
+		targetStatus: "Active",
+	});
+
+	// 4. Today ('2'): verify "到期" section shows dueKinds, pull Alpha, Beta, Gamma -> triggers Soft WIP 3 / 2
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
+	assert.equal(await page.locator('[data-testid="today-inprogress-section"]').count(), 0);
+	assert.equal(await page.locator('button:has-text("开始"), button:has-text("暂停")').count(), 0);
 	assert.equal(await page.locator('[data-testid^="edit-task-"]').count(), 0);
+
+	const dueSection = page.locator('[data-testid="today-scheduled-section"]');
+	assert.ok((await dueSection.locator("h3").textContent())?.startsWith("到期"));
+	await dueSection.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Live Alpha" }).locator('[data-testid^="due-kind-badge-"]').filter({ hasText: "计划到期" }).waitFor({ state: "visible" });
+	await dueSection.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Today Hard Deadline Candidate" }).locator('[data-testid^="due-kind-badge-"]').filter({ hasText: "硬截止到期" }).waitFor({ state: "visible" });
 
 	for (const title of ["Live Alpha", "Live Beta", "Live Gamma"]) {
 		const cand = page.locator('[data-testid^="scheduled-candidate-"]', { hasText: title });
@@ -304,7 +369,7 @@ try {
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 
-	// Transition Live Gamma to Waiting in Today without waitingOn input -> verifies waitingOn === "外部"
+	// Transition Live Gamma to Waiting in Today without waitingOn input -> verifies waitingOn === "外部" and Waiting->Active button appears
 	const gammaTodayRow = page.locator('[data-testid^="today-item-"]', { hasText: "Live Gamma" });
 	await gammaTodayRow.locator('button:has-text("等待")').click();
 	await gammaTodayRow.locator('button:has-text("确认")').click();
@@ -318,35 +383,86 @@ try {
 		80,
 		"Gamma Waiting auto waitingOn=外部",
 	);
+	await gammaTodayRow.locator('[data-testid^="today-activate-"]').waitFor({ state: "visible" });
 
-	// 5. Overdue task -> activate in Inbox -> Batch Overdue Triage in Today (no defer action)
-	const overdueCreateRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
+	// 5. Gentle Overdue Triage (all 3 kinds: scheduled, hardDeadline, waitingFollowUp)
+	const overdueSchedRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
 		title: "Overdue Expense Report",
 		committedForDate: yesterdayLocal,
 	});
-	assert.equal(overdueCreateRes.status, 201);
+	assert.equal(overdueSchedRes.status, 201);
+	await daemonHttpJson(portInfo, "POST", `/tasks/${overdueSchedRes.data.task.id}/triage`, {
+		expectedVersion: overdueSchedRes.data.task.version,
+		targetStatus: "Active",
+	});
 
-	await page.keyboard.press("1");
-	await page.waitForSelector('main[data-ready="inbox"]');
-	const overdueInbCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Overdue Expense Report" });
-	await overdueInbCard.locator('button:has-text("设为可执行")').click();
-	await overdueInbCard.waitFor({ state: "detached" });
+	const overdueDlRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		title: "Overdue Filing Deadline",
+		hardDeadline: { kind: "date", date: yesterdayLocal, tz: daemonTz },
+	});
+	assert.equal(overdueDlRes.status, 201);
+	await daemonHttpJson(portInfo, "POST", `/tasks/${overdueDlRes.data.task.id}/triage`, {
+		expectedVersion: overdueDlRes.data.task.version,
+		targetStatus: "Active",
+	});
+
+	const overdueFuRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		title: "Overdue Vendor FollowUp",
+	});
+	assert.equal(overdueFuRes.status, 201);
+	await daemonHttpJson(portInfo, "POST", `/tasks/${overdueFuRes.data.task.id}/triage`, {
+		expectedVersion: overdueFuRes.data.task.version,
+		targetStatus: "Waiting",
+		waitingOn: "外部",
+		followUpAt: `${yesterdayLocal}T01:00:00.000Z`,
+	});
 
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	assert.equal(await page.locator('#overdue-action-kind option[value="defer"]').count(), 0);
-	const overdueRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Expense Report" });
-	await overdueRow.waitFor({ state: "visible" });
-	await overdueRow.locator('input[type="checkbox"]').check();
+
+	// 5a) Scheduled overdue -> batch Add to Today
+	const overdueSchedRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Expense Report" });
+	await overdueSchedRow.locator('[data-testid^="overdue-kind-badge-"]').filter({ hasText: "计划日期逾期" }).waitFor({ state: "visible" });
+	await overdueSchedRow.locator('input[type="checkbox"]').check();
 	await page.selectOption("#overdue-action-kind", "reschedule");
 	await page.selectOption("#overdue-resched-mode", "today");
 	await page.click('[data-testid="overdue-triage-form"] button[type="submit"]');
-	await overdueRow.waitFor({ state: "detached" });
+	await overdueSchedRow.waitFor({ state: "detached" });
 	await page.locator('[data-testid="today-committed-section"]', { hasText: "Overdue Expense Report" }).waitFor({ state: "visible" });
 
-	// 6. Projects & DAG: Create & complete recurring task -> Project master-detail + inline task + ProjectEditor
+	// 5b) HardDeadline overdue -> per-item Reschedule Deadline (moves to deadlineDate -> Lookahead)
+	const overdueDlRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Filing Deadline" });
+	await overdueDlRow.locator('[data-testid^="overdue-kind-badge-"]').filter({ hasText: "硬截止逾期" }).waitFor({ state: "visible" });
+	await overdueDlRow.locator('[data-testid^="overdue-reschedule-dl-"]').click();
+	const dlForm = overdueDlRow.locator('[data-testid^="overdue-inline-form-"]');
+	await pickCalendarDate(page, `#overdue-item-dl-${overdueDlRes.data.task.id}-date`, deadlineDate);
+	await dlForm.locator('[data-testid^="overdue-inline-confirm-"]').click();
+	await overdueDlRow.waitFor({ state: "detached" });
+
+	// 5c) WaitingFollowUp overdue -> verify NO Wait button, click Add to Today -> enters Committed & becomes Active!
+	const overdueFuRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Vendor FollowUp" });
+	await overdueFuRow.locator('[data-testid^="overdue-kind-badge-"]').filter({ hasText: "等待跟进逾期" }).waitFor({ state: "visible" });
+	assert.equal(await overdueFuRow.locator('[data-testid^="overdue-wait-"]').count(), 0);
+	await overdueFuRow.locator('[data-testid^="overdue-today-"]').click();
+	await overdueFuRow.waitFor({ state: "detached" });
+	const committedFuRow = page.locator('[data-testid="today-committed-section"] [data-testid^="today-item-"]', { hasText: "Overdue Vendor FollowUp" });
+	await committedFuRow.waitFor({ state: "visible" });
+	await waitFor(
+		async () => {
+			const snap = await daemonHttpJson(portInfo, "GET", "/snapshot");
+			const fu = snap.data.tasks.find((t) => t.title === "Overdue Vendor FollowUp");
+			return fu && fu.lifecycle.status === "Active";
+		},
+		4000,
+		80,
+		"Overdue waitingFollowUp Add to Today activates Waiting->Active",
+	);
+
+	// 6. Projects ('5'): verify no DAG, no internalTargetDate, Recurrence toggle & delete, Project soft-delete
 	await page.keyboard.press("5");
 	await page.waitForSelector('main[data-ready="projects"]');
+	assert.equal(await page.locator('[data-testid="dag-section"], [data-testid="add-dependency-form"], #proj-target').count(), 0);
 	assert.equal(await page.locator('[data-testid^="edit-project-"], [data-testid^="edit-task-"]').count(), 0);
 	assert.equal(await page.locator("#rec-alert").inputValue(), "Silent");
 	assert.equal(await page.locator('#rec-anchor-field option[value="deferUntil"]').count(), 0);
@@ -356,6 +472,24 @@ try {
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
 	await page.fill("#rec-every", "1");
 	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
+
+	const recRuleCard = page.locator('[data-testid^="recurrence-rule-"]', { hasText: "Daily Filter Check" });
+	await recRuleCard.waitFor({ state: "visible" });
+	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "活跃" }).waitFor({ state: "visible" });
+	await recRuleCard.locator('[data-testid^="toggle-rule-"]').click();
+	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "非活跃" }).waitFor({ state: "visible" });
+	await recRuleCard.locator('[data-testid^="toggle-rule-"]').click();
+	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "活跃" }).waitFor({ state: "visible" });
+
+	// Create and soft-delete a temporary recurrence rule
+	await page.fill("#rec-title", "Disposable Rule");
+	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
+	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
+	const dispRuleCard = page.locator('[data-testid^="recurrence-rule-"]', { hasText: "Disposable Rule" });
+	await dispRuleCard.waitFor({ state: "visible" });
+	await dispRuleCard.locator('[data-testid^="delete-rule-"]').click();
+	await dispRuleCard.locator('[data-testid^="confirm-delete-rule-"]').click();
+	await dispRuleCard.waitFor({ state: "detached" });
 
 	const occ1Row = page.locator('[data-testid^="explorer-task-"]', {
 		hasText: "Daily Filter Check",
@@ -374,10 +508,9 @@ try {
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 
-	// Create Project (with area-work radio, no TimeZoneSelect)
+	// Create Project (no internalTargetDate, area-work radio)
 	await page.fill("#proj-title", "Buffer Launch");
 	await page.click('[data-testid="proj-create-area-area-work"]');
-	await pickCalendarDate(page, "#proj-target", targetDate);
 	await page.selectOption("#proj-dl-kind", "date");
 	await pickCalendarDate(page, "#proj-dl-date", deadlineDate);
 	await page.click('[data-testid="create-project-form"] button[type="submit"]');
@@ -386,7 +519,7 @@ try {
 	await projCard.waitFor({ state: "visible" });
 	await projCard.click();
 
-	// Add task directly under Buffer Launch -> complete it -> verify Done task stays in project list & is read-only
+	// Add task directly under Buffer Launch -> complete it -> verify Completed task stays in project list & is read-only
 	await page.fill('[data-testid="project-new-task-input"]', "Launch Task 1");
 	await page.click('[data-testid="project-new-task-submit"]');
 	const projTaskRow = page.locator('[data-testid^="project-task-"]', { hasText: "Launch Task 1" });
@@ -403,15 +536,15 @@ try {
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 
-	// Done task still listed in project-tasks-list
 	await page.locator('[data-testid="project-tasks-list"] [data-testid^="project-task-"]', {
 		hasText: "Launch Task 1",
 	}).waitFor({ state: "visible" });
 
-	// Open ProjectEditor from selected project bar -> rename to Buffer Launch v2
+	// Open ProjectEditor from selected project bar -> rename to Buffer Launch v2 (no #pe-target)
 	await page.click('[data-testid^="open-project-editor-"]');
 	const projectEditor = page.locator('[data-testid="project-editor-modal"]');
 	await projectEditor.waitFor({ state: "visible" });
+	assert.equal(await projectEditor.locator("#pe-target").count(), 0);
 	await projectEditor.locator("#pe-title").fill("Buffer Launch v2");
 	await projectEditor.locator('[data-testid="project-editor-save"]').click();
 	await projectEditor.locator('text="项目修改已保存。"').waitFor({ state: "visible" });
@@ -419,19 +552,47 @@ try {
 	await projectEditor.waitFor({ state: "detached" });
 	await page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch v2" }).waitFor({ state: "visible" });
 
-	// 7. Lookahead ('3'): verify Buffer Launch v2 buffer & click buffer card to open ProjectEditor directly
+	// Create and soft-delete a disposable project
+	await page.fill("#proj-title", "Disposable Project");
+	await page.click('[data-testid="create-project-form"] button[type="submit"]');
+	const dispProjCard = page.locator('[data-testid^="project-card-"]', { hasText: "Disposable Project" });
+	await dispProjCard.waitFor({ state: "visible" });
+	await dispProjCard.click();
+	await page.click('[data-testid^="open-project-editor-"]', { timeout: 3000 });
+	await projectEditor.waitFor({ state: "visible" });
+	await projectEditor.locator('[data-testid="project-editor-delete"]').click();
+	await projectEditor.locator('[data-testid="project-editor-confirm-delete"]').click();
+	await projectEditor.waitFor({ state: "detached" });
+	await dispProjCard.waitFor({ state: "detached" });
+
+	// 7. Lookahead ('3'): verify Buffer Launch v2 buffer (no internalTargetDate, no daemonTz), Overdue Filing Deadline moved here, and Waiting confined to follow-ups
+	const waitNonFollowUpRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		title: "Waiting Scheduled No FollowUp",
+		scheduled: targetDate,
+	});
+	assert.equal(waitNonFollowUpRes.status, 201);
+	await daemonHttpJson(portInfo, "POST", `/tasks/${waitNonFollowUpRes.data.task.id}/triage`, {
+		expectedVersion: waitNonFollowUpRes.data.task.version,
+		targetStatus: "Waiting",
+		waitingOn: "外部",
+	});
+
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
+	assert.equal(await page.locator('[data-testid="lookahead-scheduled-section"]', { hasText: "Waiting Scheduled No FollowUp" }).count(), 0);
+	assert.equal(await page.locator('[data-testid="lookahead-scheduled-section"]', { hasText: "Live Alpha" }).count(), 0);
+	await page.locator('[data-testid="lookahead-deadlines-section"]', { hasText: "Overdue Filing Deadline" }).waitFor({ state: "visible" });
+
 	const bufferRow = page.locator('[data-testid^="project-buffer-"]', { hasText: "Buffer Launch v2" });
 	await bufferRow.waitFor({ state: "visible" });
 	const bufferTextZh = await bufferRow.textContent();
-	assert.ok(bufferTextZh && bufferTextZh.includes("7 天") && !bufferTextZh.includes(daemonTz), `Unexpected Lookahead buffer text: ${bufferTextZh}`);
+	assert.ok(bufferTextZh && /剩余 \d+ 天/.test(bufferTextZh) && !bufferTextZh.includes(daemonTz), `Unexpected Lookahead buffer text: ${bufferTextZh}`);
 	await bufferRow.click();
 	await projectEditor.waitFor({ state: "visible" });
 	await page.keyboard.press("Escape");
 	await projectEditor.waitFor({ state: "detached" });
 
-	// 8. Version conflict + Stalled Project click -> Review ('4')
+	// 8. Version conflict + Stalled Project click -> Review ('4'), verify DependencyBroken/BlockedBySomeday/AgingInProgress removed
 	const snapAfterProjects = await daemonHttpJson(portInfo, "GET", "/snapshot");
 	const alphaTask = snapAfterProjects.data.tasks.find((t) => t.title === "Live Alpha" && t.conflictOf === null);
 	assert.ok(alphaTask, "Expected Live Alpha task in snapshot");
@@ -450,6 +611,10 @@ try {
 
 	await page.keyboard.press("4");
 	await page.waitForSelector('main[data-ready="review"]');
+	assert.equal(
+		await page.locator('[data-testid="review-dependency-broken-section"], [data-testid="review-blocked-someday-section"], [data-testid="review-aging-inprogress-section"]').count(),
+		0,
+	);
 	const conflictCard = page.locator('[data-testid^="conflict-item-"]', {
 		hasText: "Live Alpha (Remote Conflict)",
 	});
@@ -487,7 +652,7 @@ try {
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
 	const critInb = page.locator('[data-testid^="inbox-item-"]', { hasText: "Critical Wire Deadline" });
-	await critInb.locator('button:has-text("设为可执行")').click();
+	await critInb.locator('button:has-text("转为活跃")').click();
 	await critInb.waitFor({ state: "detached" });
 
 	const alertBanner = page.locator('[data-testid^="active-alert-"]', {
@@ -504,16 +669,18 @@ try {
 	const ackedRow = alertsAfterAck.data.states.find((s) => s.taskId === critTask.id);
 	assert.ok(ackedRow && ackedRow.ackedAt !== null, "Expected ackedAt persisted in daemon DB");
 
-	// 10. Switch language to English -> assert ZERO 年|月|日 and proper English date/buffer text
+	// 10. Switch language to English -> assert ZERO 年|月|日 and Round 3 semantic labels
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
 	await page.click('[data-testid="lang-btn-en"]');
 	assert.equal(await page.evaluate(() => localStorage.getItem("gtd.lang")), "en");
+	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "5Projects");
 
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	const todayMainText = await page.locator("main").textContent();
 	assert.ok(todayMainText && !/[年月日]/.test(todayMainText), `Unexpected CJK date char in Today EN: ${todayMainText}`);
+	assert.ok(todayMainText.includes("Committed for Today") && todayMainText.includes("Due Today"), `Missing Round 3 Today EN headings: ${todayMainText}`);
 
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
@@ -521,7 +688,7 @@ try {
 	assert.ok(lookaheadMainText && !/[年月日]/.test(lookaheadMainText), `Unexpected CJK date char in Lookahead EN: ${lookaheadMainText}`);
 	const bufferRowEn = page.locator('[data-testid^="project-buffer-"]', { hasText: "Buffer Launch v2" });
 	const bufferTextEn = await bufferRowEn.textContent();
-	assert.ok(bufferTextEn && bufferTextEn.includes("/7d remaining"), `Expected 7d/7d remaining in Lookahead EN, got: ${bufferTextEn}`);
+	assert.ok(bufferTextEn && /\d+d remaining/.test(bufferTextEn) && !/\/\d+d remaining/.test(bufferTextEn), `Unexpected Lookahead EN buffer text: ${bufferTextEn}`);
 
 	// 11. Reload page and assert persisted English language, persisted data, & 0 errors
 	await page.reload({ waitUntil: "domcontentloaded" });

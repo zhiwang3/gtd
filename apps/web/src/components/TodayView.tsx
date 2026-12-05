@@ -1,9 +1,9 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
 	addCalendarDays,
+	resolveLocalDateTimeInTz,
 	type Area,
 	type ClockContext,
-	type DropReason,
 	type IsoUtc,
 	type OverdueTriageAction,
 	type PlainDate,
@@ -23,11 +23,12 @@ import {
 	formatDateTime,
 	formatDeadline,
 	formatLocalDate,
-	formatLocalizedWorkItemAge,
 	useI18n,
 } from "../i18n.js";
+import { parseDeadlineDraft, type DeadlineDraft } from "../validation.js";
 import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
+import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
 
@@ -48,8 +49,30 @@ type PromptKind =
 	| { readonly kind: "wait"; readonly task: Task }
 	| { readonly kind: "drop"; readonly task: Task };
 
-type BatchOverdueKind = "reschedule" | "wait" | "someday" | "done" | "skip" | "drop";
+type OverdueInlinePrompt =
+	| { readonly kind: "reschedule_scheduled"; readonly task: Task }
+	| { readonly kind: "reschedule_deadline"; readonly task: Task }
+	| { readonly kind: "reschedule_followup"; readonly task: Task }
+	| { readonly kind: "wait"; readonly task: Task }
+	| { readonly kind: "drop"; readonly task: Task };
+
+type BatchOverdueKind = "reschedule" | "wait" | "someday" | "done" | "drop";
 type RescheduleMode = "today" | "scheduled";
+
+function dueKindBadgeClass(dueKind: "scheduled" | "hardDeadline" | "waitingFollowUp"): string {
+	switch (dueKind) {
+		case "hardDeadline":
+			return "badge-danger";
+		case "waitingFollowUp":
+			return "badge-warn";
+		case "scheduled":
+			return "badge-info";
+	}
+}
+
+function overdueKindBadgeClass(overdueKind: "scheduled" | "hardDeadline" | "waitingFollowUp"): string {
+	return overdueKind === "hardDeadline" ? "badge-danger" : "badge-warn";
+}
 
 export function TodayView({
 	today,
@@ -67,10 +90,24 @@ export function TodayView({
 	const [areaFilter, setAreaFilter] = useState<string>(today.activeAreaId ?? "__all__");
 	const [prompt, setPrompt] = useState<PromptKind | null>(null);
 	const [waitFollowUp, setWaitFollowUp] = useState<IsoUtc | "">("");
-	const [dropReason, setDropReason] = useState<DropReason>("cancelled");
 	const [seriesAction, setSeriesAction] = useState<SeriesEndAction>("advance_next");
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [busyTaskId, setBusyTaskId] = useState<TaskId | null>(null);
+
+	// Per-item overdue inline prompt state
+	const [overduePrompt, setOverduePrompt] = useState<OverdueInlinePrompt | null>(null);
+	const [itemSchedDate, setItemSchedDate] = useState<PlainDate | "">(() =>
+		addCalendarDays(today.localDate, 1),
+	);
+	const [itemDeadline, setItemDeadline] = useState<DeadlineDraft>(() => ({
+		kind: "date",
+		date: addCalendarDays(today.localDate, 1),
+		utc: "",
+		tz: DEFAULT_BEIJING_TZ,
+	}));
+	const [itemFollowUp, setItemFollowUp] = useState<IsoUtc | "">("");
+	const [itemWaitFollowUp, setItemWaitFollowUp] = useState<IsoUtc | "">("");
+	const [itemSeriesAction, setItemSeriesAction] = useState<SeriesEndAction>("advance_next");
 
 	// Batch overdue triage state
 	const [selectedOverdue, setSelectedOverdue] = useState<ReadonlySet<TaskId>>(() => new Set());
@@ -80,7 +117,6 @@ export function TodayView({
 		addCalendarDays(today.localDate, 1),
 	);
 	const [overdueWaitFollowUp, setOverdueWaitFollowUp] = useState<IsoUtc | "">("");
-	const [overdueDropReason, setOverdueDropReason] = useState<DropReason>("cancelled");
 	const [overdueSeriesAction, setOverdueSeriesAction] = useState<SeriesEndAction>("advance_next");
 	const [overdueError, setOverdueError] = useState<string | null>(null);
 	const [overdueSubmitting, setOverdueSubmitting] = useState(false);
@@ -102,23 +138,8 @@ export function TodayView({
 		return true;
 	}
 
-	const inProgressItems = useMemo(
-		() =>
-			today.items.filter(
-				(item) =>
-					item.task.lifecycle.status === "InProgress" &&
-					matchesFilters(item.effectiveAreaId),
-			),
-		[today.items, areaFilter, today.activeAreaId],
-	);
-
 	const committedItems = useMemo(
-		() =>
-			today.items.filter(
-				(item) =>
-					item.task.lifecycle.status !== "InProgress" &&
-					matchesFilters(item.effectiveAreaId),
-			),
+		() => today.items.filter((item) => matchesFilters(item.effectiveAreaId)),
 		[today.items, areaFilter, today.activeAreaId],
 	);
 
@@ -132,6 +153,14 @@ export function TodayView({
 		[today.overdueTriageItems, areaFilter, today.activeAreaId],
 	);
 
+	const selectedOverdueHasRecurring = useMemo(
+		() =>
+			overdueItems.some(
+				(item) => selectedOverdue.has(item.task.id) && item.task.recurrenceRuleId !== null,
+			),
+		[overdueItems, selectedOverdue],
+	);
+
 	const wipRatioPct =
 		today.wipCap > 0 ? Math.min(100, Math.round((today.wipCount / today.wipCap) * 100)) : 100;
 
@@ -142,6 +171,25 @@ export function TodayView({
 			await fn();
 		} catch (err) {
 			setActionError(err instanceof Error ? err.message : "Task action failed.");
+		} finally {
+			setBusyTaskId(null);
+		}
+	}
+
+	async function runSingleOverdueAction(task: Task, action: OverdueTriageAction): Promise<void> {
+		setOverdueError(null);
+		setBusyTaskId(task.id);
+		try {
+			await onBatchOverdueTriage([
+				{
+					taskId: task.id,
+					expectedVersion: task.version,
+					action,
+				},
+			]);
+			setOverduePrompt((prev) => (prev?.task.id === task.id ? null : prev));
+		} catch (err) {
+			setOverdueError(err instanceof Error ? err.message : "Overdue triage failed.");
 		} finally {
 			setBusyTaskId(null);
 		}
@@ -164,16 +212,77 @@ export function TodayView({
 			});
 			return;
 		}
-		if (prompt.kind === "drop") {
-			await runTaskAction(task.id, async () => {
-				await onTransitionTask(task.id, {
-					targetStatus: "Dropped",
-					expectedVersion: task.version,
-					dropReason,
-					...(task.recurrenceRuleId !== null ? { seriesAction } : {}),
-				});
-				setPrompt(null);
+		await runTaskAction(task.id, async () => {
+			await onTransitionTask(task.id, {
+				targetStatus: "Dropped",
+				expectedVersion: task.version,
+				dropReason: "cancelled",
+				...(task.recurrenceRuleId !== null ? { seriesAction } : {}),
 			});
+			setPrompt(null);
+		});
+	}
+
+	async function handleOverdueInlineSubmit(e: FormEvent): Promise<void> {
+		e.preventDefault();
+		if (overduePrompt === null) return;
+		const { task } = overduePrompt;
+
+		switch (overduePrompt.kind) {
+			case "reschedule_scheduled": {
+				if (itemSchedDate === "") {
+					setOverdueError(t.today.scheduledDateError);
+					return;
+				}
+				await runSingleOverdueAction(task, {
+					kind: "reschedule",
+					committedForDate: null,
+					scheduled: itemSchedDate,
+				});
+				return;
+			}
+			case "reschedule_deadline": {
+				const dlRes = parseDeadlineDraft(itemDeadline, {
+					dateRequired: t.deadline.dateRequiredError,
+					instantRequired: t.deadline.instantRequiredError,
+				});
+				if (!dlRes.ok) {
+					setOverdueError(dlRes.error);
+					return;
+				}
+				await runSingleOverdueAction(task, {
+					kind: "reschedule",
+					hardDeadline: dlRes.value,
+				});
+				return;
+			}
+			case "reschedule_followup": {
+				if (itemFollowUp === "") {
+					setOverdueError(t.today.followUpDateError);
+					return;
+				}
+				await runSingleOverdueAction(task, {
+					kind: "reschedule",
+					followUpAt: itemFollowUp,
+				});
+				return;
+			}
+			case "wait": {
+				await runSingleOverdueAction(task, {
+					kind: "wait",
+					waitingOn: DEFAULT_WAITING_ON,
+					followUpAt: itemWaitFollowUp === "" ? null : itemWaitFollowUp,
+				});
+				return;
+			}
+			case "drop": {
+				await runSingleOverdueAction(task, {
+					kind: "drop",
+					dropReason: "cancelled",
+					...(task.recurrenceRuleId !== null ? { seriesAction: itemSeriesAction } : {}),
+				});
+				return;
+			}
 		}
 	}
 
@@ -189,7 +298,11 @@ export function TodayView({
 		switch (overdueKind) {
 			case "reschedule": {
 				if (rescheduleMode === "today") {
-					action = { kind: "reschedule", committedForDate: today.localDate };
+					action = {
+						kind: "reschedule",
+						committedForDate: today.localDate,
+						activateIfWaiting: true,
+					};
 				} else {
 					if (overdueScheduledDate === "") {
 						setOverdueError(t.today.scheduledDateError);
@@ -217,13 +330,10 @@ export function TodayView({
 			case "done":
 				action = { kind: "done" };
 				break;
-			case "skip":
-				action = { kind: "skip" };
-				break;
 			case "drop":
 				action = {
 					kind: "drop",
-					dropReason: overdueDropReason,
+					dropReason: "cancelled",
 					seriesAction: overdueSeriesAction,
 				};
 				break;
@@ -234,7 +344,7 @@ export function TodayView({
 				return {
 					taskId: item.task.id,
 					expectedVersion: item.task.version,
-					action: { kind: "drop", dropReason: action.dropReason },
+					action: { kind: "drop", dropReason: "cancelled" },
 				};
 			}
 			return {
@@ -296,28 +406,15 @@ export function TodayView({
 						onChange={setWaitFollowUp}
 					/>
 				) : null}
-				{prompt.kind === "drop" ? (
-					<>
-						<select
-							aria-label={t.today.dropReasonAria}
-							value={dropReason}
-							onChange={(e) => setDropReason(e.target.value as DropReason)}
-						>
-							<option value="cancelled">{t.dropReason.cancelled}</option>
-							<option value="handed_off">{t.dropReason.handed_off}</option>
-							<option value="superseded">{t.dropReason.superseded}</option>
-						</select>
-						{prompt.task.recurrenceRuleId !== null ? (
-							<select
-								aria-label={t.today.seriesActionAria}
-								value={seriesAction}
-								onChange={(e) => setSeriesAction(e.target.value as SeriesEndAction)}
-							>
-								<option value="advance_next">{t.seriesAction.advance_next}</option>
-								<option value="end_series">{t.seriesAction.end_series}</option>
-							</select>
-						) : null}
-					</>
+				{prompt.kind === "drop" && prompt.task.recurrenceRuleId !== null ? (
+					<select
+						aria-label={t.today.seriesActionAria}
+						value={seriesAction}
+						onChange={(e) => setSeriesAction(e.target.value as SeriesEndAction)}
+					>
+						<option value="advance_next">{t.seriesAction.advance_next}</option>
+						<option value="end_series">{t.seriesAction.end_series}</option>
+					</select>
 				) : null}
 				<div className="btn-row">
 					<button type="submit" className="btn btn-primary btn-sm" disabled={busyTaskId === taskId}>
@@ -329,6 +426,117 @@ export function TodayView({
 				</div>
 			</form>
 		);
+	}
+
+	function renderOverdueInlineForm(taskId: TaskId) {
+		if (overduePrompt === null || overduePrompt.task.id !== taskId) {
+			return null;
+		}
+		const busy = busyTaskId === taskId;
+		return (
+			<form
+				onSubmit={(e) => void handleOverdueInlineSubmit(e)}
+				onClick={(e) => e.stopPropagation()}
+				className="inline-editor inline-prompt"
+				data-testid={`overdue-inline-form-${taskId}`}
+			>
+				{overduePrompt.kind === "reschedule_scheduled" ? (
+					<DatePicker
+						id={`overdue-item-sched-${taskId}`}
+						value={itemSchedDate}
+						referenceDate={today.localDate}
+						ariaLabel={t.today.rescheduleScheduledDate}
+						clearable={false}
+						onChange={setItemSchedDate}
+					/>
+				) : null}
+				{overduePrompt.kind === "reschedule_deadline" ? (
+					<DeadlineEditor
+						idPrefix={`overdue-item-dl-${taskId}`}
+						value={itemDeadline}
+						referenceDate={today.localDate}
+						onChange={setItemDeadline}
+					/>
+				) : null}
+				{overduePrompt.kind === "reschedule_followup" ? (
+					<DateTimePicker
+						id={`overdue-item-fu-${taskId}`}
+						value={itemFollowUp}
+						tz={DEFAULT_BEIJING_TZ}
+						referenceDate={today.localDate}
+						ariaLabel={t.today.followUpAt}
+						clearable={false}
+						onChange={setItemFollowUp}
+					/>
+				) : null}
+				{overduePrompt.kind === "wait" ? (
+					<DateTimePicker
+						id={`overdue-item-wait-${taskId}`}
+						value={itemWaitFollowUp}
+						tz={DEFAULT_BEIJING_TZ}
+						referenceDate={today.localDate}
+						ariaLabel={t.today.followUpAt}
+						onChange={setItemWaitFollowUp}
+					/>
+				) : null}
+				{overduePrompt.kind === "drop" && overduePrompt.task.recurrenceRuleId !== null ? (
+					<>
+						<span className="muted-text">{t.today.overdueDropConfirmPrompt}</span>
+						<select
+							aria-label={t.today.seriesActionAria}
+							value={itemSeriesAction}
+							onChange={(e) => setItemSeriesAction(e.target.value as SeriesEndAction)}
+						>
+							<option value="advance_next">{t.seriesAction.advance_next}</option>
+							<option value="end_series">{t.seriesAction.end_series}</option>
+						</select>
+					</>
+				) : null}
+				<div className="btn-row">
+					<button
+						type="submit"
+						className="btn btn-primary btn-sm"
+						disabled={busy}
+						data-testid={`overdue-inline-confirm-${taskId}`}
+					>
+						{t.common.confirm}
+					</button>
+					<button
+						type="button"
+						className="btn btn-ghost btn-sm"
+						disabled={busy}
+						onClick={() => setOverduePrompt(null)}
+					>
+						{t.common.cancel}
+					</button>
+				</div>
+			</form>
+		);
+	}
+
+	function triggerAbandonTask(task: Task): void {
+		if (task.recurrenceRuleId !== null) {
+			setSeriesAction("advance_next");
+			setPrompt({ kind: "drop", task });
+			return;
+		}
+		void runTaskAction(task.id, () =>
+			onTransitionTask(task.id, {
+				targetStatus: "Dropped",
+				expectedVersion: task.version,
+				dropReason: "cancelled",
+			}),
+		);
+	}
+
+	function triggerOverdueAbandon(task: Task): void {
+		if (task.recurrenceRuleId !== null) {
+			setOverdueError(null);
+			setItemSeriesAction("advance_next");
+			setOverduePrompt({ kind: "drop", task });
+			return;
+		}
+		void runSingleOverdueAction(task, { kind: "drop", dropReason: "cancelled" });
 	}
 
 	return (
@@ -408,140 +616,7 @@ export function TodayView({
 				) : null}
 			</div>
 
-			{/* InProgress Section */}
-			<div className="panel" data-testid="today-inprogress-section">
-				<div className="panel-header">
-					<h3>{t.today.inProgressHeading(inProgressItems.length)}</h3>
-				</div>
-				<PaginatedList
-					items={inProgressItems}
-					emptyText={t.today.inProgressEmpty}
-					getKey={(item) => item.task.id}
-					renderItem={(item: TodayWindowItem) => {
-						const { task } = item;
-						const stateEnteredAt =
-							task.lifecycle.status === "InProgress" ? task.lifecycle.stateEnteredAt : task.updatedAt;
-						const busy = busyTaskId === task.id;
-
-						return (
-							<div
-								className="task-card task-card-clickable"
-								role="button"
-								tabIndex={0}
-								data-testid={`today-item-${task.id}`}
-								onClick={() => onOpenTask(task.id)}
-								onKeyDown={(e) => {
-									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-										e.preventDefault();
-										onOpenTask(task.id);
-									}
-								}}
-							>
-								<div className="task-row">
-									<div className="task-title-block">
-										<div className="task-title-line">
-											<span className="task-title">{task.title}</span>
-											<span className="badge badge-active">{t.taskStatus.InProgress}</span>
-											{renderTodayTaskMeta(task, item.effectiveAreaId)}
-										</div>
-										<div className="task-meta-line">
-											<span>
-												{t.today.ageLabel}:{" "}
-												{formatLocalizedWorkItemAge(task.firstStartedAt, stateEnteredAt, clock.nowUtc, lang)}
-											</span>
-											{task.hardDeadline !== null ? (
-												<span>
-													{t.today.dueLabel}: {formatDeadline(task.hardDeadline, clock, lang)}
-												</span>
-											) : null}
-										</div>
-									</div>
-									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											disabled={busy}
-											onClick={() =>
-												void runTaskAction(task.id, () =>
-													onTransitionTask(task.id, {
-														targetStatus: "Active",
-														expectedVersion: task.version,
-													}),
-												)
-											}
-										>
-											{t.today.pause}
-										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											disabled={busy}
-											onClick={() => {
-												setWaitFollowUp("");
-												setPrompt({ kind: "wait", task });
-											}}
-										>
-											{t.today.wait}
-										</button>
-										<button
-											type="button"
-											className="btn btn-primary btn-sm"
-											disabled={busy}
-											onClick={() =>
-												void runTaskAction(task.id, () =>
-													onTransitionTask(task.id, {
-														targetStatus: "Done",
-														expectedVersion: task.version,
-													}),
-												)
-											}
-										>
-											{t.today.done}
-										</button>
-										{task.recurrenceRuleId !== null ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												disabled={busy}
-												onClick={() =>
-													void runTaskAction(task.id, () =>
-														onTransitionTask(task.id, {
-															targetStatus: "Skipped",
-															expectedVersion: task.version,
-														}),
-													)
-												}
-											>
-												{t.today.skip}
-											</button>
-										) : null}
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm text-danger"
-											disabled={busy}
-											onClick={() => {
-												setDropReason("cancelled");
-												setSeriesAction("advance_next");
-												setPrompt({ kind: "drop", task });
-											}}
-										>
-											{t.today.drop}
-										</button>
-										<PriorityStarButton
-											task={task}
-											onTogglePriority={onTogglePriority}
-											disabled={busy}
-										/>
-									</div>
-								</div>
-								{renderPromptForm(task.id)}
-							</div>
-						);
-					}}
-				/>
-			</div>
-
-			{/* Committed Section */}
+			{/* Committed for Today Section */}
 			<div className="panel" data-testid="today-committed-section">
 				<div className="panel-header">
 					<h3>{t.today.committedHeading(committedItems.length)}</h3>
@@ -553,7 +628,7 @@ export function TodayView({
 					renderItem={(item: TodayWindowItem) => {
 						const { task, availability, isAdvanceCommitment } = item;
 						const busy = busyTaskId === task.id;
-						const canStart = availability === "Ready";
+						const isWaiting = task.lifecycle.status === "Waiting";
 
 						return (
 							<div
@@ -573,12 +648,16 @@ export function TodayView({
 									<div className="task-title-block">
 										<div className="task-title-line">
 											<span className="task-title">{task.title}</span>
-											{availability !== null ? (
+											{isWaiting ? (
+												<span className="badge badge-warn">{t.taskStatus.Waiting}</span>
+											) : availability !== null ? (
 												<span className={`badge badge-avail-${availability.toLowerCase()}`}>
 													{t.availability[availability]}
 												</span>
 											) : (
-												<span className="badge badge-warn">{t.taskStatus[task.lifecycle.status]}</span>
+												<span className="badge badge-neutral">
+													{t.taskStatus[task.lifecycle.status]}
+												</span>
 											)}
 											{isAdvanceCommitment && task.committedForDate !== null ? (
 												<span className="badge badge-advance" data-testid={`advance-badge-${task.id}`}>
@@ -595,7 +674,8 @@ export function TodayView({
 											) : null}
 											{task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null ? (
 												<span>
-													{t.today.followUpLabel}: {formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
+													{t.today.followUpLabel}:{" "}
+													{formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
 												</span>
 											) : null}
 											{task.hardDeadline !== null ? (
@@ -606,21 +686,24 @@ export function TodayView({
 										</div>
 									</div>
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										<button
-											type="button"
-											className="btn btn-primary btn-sm"
-											disabled={busy || !canStart}
-											onClick={() =>
-												void runTaskAction(task.id, () =>
-													onTransitionTask(task.id, {
-														targetStatus: "InProgress",
-														expectedVersion: task.version,
-													}),
-												)
-											}
-										>
-											{t.today.start}
-										</button>
+										{isWaiting ? (
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm"
+												data-testid={`today-activate-${task.id}`}
+												disabled={busy}
+												onClick={() =>
+													void runTaskAction(task.id, () =>
+														onTransitionTask(task.id, {
+															targetStatus: "Active",
+															expectedVersion: task.version,
+														}),
+													)
+												}
+											>
+												{t.today.setActive}
+											</button>
+										) : null}
 										<button
 											type="button"
 											className="btn btn-ghost btn-sm"
@@ -636,7 +719,7 @@ export function TodayView({
 										</button>
 										<button
 											type="button"
-											className="btn btn-ghost btn-sm"
+											className="btn btn-primary btn-sm"
 											disabled={busy}
 											onClick={() =>
 												void runTaskAction(task.id, () =>
@@ -649,43 +732,24 @@ export function TodayView({
 										>
 											{t.today.done}
 										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											disabled={busy}
-											onClick={() => {
-												setWaitFollowUp("");
-												setPrompt({ kind: "wait", task });
-											}}
-										>
-											{t.today.wait}
-										</button>
-										{task.recurrenceRuleId !== null ? (
+										{!isWaiting ? (
 											<button
 												type="button"
 												className="btn btn-ghost btn-sm"
 												disabled={busy}
-												onClick={() =>
-													void runTaskAction(task.id, () =>
-														onTransitionTask(task.id, {
-															targetStatus: "Skipped",
-															expectedVersion: task.version,
-														}),
-													)
-												}
+												onClick={() => {
+													setWaitFollowUp("");
+													setPrompt({ kind: "wait", task });
+												}}
 											>
-												{t.today.skip}
+												{t.today.wait}
 											</button>
 										) : null}
 										<button
 											type="button"
 											className="btn btn-ghost btn-sm text-danger"
 											disabled={busy}
-											onClick={() => {
-												setDropReason("cancelled");
-												setSeriesAction("advance_next");
-												setPrompt({ kind: "drop", task });
-											}}
+											onClick={() => triggerAbandonTask(task)}
 										>
 											{t.today.drop}
 										</button>
@@ -703,7 +767,7 @@ export function TodayView({
 				/>
 			</div>
 
-			{/* Scheduled Due Pull Candidates */}
+			{/* Due Today Section */}
 			<div className="panel" data-testid="today-scheduled-section">
 				<div className="panel-header">
 					<h3>{t.today.scheduledHeading(scheduledDueItems.length)}</h3>
@@ -714,7 +778,10 @@ export function TodayView({
 					getKey={(item) => item.task.id}
 					renderItem={(item: TodayScheduledSuggestion) => {
 						const { task, isPastDue } = item;
+						const dueKind = item.dueKind ?? "scheduled";
 						const busy = busyTaskId === task.id;
+						const isWaiting = task.lifecycle.status === "Waiting";
+
 						return (
 							<div
 								className="task-card task-card-clickable"
@@ -733,6 +800,12 @@ export function TodayView({
 									<div className="task-title-block">
 										<div className="task-title-line">
 											<span className="task-title">{task.title}</span>
+											<span
+												className={`badge ${dueKindBadgeClass(dueKind)}`}
+												data-testid={`due-kind-badge-${task.id}`}
+											>
+												{t.today.dueKinds[dueKind]}
+											</span>
 											{isPastDue ? <span className="badge badge-warn">{t.today.pastScheduled}</span> : null}
 											{renderTodayTaskMeta(task, item.effectiveAreaId)}
 										</div>
@@ -740,6 +813,12 @@ export function TodayView({
 											{task.scheduled !== null ? (
 												<span>
 													{t.today.scheduledLabel}: {formatLocalDate(task.scheduled, lang)}
+												</span>
+											) : null}
+											{task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null ? (
+												<span>
+													{t.today.followUpLabel}:{" "}
+													{formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
 												</span>
 											) : null}
 											{task.hardDeadline !== null ? (
@@ -750,6 +829,24 @@ export function TodayView({
 										</div>
 									</div>
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+										{isWaiting ? (
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm"
+												data-testid={`due-activate-${task.id}`}
+												disabled={busy}
+												onClick={() =>
+													void runTaskAction(task.id, () =>
+														onTransitionTask(task.id, {
+															targetStatus: "Active",
+															expectedVersion: task.version,
+														}),
+													)
+												}
+											>
+												{t.today.setActive}
+											</button>
+										) : null}
 										<button
 											type="button"
 											className="btn btn-primary btn-sm"
@@ -776,7 +873,7 @@ export function TodayView({
 				/>
 			</div>
 
-			{/* Low-Shame Batch Overdue Triage */}
+			{/* Gentle Overdue Triage */}
 			<div className="panel" data-testid="today-overdue-section">
 				<div className="panel-header">
 					<div>
@@ -830,7 +927,6 @@ export function TodayView({
 									<option value="wait">{t.today.overdueActions.wait}</option>
 									<option value="someday">{t.today.overdueActions.someday}</option>
 									<option value="done">{t.today.overdueActions.done}</option>
-									<option value="skip">{t.today.overdueActions.skip}</option>
 									<option value="drop">{t.today.overdueActions.drop}</option>
 								</select>
 							</div>
@@ -883,36 +979,20 @@ export function TodayView({
 								</div>
 							) : null}
 
-							{overdueKind === "drop" ? (
-								<>
-									<div>
-										<label htmlFor="overdue-drop-reason" className="field-label">
-											{t.today.dropReason}
-										</label>
-										<select
-											id="overdue-drop-reason"
-											value={overdueDropReason}
-											onChange={(e) => setOverdueDropReason(e.target.value as DropReason)}
-										>
-											<option value="cancelled">{t.dropReason.cancelled}</option>
-											<option value="handed_off">{t.dropReason.handed_off}</option>
-											<option value="superseded">{t.dropReason.superseded}</option>
-										</select>
-									</div>
-									<div>
-										<label htmlFor="overdue-series-action" className="field-label">
-											{t.today.seriesAction}
-										</label>
-										<select
-											id="overdue-series-action"
-											value={overdueSeriesAction}
-											onChange={(e) => setOverdueSeriesAction(e.target.value as SeriesEndAction)}
-										>
-											<option value="advance_next">{t.seriesAction.advance_next}</option>
-											<option value="end_series">{t.seriesAction.end_series}</option>
-										</select>
-									</div>
-								</>
+							{overdueKind === "drop" && selectedOverdueHasRecurring ? (
+								<div>
+									<label htmlFor="overdue-series-action" className="field-label">
+										{t.today.seriesAction}
+									</label>
+									<select
+										id="overdue-series-action"
+										value={overdueSeriesAction}
+										onChange={(e) => setOverdueSeriesAction(e.target.value as SeriesEndAction)}
+									>
+										<option value="advance_next">{t.seriesAction.advance_next}</option>
+										<option value="end_series">{t.seriesAction.end_series}</option>
+									</select>
+								</div>
 							) : null}
 						</div>
 
@@ -924,12 +1004,22 @@ export function TodayView({
 					</form>
 				) : null}
 
+				{overdueItems.length === 0 && overdueError !== null ? (
+					<div className="alert-inline alert-danger" role="alert">
+						{overdueError}
+					</div>
+				) : null}
+
 				<PaginatedList
 					items={overdueItems}
 					emptyText={t.today.overdueEmpty}
 					getKey={(item) => item.task.id}
 					renderItem={(item: TodayOverdueItem) => {
 						const { task } = item;
+						const overdueKind = item.overdueKind ?? "scheduled";
+						const busy = busyTaskId === task.id;
+						const tomorrow = addCalendarDays(today.localDate, 1);
+
 						return (
 							<div
 								className="task-card task-card-clickable"
@@ -963,23 +1053,187 @@ export function TodayView({
 										<div className="task-title-block">
 											<div className="task-title-line">
 												<span className="task-title">{task.title}</span>
-												<span className="badge badge-warn">{t.today.daysOverdue(item.daysOverdue)}</span>
+												<span
+													className={`badge ${overdueKindBadgeClass(overdueKind)}`}
+													data-testid={`overdue-kind-badge-${task.id}`}
+												>
+													{t.today.overdueKinds[overdueKind]}
+												</span>
+												<span className="badge badge-neutral">
+													{t.today.daysOverdue(item.daysOverdue)}
+												</span>
 												{renderTodayTaskMeta(task, item.effectiveAreaId)}
 											</div>
 											<div className="task-meta-line">
-												<span>
-													{t.today.committedLabel}: {formatLocalDate(item.committedForDate, lang)}
-												</span>
+												{overdueKind === "waitingFollowUp" &&
+												task.lifecycle.status === "Waiting" &&
+												task.lifecycle.followUpAt !== null ? (
+													<span>
+														{t.today.followUpLabel}:{" "}
+														{formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
+													</span>
+												) : overdueKind === "hardDeadline" && task.hardDeadline !== null ? (
+													<span>
+														{t.today.dueLabel}: {formatDeadline(task.hardDeadline, clock, lang)}
+													</span>
+												) : (
+													<span>
+														{t.today.committedLabel}: {formatLocalDate(item.committedForDate, lang)}
+													</span>
+												)}
 												<span>
 													{t.today.statusLabel}: {t.taskStatus[task.lifecycle.status]}
 												</span>
 											</div>
 										</div>
 									</div>
+
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										<PriorityStarButton task={task} onTogglePriority={onTogglePriority} />
+										{overdueKind === "waitingFollowUp" ? (
+											<>
+												<button
+													type="button"
+													className="btn btn-primary btn-sm"
+													data-testid={`overdue-today-${task.id}`}
+													title={t.today.overdueAddToTodayWaitingHint}
+													disabled={busy}
+													onClick={() =>
+														void runSingleOverdueAction(task, {
+															kind: "reschedule",
+															committedForDate: today.localDate,
+															activateIfWaiting: true,
+														})
+													}
+												>
+													{t.today.overdueAddToToday}
+												</button>
+												<button
+													type="button"
+													className="btn btn-ghost btn-sm"
+													data-testid={`overdue-reschedule-fu-${task.id}`}
+													disabled={busy}
+													onClick={() => {
+														setOverdueError(null);
+														setItemFollowUp(
+															resolveLocalDateTimeInTz(tomorrow, "09:00:00", DEFAULT_BEIJING_TZ),
+														);
+														setOverduePrompt({ kind: "reschedule_followup", task });
+													}}
+												>
+													{t.today.overdueRescheduleFollowUp}
+												</button>
+											</>
+										) : overdueKind === "hardDeadline" ? (
+											<>
+												<button
+													type="button"
+													className="btn btn-primary btn-sm"
+													data-testid={`overdue-today-${task.id}`}
+													disabled={busy}
+													onClick={() =>
+														void runSingleOverdueAction(task, {
+															kind: "reschedule",
+															committedForDate: today.localDate,
+														})
+													}
+												>
+													{t.today.overdueAddToToday}
+												</button>
+												<button
+													type="button"
+													className="btn btn-ghost btn-sm"
+													data-testid={`overdue-reschedule-dl-${task.id}`}
+													disabled={busy}
+													onClick={() => {
+														setOverdueError(null);
+														setItemDeadline({
+															kind: "date",
+															date: tomorrow,
+															utc: "",
+															tz: DEFAULT_BEIJING_TZ,
+														});
+														setOverduePrompt({ kind: "reschedule_deadline", task });
+													}}
+												>
+													{t.today.overdueRescheduleDeadline}
+												</button>
+											</>
+										) : (
+											<>
+												<button
+													type="button"
+													className="btn btn-primary btn-sm"
+													data-testid={`overdue-today-${task.id}`}
+													disabled={busy}
+													onClick={() =>
+														void runSingleOverdueAction(task, {
+															kind: "reschedule",
+															committedForDate: today.localDate,
+														})
+													}
+												>
+													{t.today.overdueAddToToday}
+												</button>
+												<button
+													type="button"
+													className="btn btn-ghost btn-sm"
+													data-testid={`overdue-reschedule-${task.id}`}
+													disabled={busy}
+													onClick={() => {
+														setOverdueError(null);
+														setItemSchedDate(tomorrow);
+														setOverduePrompt({ kind: "reschedule_scheduled", task });
+													}}
+												>
+													{t.today.overdueRescheduleScheduled}
+												</button>
+											</>
+										)}
+
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm"
+											data-testid={`overdue-done-${task.id}`}
+											disabled={busy}
+											onClick={() => void runSingleOverdueAction(task, { kind: "done" })}
+										>
+											{t.today.done}
+										</button>
+
+										{overdueKind !== "waitingFollowUp" ? (
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm"
+												data-testid={`overdue-wait-${task.id}`}
+												disabled={busy}
+												onClick={() => {
+													setOverdueError(null);
+													setItemWaitFollowUp("");
+													setOverduePrompt({ kind: "wait", task });
+												}}
+											>
+												{t.today.wait}
+											</button>
+										) : null}
+
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm text-danger"
+											data-testid={`overdue-drop-${task.id}`}
+											disabled={busy}
+											onClick={() => triggerOverdueAbandon(task)}
+										>
+											{t.today.drop}
+										</button>
+
+										<PriorityStarButton
+											task={task}
+											onTogglePriority={onTogglePriority}
+											disabled={busy}
+										/>
 									</div>
 								</div>
+								{renderOverdueInlineForm(task.id)}
 							</div>
 						);
 					}}
