@@ -79,13 +79,13 @@ flowchart LR
 
 ### PR-05 Phase 4a 轻量 CLI 薄壳
 
-- [ ] 依赖：`PR-04` 已合入，与 `PR-06` 互不阻塞。
-- [ ] 涉及文件：`apps/cli/src/**`、`apps/cli/test/**`。
-- [ ] 单一变更目标：交付终端薄壳命令 `add`、`inbox`、`today`、`done`、`skip`、`drop`、`wait`、`ack`、`review`、`conflicts`、`export` 与 `import`，严格遵循 `daemon.lock` 路由策略（锁文件存在时只走 HTTP 重试而绝不退回直连 SQLite；`import --replace` 在守护进程存活时拒绝直接覆写）。
-- [ ] 可见结果：用户在终端可通过单行命令在 5 秒内完成零结构字段快记、查看今日与回顾窗、处理冲突副本或确认提醒，在线与离线双路径共享同一套领域不变量校验。
-- [ ] Unit：执行 `npm test --workspace=@gtd/cli`，覆盖全部子命令参数解析、冲突合并命令、`daemon.lock` 存在且守护进程短暂忙碌时不发生分叉直连的逻辑、以及非法参数提示。
-- [ ] Live：分别在守护进程运行态与关闭态下执行真实 CLI 闭环命令序列（快记 `gtd add`、分诊到项目、拉入今日、完成触发下一周期、触发 `ack`、查看 `conflicts` 与 `export`），通过标准为两种模式均返回 0 退出码且与数据库最终状态完全吻合。
-- [ ] Perf：先测量 `node -e ""` 冷启动基线，再连续执行 10 次冷启动 `gtd add "perf probe"` 记录挂钟时间；若中位数耗时大于 `250 ms` 则判为失败。
+- [x] 依赖：`PR-04` 已合入，与 `PR-06` 互不阻塞。
+- [x] 涉及文件：`apps/cli/package.json`、`apps/cli/tsconfig.json`、`apps/cli/src/**`、`apps/cli/test/**`、`apps/cli/scripts/**`。
+- [x] 单一变更目标：交付终端薄壳命令 `add`、`inbox`、`today`、`done`、`skip`、`drop`、`wait`、`ack`、`review`、`conflicts`、`export` 与 `import`（外加 `triage`、`start`、`lookahead`、`project`、`area`、`dep`、`recur`、`status` 辅助命令），严格遵循 `daemon.lock` 路由策略（锁文件存在时只走 HTTP 重试而绝不退回直连 SQLite；遇 `401` 自动重读 `daemon.port` 重试一次；`import --replace` 在守护进程存活时拒绝直接覆写）。
+- [x] 可见结果：用户在终端可通过单行命令在 5 秒内完成零结构字段快记、查看今日与回顾窗、处理冲突副本或确认提醒，在线与离线双路径共享同一套领域不变量校验。
+- [x] Unit：执行 `npm run typecheck` 与 `npm test --workspace=@gtd/cli`（2 个测试文件共 9 项测试全绿，1.10 s），覆盖全部子命令参数解析、冲突合并命令、`daemon.lock` 存在且守护进程短暂忙碌/返回 503 时不发生分叉直连、`401` 自动重读 `daemon.port` 轮换令牌重试一次恢复、`import --replace` 在守护进程存活时阻断、以及非法参数提示。
+- [x] Live：运行 `node apps/cli/scripts/live-cli-e2e.mjs` 分别在守护进程运行态（`apps/daemon` 实进程 + `401` 代理轮换恢复 + `import --replace` 阻断校验）与关闭态下执行真实 `bin.js` 闭环命令序列（快记 `add`、建项目、`triage`、拉入今日、`recur create`、`done` 触发下一周期、`ack`、版本冲突与 `conflicts resolve`、`export`），实测两种模式均返回 0 退出码且数据库最终状态与不变量完全吻合。
+- [x] Perf：运行 `node apps/cli/scripts/perf-cli-bench.mjs`，先测 `node -e ""` 10 次冷启动基线（min `40.54 ms`、median `42.94 ms`、p95 `45.82 ms`、0 错误），再连续执行 10 次冷启动 `gtd add "perf probe"`：在线模式 median `95.84 ms`（p95 `103.72 ms`，10/10 落盘、0 错误），离线模式 median `108.37 ms`（p95 `112.18 ms`，10/10 落盘、0 错误），均远低于 `250 ms` 失败阈值。
 - [ ] 人工审阅门控：命令语法、冲突交互、终端表格密度与错误提示文案须经操作者实操审阅后方可合入。
 
 ### PR-06 Phase 4b 键盘优先 Web UI

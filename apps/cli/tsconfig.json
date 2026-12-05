@@ -2,11 +2,14 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "types": ["node"]
   },
   "include": ["src"],
   "references": [
     { "path": "../../packages/domain" },
-    { "path": "../../packages/app" }
+    { "path": "../../packages/storage" },
+    { "path": "../../packages/app" },
+    { "path": "../../apps/daemon" }
   ]
 }

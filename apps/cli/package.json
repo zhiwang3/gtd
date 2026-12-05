@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "gtd": "./dist/bin.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -11,7 +14,9 @@
   },
   "dependencies": {
     "@gtd/domain": "*",
-    "@gtd/app": "*"
+    "@gtd/storage": "*",
+    "@gtd/app": "*",
+    "@gtd/daemon": "*"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests"
