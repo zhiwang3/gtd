@@ -5,9 +5,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	DEFAULT_USER_SETTINGS,
 	createEmptySnapshot,
+	parseIanaTimeZone,
+	parseIsoUtc,
+	parsePlainDate,
 	type DomainSnapshot,
+	type LookaheadWindow,
+	type PlainDate,
 	type ReviewWindow,
 	type TodayWindow,
+	type UserSettings,
 } from "@gtd/domain";
 import { App } from "../src/App.js";
 import { buildActiveAlertEntries } from "../src/alerts-view.js";
@@ -16,20 +22,180 @@ import {
 	type AlertsOverview,
 	type CaptureTaskPayload,
 	type ResolveConflictPayload,
+	type TransitionTaskPayload,
 	type TriageTaskPayload,
+	type UpdateProjectPayload,
 	type UpdateSettingsPayload,
 } from "../src/api.js";
-import { TEST_DATE, TEST_NOW_UTC, createStubApi, makeTask, tid } from "./fixtures.js";
+import { DatePicker } from "../src/components/DatePicker.js";
+import { DateTimePicker } from "../src/components/DateTimePicker.js";
+import { QuickCaptureModal } from "../src/components/QuickCaptureModal.js";
+import { TimeZoneSelect } from "../src/components/TimeZoneSelect.js";
+import {
+	I18nProvider,
+	LANG_STORAGE_KEY,
+	en,
+	formatDateTime,
+	formatLocalDate,
+	formatPriorityLabel,
+	zh,
+} from "../src/i18n.js";
+import { TEST_DATE, TEST_NOW_UTC, TEST_TZ, createStubApi, makeProject, makeTask, pid, tid } from "./fixtures.js";
+
+const TEST_SETTINGS: UserSettings = {
+	...DEFAULT_USER_SETTINGS,
+	defaultAlertLevel: "Silent",
+};
 
 afterEach(() => {
 	cleanup();
+	localStorage.clear();
 });
 
-describe("Quick Capture hotkeys & submission", () => {
-	it("opens via c outside inputs, ignores c inside inputs, opens via Ctrl+K inside inputs, and submits with zero required metadata", async () => {
+describe("i18n dictionary parity and date formatting", () => {
+	it("keeps zh and en translation keys strictly identical and never leaks Chinese date units in en mode", () => {
+		function collectKeyPaths(obj: unknown, prefix = ""): string[] {
+			if (typeof obj !== "object" || obj === null || Array.isArray(obj)) {
+				return [prefix];
+			}
+			const keys = Object.keys(obj).sort();
+			const out: string[] = [];
+			for (const k of keys) {
+				const path = prefix ? `${prefix}.${k}` : k;
+				const val = (obj as Record<string, unknown>)[k];
+				if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+					out.push(...collectKeyPaths(val, path));
+				} else {
+					out.push(path);
+				}
+			}
+			return out;
+		}
+
+		expect(collectKeyPaths(zh)).toEqual(collectKeyPaths(en));
+
+		const plainRes = parsePlainDate("2026-12-05");
+		const isoRes = parseIsoUtc("2026-12-05T09:30:00.000Z");
+		const tzRes = parseIanaTimeZone("Asia/Shanghai");
+		expect(plainRes.ok && isoRes.ok && tzRes.ok).toBe(true);
+		if (!plainRes.ok || !isoRes.ok || !tzRes.ok) return;
+
+		const zhDate = formatLocalDate(plainRes.value, "zh");
+		const enDate = formatLocalDate(plainRes.value, "en");
+		expect(zhDate).toBe("2026年12月5日");
+		expect(enDate).toBe("Dec 5, 2026");
+		expect(enDate).not.toMatch(/[年月日]/);
+
+		const zhDt = formatDateTime(isoRes.value, tzRes.value, "zh");
+		const enDt = formatDateTime(isoRes.value, tzRes.value, "en");
+		expect(zhDt).toContain("2026年12月5日");
+		expect(enDt).toContain("Dec 5, 2026");
+		expect(enDt).not.toMatch(/[年月日]/);
+
+		// Plain priority labels never expose P1/P2/P3
+		expect(formatPriorityLabel("P1", "zh")).toBe("重要");
+		expect(formatPriorityLabel("P2", "zh")).toBe("普通");
+		expect(formatPriorityLabel("P3", "zh")).toBe("不急");
+		expect(formatPriorityLabel("P1", "en")).toBe("High");
+		expect(formatPriorityLabel("P2", "en")).toBe("Normal");
+		expect(formatPriorityLabel("P3", "en")).toBe("Low");
+	});
+});
+
+describe("DatePicker, DateTimePicker, and TimeZoneSelect", () => {
+	it("formats DatePicker per locale without <input type='date'> and updates via calendar day click", () => {
+		const onChange = vi.fn();
+		const { container, unmount } = render(
+			<I18nProvider initialLanguage="zh">
+				<DatePicker value={TEST_DATE} referenceDate={TEST_DATE} onChange={onChange} testId="dp-test" />
+			</I18nProvider>,
+		);
+
+		expect(container.querySelector('input[type="date"]')).toBeNull();
+		const trigger = within(screen.getByTestId("dp-test")).getByRole("button");
+		expect(trigger).toHaveTextContent("2026年4月10日");
+
+		fireEvent.click(trigger);
+		const day15 = container.querySelector('button[data-date="2026-04-15"]');
+		expect(day15).not.toBeNull();
+		fireEvent.click(day15!);
+		expect(onChange).toHaveBeenCalledWith("2026-04-15");
+		unmount();
+
+		render(
+			<I18nProvider initialLanguage="en">
+				<DatePicker value={TEST_DATE} referenceDate={TEST_DATE} onChange={onChange} testId="dp-test" />
+			</I18nProvider>,
+		);
+		const enTrigger = within(screen.getByTestId("dp-test")).getByRole("button");
+		expect(enTrigger).toHaveTextContent("Apr 10, 2026");
+		expect(enTrigger.textContent).not.toMatch(/[年月日]/);
+
+		fireEvent.click(enTrigger);
+		fireEvent.click(screen.getByRole("button", { name: "Tomorrow" }));
+		expect(onChange).toHaveBeenCalledWith("2026-04-11");
+
+		fireEvent.click(enTrigger);
+		fireEvent.click(screen.getByRole("button", { name: "Next Mon" }));
+		expect(onChange).toHaveBeenCalledWith("2026-04-13");
+
+		fireEvent.click(enTrigger);
+		fireEvent.click(screen.getByRole("button", { name: "+1w" }));
+		expect(onChange).toHaveBeenCalledWith("2026-04-17");
+
+		fireEvent.click(enTrigger);
+		fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+		expect(onChange).toHaveBeenCalledWith("");
+	});
+
+	it("DateTimePicker resolves selected date and 15-minute slot into IsoUtc in target tz", () => {
+		const onChange = vi.fn();
+		render(
+			<I18nProvider initialLanguage="en">
+				<DateTimePicker
+					value=""
+					tz={TEST_TZ}
+					referenceDate={TEST_DATE}
+					onChange={onChange}
+					testId="dtp-test"
+				/>
+			</I18nProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "Tomorrow 9:00" }));
+		// 2026-04-11 09:00 EDT (UTC-4) -> 2026-04-11T13:00:00.000Z
+		expect(onChange).toHaveBeenCalledWith("2026-04-11T13:00:00.000Z");
+	});
+
+	it("TimeZoneSelect rejects invalid/unlisted free-text input and only emits valid IANA zones", () => {
+		const onChange = vi.fn();
+		render(
+			<I18nProvider initialLanguage="en">
+				<TimeZoneSelect value={TEST_TZ} onChange={onChange} testId="tz-test" />
+			</I18nProvider>,
+		);
+
+		const trigger = within(screen.getByTestId("tz-test")).getByRole("button");
+		fireEvent.click(trigger);
+
+		const searchInput = screen.getByRole("combobox");
+		fireEvent.change(searchInput, { target: { value: "Mars/Olympus" } });
+		expect(screen.getByRole("status")).toHaveTextContent("No matching time zone");
+		fireEvent.keyDown(searchInput, { key: "Enter" });
+		expect(onChange).not.toHaveBeenCalled();
+
+		fireEvent.change(searchInput, { target: { value: "Asia/Shanghai" } });
+		const option = screen.getByRole("option", { name: "Asia/Shanghai" });
+		fireEvent.click(option);
+		expect(onChange).toHaveBeenCalledWith("Asia/Shanghai");
+	});
+});
+
+describe("Quick Capture hotkeys, defaults, & submission", () => {
+	it("defaults alertLevel to Silent, opens via c and Ctrl+K, and submits with zero required metadata", async () => {
 		const capturedPayloads: CaptureTaskPayload[] = [];
 		const inboxSearchSnapshot: DomainSnapshot = {
-			...createEmptySnapshot(DEFAULT_USER_SETTINGS),
+			...createEmptySnapshot(TEST_SETTINGS),
 			tasks: [makeTask({ id: tid("inb-1"), title: "Existing inbox", lifecycle: { status: "Inbox" } })],
 		};
 
@@ -53,7 +219,7 @@ describe("Quick Capture hotkeys & submission", () => {
 			expect(screen.getByTestId("inbox-view")).toBeInTheDocument();
 		});
 
-		const searchInput = screen.getByLabelText("Filter inbox tasks");
+		const searchInput = screen.getByLabelText(zh.inbox.searchLabel);
 		searchInput.focus();
 
 		// Pressing 'c' inside an input must NOT open Quick Capture
@@ -62,7 +228,15 @@ describe("Quick Capture hotkeys & submission", () => {
 
 		// Pressing Ctrl+K inside an input MUST open Quick Capture
 		fireEvent.keyDown(searchInput, { key: "k", ctrlKey: true });
-		expect(await screen.findByTestId("quick-capture-modal")).toBeInTheDocument();
+		const modal = await screen.findByTestId("quick-capture-modal");
+		expect(modal).toBeInTheDocument();
+
+		// Expand optional details: verify default alertLevel is Silent and no P1/P2/P3 or timebox/committed date inputs exist
+		fireEvent.click(within(modal).getByTestId("qc-toggle-details"));
+		expect((within(modal).getByLabelText(zh.quickCapture.alertLevel) as HTMLSelectElement).value).toBe("Silent");
+		expect(modal.querySelector('input[type="date"]')).toBeNull();
+		expect(within(modal).queryByLabelText(/Estimated|Timebox|预估|时间盒/i)).toBeNull();
+		expect(within(modal).getByLabelText(zh.quickCapture.priority)).not.toHaveTextContent(/P1|P2|P3/);
 
 		// Esc closes the modal
 		fireEvent.keyDown(window, { key: "Escape" });
@@ -81,6 +255,23 @@ describe("Quick Capture hotkeys & submission", () => {
 		await waitFor(() => {
 			expect(screen.queryByTestId("quick-capture-modal")).not.toBeInTheDocument();
 		});
+	});
+
+	it("QuickCaptureModal standalone defaults alertLevel to Silent even without props", () => {
+		render(
+			<I18nProvider initialLanguage="zh">
+				<QuickCaptureModal
+					open={true}
+					defaultTz={TEST_TZ}
+					projects={[]}
+					areas={[]}
+					onClose={() => {}}
+					onSubmit={async () => {}}
+				/>
+			</I18nProvider>,
+		);
+		fireEvent.click(screen.getByTestId("qc-toggle-details"));
+		expect((screen.getByLabelText(zh.quickCapture.alertLevel) as HTMLSelectElement).value).toBe("Silent");
 	});
 });
 
@@ -102,7 +293,7 @@ describe("Inbox batch triage form", () => {
 
 		const api = createStubApi({
 			getSnapshot: async () => ({
-				...createEmptySnapshot(DEFAULT_USER_SETTINGS),
+				...createEmptySnapshot(TEST_SETTINGS),
 				tasks: [t1, t2],
 			}),
 			triageTask: async (id, payload) => {
@@ -116,22 +307,21 @@ describe("Inbox batch triage form", () => {
 			expect(screen.getByTestId("inbox-item-inb-a")).toBeInTheDocument();
 		});
 
-		// Select both tasks
-		fireEvent.click(screen.getByLabelText("Select Draft proposal"));
-		fireEvent.click(screen.getByLabelText("Select Schedule dentist"));
+		fireEvent.click(screen.getByLabelText(zh.inbox.selectItemAria("Draft proposal")));
+		fireEvent.click(screen.getByLabelText(zh.inbox.selectItemAria("Schedule dentist")));
 
 		const batchForm = screen.getByTestId("inbox-batch-form");
-		fireEvent.change(within(batchForm).getByLabelText("Target Status"), {
+		fireEvent.change(within(batchForm).getByLabelText(zh.inbox.targetStatus), {
 			target: { value: "Waiting" },
 		});
 
 		// Empty waitingOn is rejected client-side without calling API
 		fireEvent.submit(batchForm);
-		expect(await within(batchForm).findByRole("alert")).toHaveTextContent(/waitingOn|Waiting On/i);
+		expect(await within(batchForm).findByRole("alert")).toHaveTextContent(/INV-02/);
 		expect(triageCalls).toHaveLength(0);
 
 		// Fill waitingOn and submit
-		fireEvent.change(within(batchForm).getByLabelText("Waiting On *"), {
+		fireEvent.change(within(batchForm).getByLabelText(zh.inbox.waitingOnRequired), {
 			target: { value: "Alice" },
 		});
 		fireEvent.submit(batchForm);
@@ -150,15 +340,126 @@ describe("Inbox batch triage form", () => {
 	});
 });
 
-describe("Today soft WIP warning", () => {
-	it("hides warning banner when wipExceeded is false and displays it when wipExceeded is true", async () => {
+describe("Today soft WIP warning & Today toggle button", () => {
+	it("hides warning banner when wipExceeded is false, displays it when true, and uses POST /commit vs PATCH null for Today toggle", async () => {
+		const commitCalls: Array<{ id: string; expectedVersion: number | undefined }> = [];
+		const patchCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
+
 		const task1 = makeTask({
 			id: tid("today-1"),
 			title: "Focus item",
 			committedForDate: TEST_DATE,
+			version: 3,
+		});
+		const task2 = makeTask({
+			id: tid("sched-1"),
+			title: "Scheduled item",
+			scheduled: TEST_DATE,
+			committedForDate: null,
+			version: 5,
 		});
 
 		const withinCap: TodayWindow = {
+			localDate: TEST_DATE,
+			activeAreaId: null,
+			items: [
+				{
+					task: task1,
+					availability: "Ready",
+					effectiveAreaId: null,
+					matchesActiveArea: true,
+					isAdvanceCommitment: false,
+				},
+			],
+			scheduledDueItems: [
+				{
+					task: task2,
+					effectiveAreaId: null,
+					matchesActiveArea: true,
+					isPastDue: false,
+				},
+			],
+			overdueTriageItems: [],
+			wipCount: 1,
+			wipCap: 5,
+			wipExceeded: false,
+		};
+
+		const apiOk = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				tasks: [task1, task2],
+			}),
+			getTodayWindow: async () => withinCap,
+			commitForToday: async (id, payload) => {
+				commitCalls.push({ id, expectedVersion: payload.expectedVersion });
+				return { status: "applied", task: task2, changedTasks: [task2] };
+			},
+			updateTask: async (id, payload) => {
+				patchCalls.push({ id, payload });
+				return { status: "applied", task: task1, changedTasks: [task1] };
+			},
+		});
+
+		const { unmount } = render(<App api={apiOk} initialTab="today" pollAlertsMs={0} />);
+		await waitFor(() => {
+			expect(screen.getByTestId("wip-meter")).toHaveTextContent("1 / 5");
+		});
+		expect(screen.queryByTestId("wip-warning-banner")).not.toBeInTheDocument();
+		// Extend Timebox must be gone
+		expect(screen.queryByRole("button", { name: /Extend Timebox/i })).toBeNull();
+
+		// Remove from Today -> PATCH /tasks/:id with { committedForDate: null, expectedVersion }
+		fireEvent.click(screen.getByTestId("today-toggle-today-1"));
+		await waitFor(() => expect(patchCalls).toHaveLength(1));
+		expect(patchCalls[0]).toEqual({
+			id: "today-1",
+			payload: { committedForDate: null, expectedVersion: 3 },
+		});
+
+		// Add to Today -> POST /tasks/:id/commit with { expectedVersion }
+		fireEvent.click(screen.getByTestId("today-toggle-sched-1"));
+		await waitFor(() => expect(commitCalls).toHaveLength(1));
+		expect(commitCalls[0]).toEqual({ id: "sched-1", expectedVersion: 5 });
+		unmount();
+
+		const exceeded: TodayWindow = {
+			...withinCap,
+			wipCount: 6,
+			wipCap: 5,
+			wipExceeded: true,
+		};
+		const apiWarn = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				tasks: [task1],
+			}),
+			getTodayWindow: async () => exceeded,
+		});
+
+		render(<App api={apiWarn} initialTab="today" pollAlertsMs={0} />);
+		const banner = await screen.findByTestId("wip-warning-banner");
+		expect(banner).toHaveTextContent("6 / 5");
+	});
+});
+
+describe("TaskEditor & Project editing across views", () => {
+	it("opens TaskEditor from Today, Lookahead, and Projects & DAG and saves PATCH /tasks/:id with expectedVersion", async () => {
+		const updateCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
+		const updateProjectCalls: Array<{ id: string; payload: UpdateProjectPayload }> = [];
+
+		const proj1 = makeProject({ id: pid("proj-1"), title: "Alpha Project", version: 2 });
+		const task1 = makeTask({
+			id: tid("task-edit-1"),
+			title: "Editable task",
+			notes: "Initial note",
+			projectId: proj1.id,
+			scheduled: TEST_DATE,
+			committedForDate: TEST_DATE,
+			version: 7,
+		});
+
+		const todayWindow: TodayWindow = {
 			localDate: TEST_DATE,
 			activeAreaId: null,
 			items: [
@@ -177,38 +478,180 @@ describe("Today soft WIP warning", () => {
 			wipExceeded: false,
 		};
 
-		const apiOk = createStubApi({
-			getSnapshot: async () => ({
-				...createEmptySnapshot(DEFAULT_USER_SETTINGS),
-				tasks: [task1],
-			}),
-			getTodayWindow: async () => withinCap,
-		});
-
-		const { unmount } = render(<App api={apiOk} initialTab="today" pollAlertsMs={0} />);
-		await waitFor(() => {
-			expect(screen.getByTestId("wip-meter")).toHaveTextContent("1 / 5");
-		});
-		expect(screen.queryByTestId("wip-warning-banner")).not.toBeInTheDocument();
-		unmount();
-
-		const exceeded: TodayWindow = {
-			...withinCap,
-			wipCount: 6,
-			wipCap: 5,
-			wipExceeded: true,
+		const lookaheadWindow: LookaheadWindow = {
+			localDate: TEST_DATE,
+			horizonEndDate: TEST_DATE,
+			warningLeadItems: [],
+			scheduledItems: [{ task: task1, scheduled: TEST_DATE, isPastDue: false }],
+			hardDeadlineItems: [],
+			waitingFollowUpItems: [],
+			projectBuffers: [],
 		};
-		const apiWarn = createStubApi({
+
+		const api = createStubApi({
 			getSnapshot: async () => ({
-				...createEmptySnapshot(DEFAULT_USER_SETTINGS),
+				...createEmptySnapshot(TEST_SETTINGS),
+				projects: [proj1],
 				tasks: [task1],
 			}),
-			getTodayWindow: async () => exceeded,
+			getTodayWindow: async () => todayWindow,
+			getLookaheadWindow: async () => lookaheadWindow,
+			updateTask: async (id, payload) => {
+				updateCalls.push({ id, payload });
+				return { status: "applied", task: { ...task1, version: task1.version + 1 }, changedTasks: [task1] };
+			},
+			updateProject: async (id, payload) => {
+				updateProjectCalls.push({ id, payload });
+				return { project: { ...proj1, version: proj1.version + 1 } };
+			},
 		});
 
-		render(<App api={apiWarn} initialTab="today" pollAlertsMs={0} />);
-		const banner = await screen.findByTestId("wip-warning-banner");
-		expect(banner).toHaveTextContent("Soft WIP cap exceeded (6 / 5)");
+		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
+
+		// Open from Today
+		fireEvent.click(await screen.findByTestId("edit-task-task-edit-1"));
+		const editor = await screen.findByTestId("task-editor-modal");
+		fireEvent.change(within(editor).getByLabelText(zh.taskEditor.titleLabel), {
+			target: { value: "Edited from Today" },
+		});
+		fireEvent.submit(within(editor).getByTestId("task-editor-form"));
+		await waitFor(() => expect(updateCalls).toHaveLength(1));
+		expect(updateCalls[0]?.id).toBe("task-edit-1");
+		expect(updateCalls[0]?.payload.expectedVersion).toBe(7);
+		expect(updateCalls[0]?.payload.title).toBe("Edited from Today");
+
+		// Close modal
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(screen.queryByTestId("task-editor-modal")).not.toBeInTheDocument();
+
+		// Open from Lookahead
+		fireEvent.keyDown(document.body, { key: "3" });
+		expect(await screen.findByTestId("lookahead-view")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("edit-task-task-edit-1"));
+		expect(await screen.findByTestId("task-editor-modal")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// Open from Projects & DAG + Edit Project via PATCH /projects/:id
+		fireEvent.keyDown(document.body, { key: "5" });
+		expect(await screen.findByTestId("projects-view")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("edit-task-task-edit-1"));
+		expect(await screen.findByTestId("task-editor-modal")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		fireEvent.click(screen.getByTestId("edit-project-proj-1"));
+		const projEditor = await screen.findByTestId("project-editor-proj-1");
+		fireEvent.change(within(projEditor).getByLabelText(zh.projects.projectTitle), {
+			target: { value: "Alpha Project Updated" },
+		});
+		fireEvent.submit(projEditor);
+		await waitFor(() => expect(updateProjectCalls).toHaveLength(1));
+		expect(updateProjectCalls[0]).toEqual({
+			id: "proj-1",
+			payload: expect.objectContaining({
+				expectedVersion: 2,
+				title: "Alpha Project Updated",
+			}),
+		});
+	});
+
+	it("opens TaskEditor from Inbox and Review and supports Today toggle, status transitions, and soft delete", async () => {
+		const commitCalls: Array<{ id: string; expectedVersion: number | undefined }> = [];
+		const patchCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
+		const transitionCalls: Array<{ id: string; payload: TransitionTaskPayload }> = [];
+		const deleteCalls: Array<{ id: string; expectedVersion: number | undefined }> = [];
+
+		const inboxTask = makeTask({
+			id: tid("inb-edit-1"),
+			title: "Inbox editable",
+			lifecycle: { status: "Inbox" },
+			version: 2,
+		});
+		const reviewTask = makeTask({
+			id: tid("rev-edit-1"),
+			title: "Review editable",
+			lifecycle: { status: "Active" },
+			committedForDate: TEST_DATE,
+			version: 4,
+		});
+
+		const reviewWindow: ReviewWindow = {
+			localDate: TEST_DATE,
+			stalledProjects: [],
+			waitingOnlyProjects: [],
+			dependencyBrokenTasks: [reviewTask],
+			blockedBySomedayTasks: [],
+			agingInProgressTasks: [],
+			agingWaitingTasks: [],
+			dueSomedayTasks: [],
+			unresolvedConflicts: [],
+			inboxCount: 1,
+		};
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				tasks: [inboxTask, reviewTask],
+			}),
+			getReviewWindow: async () => reviewWindow,
+			commitForToday: async (id, payload) => {
+				commitCalls.push({ id, expectedVersion: payload.expectedVersion });
+				return { status: "applied", task: reviewTask, changedTasks: [reviewTask] };
+			},
+			updateTask: async (id, payload) => {
+				patchCalls.push({ id, payload });
+				return { status: "applied", task: reviewTask, changedTasks: [reviewTask] };
+			},
+			transitionTask: async (id, payload) => {
+				transitionCalls.push({ id, payload });
+				return { status: "applied", task: inboxTask, changedTasks: [inboxTask] };
+			},
+			softDeleteTask: async (id, payload) => {
+				deleteCalls.push({ id, expectedVersion: payload?.expectedVersion });
+				return { status: "applied", task: inboxTask, changedTasks: [inboxTask] };
+			},
+		});
+
+		render(<App api={api} initialTab="inbox" pollAlertsMs={0} />);
+
+		// Open from Inbox, transition to Waiting via DateTimePicker, and soft-delete
+		fireEvent.click(await screen.findByTestId("edit-task-inb-edit-1"));
+		const editor = await screen.findByTestId("task-editor-modal");
+		fireEvent.change(within(editor).getByLabelText(zh.taskEditor.transitionTo), {
+			target: { value: "Waiting" },
+		});
+		fireEvent.change(within(editor).getByLabelText(`${zh.taskEditor.waitingOnLabel} *`), {
+			target: { value: "Bob" },
+		});
+		fireEvent.click(within(editor).getByRole("button", { name: zh.dateTimePicker.tomorrowNine }));
+		fireEvent.submit(within(editor).getByTestId("task-editor-transition-form"));
+		await waitFor(() => expect(transitionCalls).toHaveLength(1));
+		expect(transitionCalls[0]).toEqual({
+			id: "inb-edit-1",
+			payload: {
+				targetStatus: "Waiting",
+				expectedVersion: 2,
+				waitingOn: "Bob",
+				followUpAt: "2026-04-11T13:00:00.000Z",
+			},
+		});
+
+		fireEvent.click(within(editor).getByRole("button", { name: zh.taskEditor.deleteTask }));
+		fireEvent.click(within(editor).getByTestId("task-editor-confirm-delete"));
+		await waitFor(() => expect(deleteCalls).toHaveLength(1));
+		expect(deleteCalls[0]).toEqual({ id: "inb-edit-1", expectedVersion: 2 });
+		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).not.toBeInTheDocument());
+
+		// Open from Review and click Remove from Today (PATCH committedForDate: null)
+		fireEvent.keyDown(document.body, { key: "4" });
+		expect(await screen.findByTestId("review-view")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("edit-task-rev-edit-1"));
+		const revEditor = await screen.findByTestId("task-editor-modal");
+		fireEvent.click(within(revEditor).getByTestId("task-editor-remove-today"));
+		await waitFor(() => expect(patchCalls).toHaveLength(1));
+		expect(patchCalls[0]).toEqual({
+			id: "rev-edit-1",
+			payload: { committedForDate: null, expectedVersion: 4 },
+		});
 	});
 });
 
@@ -256,7 +699,7 @@ describe("Review DependencyBroken & ResolveConflict", () => {
 		};
 
 		const snapshot: DomainSnapshot = {
-			...createEmptySnapshot(DEFAULT_USER_SETTINGS),
+			...createEmptySnapshot(TEST_SETTINGS),
 			tasks: [brokenUpstream, brokenDownstream, originalTask, conflictTask],
 			dependencies: [{ upstreamTaskId: brokenUpstream.id, downstreamTaskId: brokenDownstream.id }],
 		};
@@ -272,19 +715,20 @@ describe("Review DependencyBroken & ResolveConflict", () => {
 
 		render(<App api={api} initialTab="review" pollAlertsMs={0} />);
 
-		// DependencyBroken card renders with broken upstream info
 		const brokenCard = await screen.findByTestId("broken-task-down-broken");
 		expect(brokenCard).toHaveTextContent("Blocked report");
-		expect(brokenCard).toHaveTextContent("DependencyBroken");
+		expect(brokenCard).toHaveTextContent(zh.availability.DependencyBroken);
 		expect(brokenCard).toHaveTextContent("Cancelled prerequisite");
 
-		// Conflict card renders side-by-side comparison
 		const conflictCard = screen.getByTestId("conflict-item-conf-1");
 		expect(conflictCard).toHaveTextContent("Quarterly tax filing");
 		expect(conflictCard).toHaveTextContent("Quarterly tax filing (updated offline)");
+		// Priority plain labels shown instead of P1/P2
+		expect(conflictCard).toHaveTextContent(zh.priority.P1);
+		expect(conflictCard).toHaveTextContent(zh.priority.P2);
 
 		// 1) Keep Original
-		fireEvent.click(within(conflictCard).getByRole("button", { name: "Keep Original" }));
+		fireEvent.click(within(conflictCard).getByRole("button", { name: zh.review.keepOriginal }));
 		await waitFor(() => expect(resolveCalls).toHaveLength(1));
 		expect(resolveCalls[0]).toEqual({
 			originalId: "orig-1",
@@ -296,14 +740,14 @@ describe("Review DependencyBroken & ResolveConflict", () => {
 		});
 
 		// 2) Overwrite Original
-		fireEvent.click(within(conflictCard).getByRole("button", { name: "Overwrite Original" }));
+		fireEvent.click(within(conflictCard).getByRole("button", { name: zh.review.overwriteOriginal }));
 		await waitFor(() => expect(resolveCalls).toHaveLength(2));
 		expect(resolveCalls[1]?.payload.resolution).toBe("overwrite_original");
 
 		// 3) Merge with edited title
-		fireEvent.click(within(conflictCard).getByRole("button", { name: "Merge" }));
+		fireEvent.click(within(conflictCard).getByRole("button", { name: zh.review.merge }));
 		const mergeForm = await screen.findByTestId("conflict-merge-form-conf-1");
-		const mergedTitle = within(mergeForm).getByLabelText("Merged Title");
+		const mergedTitle = within(mergeForm).getByLabelText(zh.review.mergedTitle);
 		fireEvent.change(mergedTitle, { target: { value: "Merged tax filing title" } });
 		fireEvent.submit(mergeForm);
 
@@ -322,10 +766,10 @@ describe("Review DependencyBroken & ResolveConflict", () => {
 	});
 });
 
-describe("Settings threshold validation", () => {
-	it("rejects invalid HH:MM and negative integers before calling API, and submits valid updates", async () => {
+describe("Settings hides nudge window, switches language, and validates thresholds", () => {
+	it("hides nudge window inputs, switches zh <-> en cleanly, and validates positive integers", async () => {
 		const updateSettingsSpy = vi.fn(async (_payload: UpdateSettingsPayload) => ({
-			settings: DEFAULT_USER_SETTINGS,
+			settings: TEST_SETTINGS,
 		}));
 
 		const api = createStubApi({
@@ -335,30 +779,33 @@ describe("Settings threshold validation", () => {
 		render(<App api={api} initialTab="settings" pollAlertsMs={0} />);
 		const form = await screen.findByTestId("settings-form");
 
-		// Set invalid HH:MM and negative WIP cap
-		fireEvent.change(within(form).getByLabelText("Today WIP Cap"), {
+		// Nudge window inputs must NOT exist
+		expect(screen.queryByLabelText(/nudge window/i)).toBeNull();
+		expect(screen.queryByTestId("settings-error-nudgeWindowStart")).toBeNull();
+		expect(screen.queryByTestId("settings-error-nudgeWindowEnd")).toBeNull();
+
+		// Switch language to English via Settings switcher
+		fireEvent.click(screen.getByTestId("lang-btn-en"));
+		expect(localStorage.getItem(LANG_STORAGE_KEY)).toBe("en");
+		expect(within(form).getByLabelText(en.settings.todayWipCap)).toBeInTheDocument();
+
+		// Set negative WIP cap and below-min tick interval
+		fireEvent.change(within(form).getByLabelText(en.settings.todayWipCap), {
 			target: { value: "-3" },
 		});
-		fireEvent.change(within(form).getByLabelText("Nudge Window Start (HH:MM)"), {
-			target: { value: "25:99" },
-		});
-		fireEvent.change(within(form).getByLabelText("Alert Tick Interval (ms, min 100)"), {
+		fireEvent.change(within(form).getByLabelText(en.settings.alertTickIntervalMs), {
 			target: { value: "50" },
 		});
 
 		fireEvent.submit(form);
 
 		expect(await screen.findByTestId("settings-error-todayWipCap")).toHaveTextContent(">= 1");
-		expect(screen.getByTestId("settings-error-nudgeWindowStart")).toHaveTextContent("HH:MM");
 		expect(screen.getByTestId("settings-error-alertTickIntervalMs")).toHaveTextContent(">= 100");
 		expect(updateSettingsSpy).not.toHaveBeenCalled();
 
 		// Fix inputs and submit valid values
-		fireEvent.change(within(form).getByLabelText("Today WIP Cap"), { target: { value: "7" } });
-		fireEvent.change(within(form).getByLabelText("Nudge Window Start (HH:MM)"), {
-			target: { value: "08:30" },
-		});
-		fireEvent.change(within(form).getByLabelText("Alert Tick Interval (ms, min 100)"), {
+		fireEvent.change(within(form).getByLabelText(en.settings.todayWipCap), { target: { value: "7" } });
+		fireEvent.change(within(form).getByLabelText(en.settings.alertTickIntervalMs), {
 			target: { value: "5000" },
 		});
 		fireEvent.submit(form);
@@ -369,7 +816,6 @@ describe("Settings threshold validation", () => {
 		expect(updateSettingsSpy).toHaveBeenCalledWith(
 			expect.objectContaining({
 				todayWipCap: 7,
-				nudgeWindowStart: "08:30",
 				alertTickIntervalMs: 5000,
 			}),
 		);
@@ -418,11 +864,10 @@ describe("Tab hotkeys, alert strip persistence, and 409 conflict banner", () => 
 		};
 
 		const snapshot: DomainSnapshot = {
-			...createEmptySnapshot(DEFAULT_USER_SETTINGS),
+			...createEmptySnapshot(TEST_SETTINGS),
 			tasks: [critTask],
 		};
 
-		// Pure alert helper keeps sent-but-unacked alert visible, and hides once ackedAt is set
 		expect(buildActiveAlertEntries(alertsOverview, snapshot)).toHaveLength(1);
 		expect(
 			buildActiveAlertEntries(
@@ -455,26 +900,22 @@ describe("Tab hotkeys, alert strip persistence, and 409 conflict banner", () => 
 
 		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
 
-		// Unacked alert is visible in strip and Ack triggers ackAlert
 		const ackBtn = await screen.findByTestId("ack-alert-crit-1");
 		fireEvent.click(ackBtn);
 		await waitFor(() => expect(ackCalls).toHaveLength(1));
 
-		// Tab hotkeys 1..6 switch tabs
 		fireEvent.keyDown(document.body, { key: "3" });
 		expect(await screen.findByTestId("lookahead-view")).toBeInTheDocument();
 
 		fireEvent.keyDown(document.body, { key: "5" });
 		expect(await screen.findByTestId("projects-view")).toBeInTheDocument();
 
-		// Triggering 409 TaskConflictError opens conflict banner, and clicking Resolve in Review opens Review
 		const doneBtn = within(screen.getByTestId("explorer-task-crit-1")).getByRole("button", {
-			name: "Done",
+			name: zh.projects.done,
 		});
 		fireEvent.click(doneBtn);
 		const conflictBanner = await screen.findByTestId("conflict-recorded-banner");
-		fireEvent.click(within(conflictBanner).getByRole("button", { name: "Resolve in Review" }));
+		fireEvent.click(within(conflictBanner).getByRole("button", { name: zh.alerts.resolveInReview }));
 		expect(await screen.findByTestId("review-view")).toBeInTheDocument();
 	});
 });
-

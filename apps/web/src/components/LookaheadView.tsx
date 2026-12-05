@@ -1,40 +1,43 @@
 import { useMemo } from "react";
-import {
-	formatDeadlineSummary,
-	formatProjectBufferSummary,
-	type ClockContext,
-	type LookaheadWindow,
-	type PlainDate,
-	type Project,
-	type ProjectBuffer,
-	type TaskId,
+import type {
+	ClockContext,
+	LookaheadWindow,
+	Project,
+	ProjectBuffer,
+	TaskId,
 } from "@gtd/domain";
 import type { TransitionTaskPayload } from "../api.js";
-import { formatUtcInTz } from "../validation.js";
+import {
+	formatAlertLevelLabel,
+	formatDeadline,
+	formatLocalDate,
+	formatProjectBuffer,
+	formatUtcLocalized,
+	useI18n,
+} from "../i18n.js";
 import { PaginatedList } from "./PaginatedList.js";
 
 export interface LookaheadViewProps {
 	readonly lookahead: LookaheadWindow;
 	readonly projects: readonly Project[];
 	readonly clock: ClockContext;
-	readonly onCommitForToday: (
-		taskId: TaskId,
-		expectedVersion: number,
-		committedForDate: PlainDate,
-	) => Promise<void>;
+	readonly onAddToToday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
 	readonly onTransitionTask: (
 		taskId: TaskId,
 		payload: Pick<TransitionTaskPayload, "targetStatus" | "expectedVersion">,
 	) => Promise<void>;
+	readonly onOpenTask: (taskId: TaskId) => void;
 }
 
 export function LookaheadView({
 	lookahead,
 	projects,
 	clock,
-	onCommitForToday,
+	onAddToToday,
 	onTransitionTask,
+	onOpenTask,
 }: LookaheadViewProps) {
+	const { lang, t } = useI18n();
 	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
 	return (
@@ -42,9 +45,13 @@ export function LookaheadView({
 			<div className="panel">
 				<div className="panel-header">
 					<div>
-						<h2>Lookahead Horizon</h2>
-						<p className="muted-text mono">
-							Window: {lookahead.localDate} → {lookahead.horizonEndDate} ({clock.tz})
+						<h2>{t.lookahead.title}</h2>
+						<p className="muted-text">
+							{t.lookahead.windowSummary(
+								formatLocalDate(lookahead.localDate, lang),
+								formatLocalDate(lookahead.horizonEndDate, lang),
+								clock.tz,
+							)}
 						</p>
 					</div>
 				</div>
@@ -53,11 +60,11 @@ export function LookaheadView({
 			{/* Project Buffers */}
 			<div className="panel" data-testid="lookahead-buffers-section">
 				<div className="panel-header">
-					<h3>Project Buffers ({lookahead.projectBuffers.length})</h3>
+					<h3>{t.lookahead.buffersHeading(lookahead.projectBuffers.length)}</h3>
 				</div>
 				<PaginatedList
 					items={lookahead.projectBuffers}
-					emptyText="No active or on-hold projects with anchored hard deadlines."
+					emptyText={t.lookahead.buffersEmpty}
 					getKey={(b) => b.projectId}
 					renderItem={(buffer: ProjectBuffer) => {
 						const proj = projectById.get(buffer.projectId);
@@ -76,17 +83,23 @@ export function LookaheadView({
 										<div className="task-title-line">
 											<span className="task-title">{proj?.title ?? buffer.projectId}</span>
 											{buffer.isOverdue ? (
-												<span className="badge badge-danger">Overdue</span>
+												<span className="badge badge-danger">{t.lookahead.overdue}</span>
 											) : buffer.isBufferConsumed ? (
-												<span className="badge badge-warn">Buffer Consumed</span>
+												<span className="badge badge-warn">{t.lookahead.bufferConsumed}</span>
 											) : (
-												<span className="badge badge-avail-ready">Healthy Buffer</span>
+												<span className="badge badge-avail-ready">{t.lookahead.healthyBuffer}</span>
 											)}
 											<span className="badge badge-neutral mono">{buffer.anchorTz}</span>
 										</div>
-										<div className="task-meta-line mono">
-											<span>{formatProjectBufferSummary(buffer)}</span>
-											<span>Target vs Anchor: {proj?.internalTargetDate ?? "—"} / {buffer.anchorDeadlineDate}</span>
+										<div className="task-meta-line">
+											<span>{formatProjectBuffer(buffer, lang)}</span>
+											<span>
+												{t.lookahead.targetVsAnchor}{" "}
+												{proj?.internalTargetDate != null
+													? formatLocalDate(proj.internalTargetDate, lang)
+													: "—"}{" "}
+												/ {formatLocalDate(buffer.anchorDeadlineDate, lang)}
+											</span>
 										</div>
 									</div>
 									<div className="buffer-gauge">
@@ -98,7 +111,9 @@ export function LookaheadView({
 												style={{ width: `${pct}%` }}
 											/>
 										</div>
-										<span className="mono">{buffer.remainingBufferDays}d rem</span>
+										<span className="mono">
+											{t.lookahead.daysRemainingShort(buffer.remainingBufferDays)}
+										</span>
 									</div>
 								</div>
 							</div>
@@ -110,32 +125,50 @@ export function LookaheadView({
 			{/* Warning Lead */}
 			<div className="panel" data-testid="lookahead-warnings-section">
 				<div className="panel-header">
-					<h3>Warning Lead Window ({lookahead.warningLeadItems.length})</h3>
+					<h3>{t.lookahead.warningsHeading(lookahead.warningLeadItems.length)}</h3>
 				</div>
 				<PaginatedList
 					items={lookahead.warningLeadItems}
-					emptyText="No tasks inside warning lead horizon."
+					emptyText={t.lookahead.warningsEmpty}
 					getKey={(w) => w.task.id}
 					renderItem={(item) => (
 						<div className="task-card">
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
-										<span className="task-title">{item.task.title}</span>
+										<button
+											type="button"
+											className="task-title-btn"
+											onClick={() => onOpenTask(item.task.id)}
+										>
+											{item.task.title}
+										</button>
 										{item.isActiveNow ? (
-											<span className="badge badge-warn">Warning Active</span>
+											<span className="badge badge-warn">{t.lookahead.warningActive}</span>
 										) : (
-											<span className="badge badge-neutral">Upcoming Lead</span>
+											<span className="badge badge-neutral">{t.lookahead.upcomingLead}</span>
 										)}
 										<span className={`badge badge-alert-${item.task.alertLevel.toLowerCase()}`}>
-											{item.task.alertLevel}
+											{formatAlertLevelLabel(item.task.alertLevel, lang)}
 										</span>
 									</div>
-									<div className="task-meta-line mono">
-										<span>Warn start: {formatUtcInTz(item.warningStartUtc, clock.tz)}</span>
-										<span>Breach: {formatUtcInTz(item.breachUtc, clock.tz)}</span>
+									<div className="task-meta-line">
+										<span>
+											{t.lookahead.warnStart}: {formatUtcLocalized(item.warningStartUtc, clock.tz, lang)}
+										</span>
+										<span>
+											{t.lookahead.breachAt}: {formatUtcLocalized(item.breachUtc, clock.tz, lang)}
+										</span>
 									</div>
 								</div>
+								<button
+									type="button"
+									className="btn btn-ghost btn-sm"
+									data-testid={`edit-task-${item.task.id}`}
+									onClick={() => onOpenTask(item.task.id)}
+								>
+									{t.taskEditor.editBtn}
+								</button>
 							</div>
 						</div>
 					)}
@@ -145,30 +178,46 @@ export function LookaheadView({
 			{/* Hard Deadlines */}
 			<div className="panel" data-testid="lookahead-deadlines-section">
 				<div className="panel-header">
-					<h3>Hard Deadlines ({lookahead.hardDeadlineItems.length})</h3>
+					<h3>{t.lookahead.deadlinesHeading(lookahead.hardDeadlineItems.length)}</h3>
 				</div>
 				<PaginatedList
 					items={lookahead.hardDeadlineItems}
-					emptyText="No hard deadlines inside lookahead horizon."
+					emptyText={t.lookahead.deadlinesEmpty}
 					getKey={(d) => d.task.id}
 					renderItem={(item) => (
 						<div className="task-card">
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
-										<span className="task-title">{item.task.title}</span>
-										{item.isOverdue ? <span className="badge badge-danger">Overdue</span> : null}
+										<button
+											type="button"
+											className="task-title-btn"
+											onClick={() => onOpenTask(item.task.id)}
+										>
+											{item.task.title}
+										</button>
+										{item.isOverdue ? <span className="badge badge-danger">{t.lookahead.overdue}</span> : null}
 										<span className={`badge badge-alert-${item.task.alertLevel.toLowerCase()}`}>
-											{item.task.alertLevel}
+											{formatAlertLevelLabel(item.task.alertLevel, lang)}
 										</span>
 									</div>
-									<div className="task-meta-line mono">
-										<span>Anchor: {item.anchorDate}</span>
+									<div className="task-meta-line">
+										<span>
+											{t.lookahead.anchorDate}: {formatLocalDate(item.anchorDate, lang)}
+										</span>
 										{item.task.hardDeadline !== null ? (
-											<span>{formatDeadlineSummary(item.task.hardDeadline, clock)}</span>
+											<span>{formatDeadline(item.task.hardDeadline, clock, lang)}</span>
 										) : null}
 									</div>
 								</div>
+								<button
+									type="button"
+									className="btn btn-ghost btn-sm"
+									data-testid={`edit-task-${item.task.id}`}
+									onClick={() => onOpenTask(item.task.id)}
+								>
+									{t.taskEditor.editBtn}
+								</button>
 							</div>
 						</div>
 					)}
@@ -178,36 +227,52 @@ export function LookaheadView({
 			{/* Scheduled */}
 			<div className="panel" data-testid="lookahead-scheduled-section">
 				<div className="panel-header">
-					<h3>Scheduled ({lookahead.scheduledItems.length})</h3>
+					<h3>{t.lookahead.scheduledHeading(lookahead.scheduledItems.length)}</h3>
 				</div>
 				<PaginatedList
 					items={lookahead.scheduledItems}
-					emptyText="No scheduled tasks inside horizon."
+					emptyText={t.lookahead.scheduledEmpty}
 					getKey={(s) => s.task.id}
 					renderItem={(item) => (
 						<div className="task-card">
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
-										<span className="task-title">{item.task.title}</span>
-										{item.isPastDue ? <span className="badge badge-warn">Past Scheduled</span> : null}
-										<span className="badge badge-neutral">{item.task.lifecycle.status}</span>
+										<button
+											type="button"
+											className="task-title-btn"
+											onClick={() => onOpenTask(item.task.id)}
+										>
+											{item.task.title}
+										</button>
+										{item.isPastDue ? <span className="badge badge-warn">{t.today.pastScheduled}</span> : null}
+										<span className="badge badge-neutral">{t.taskStatus[item.task.lifecycle.status]}</span>
 									</div>
-									<div className="task-meta-line mono">
-										<span>Scheduled: {item.scheduled}</span>
+									<div className="task-meta-line">
+										<span>
+											{t.lookahead.scheduledLabel}: {formatLocalDate(item.scheduled, lang)}
+										</span>
 									</div>
 								</div>
-								{item.task.lifecycle.status === "Active" ? (
+								<div className="btn-row">
+									{item.task.lifecycle.status === "Active" ? (
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm"
+											onClick={() => void onAddToToday(item.task.id, item.task.version)}
+										>
+											{t.todayToggle.addToToday}
+										</button>
+									) : null}
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm"
-										onClick={() =>
-											void onCommitForToday(item.task.id, item.task.version, lookahead.localDate)
-										}
+										data-testid={`edit-task-${item.task.id}`}
+										onClick={() => onOpenTask(item.task.id)}
 									>
-										Commit for Today
+										{t.taskEditor.editBtn}
 									</button>
-								) : null}
+								</div>
 							</div>
 						</div>
 					)}
@@ -217,25 +282,34 @@ export function LookaheadView({
 			{/* Waiting Follow-Ups */}
 			<div className="panel" data-testid="lookahead-followups-section">
 				<div className="panel-header">
-					<h3>Waiting Follow-Ups ({lookahead.waitingFollowUpItems.length})</h3>
+					<h3>{t.lookahead.followUpsHeading(lookahead.waitingFollowUpItems.length)}</h3>
 				</div>
 				<PaginatedList
 					items={lookahead.waitingFollowUpItems}
-					emptyText="No Waiting follow-ups due within horizon."
+					emptyText={t.lookahead.followUpsEmpty}
 					getKey={(f) => f.task.id}
 					renderItem={(item) => (
 						<div className="task-card">
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
-										<span className="task-title">{item.task.title}</span>
-										{item.isDueNow ? <span className="badge badge-warn">Follow-Up Due</span> : null}
+										<button
+											type="button"
+											className="task-title-btn"
+											onClick={() => onOpenTask(item.task.id)}
+										>
+											{item.task.title}
+										</button>
+										{item.isDueNow ? <span className="badge badge-warn">{t.lookahead.followUpDue}</span> : null}
 									</div>
-									<div className="task-meta-line mono">
+									<div className="task-meta-line">
 										<span>
-											Waiting on: {item.task.lifecycle.status === "Waiting" ? item.task.lifecycle.waitingOn : "—"}
+											{t.lookahead.waitingOn}:{" "}
+											{item.task.lifecycle.status === "Waiting" ? item.task.lifecycle.waitingOn : "—"}
 										</span>
-										<span>Follow-up: {formatUtcInTz(item.followUpAt, clock.tz)}</span>
+										<span>
+											{t.lookahead.followUpAt}: {formatUtcLocalized(item.followUpAt, clock.tz, lang)}
+										</span>
 									</div>
 								</div>
 								<div className="btn-row">
@@ -249,7 +323,7 @@ export function LookaheadView({
 											})
 										}
 									>
-										Move to Active
+										{t.lookahead.moveToActive}
 									</button>
 									<button
 										type="button"
@@ -261,7 +335,15 @@ export function LookaheadView({
 											})
 										}
 									>
-										Done
+										{t.lookahead.done}
+									</button>
+									<button
+										type="button"
+										className="btn btn-ghost btn-sm"
+										data-testid={`edit-task-${item.task.id}`}
+										onClick={() => onOpenTask(item.task.id)}
+									>
+										{t.taskEditor.editBtn}
 									</button>
 								</div>
 							</div>

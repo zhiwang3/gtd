@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useT } from "../i18n.js";
 
 export interface PaginatedListProps<T> {
 	readonly items: readonly T[];
@@ -12,13 +13,14 @@ export interface PaginatedListProps<T> {
 
 export function PaginatedList<T>({
 	items,
-	initialLimit = 50,
+	initialLimit = 25,
 	step = 50,
 	emptyText,
 	getKey,
 	renderItem,
 	className = "item-list",
 }: PaginatedListProps<T>) {
+	const t = useT();
 	const [limit, setLimit] = useState(initialLimit);
 
 	useEffect(() => {
@@ -41,23 +43,21 @@ export function PaginatedList<T>({
 			</div>
 			{remaining > 0 ? (
 				<div className="pagination-bar">
-					<span className="muted-mono">
-						Showing {visible.length} of {items.length}
-					</span>
+					<span className="muted-mono">{t.pagination.showingOf(visible.length, items.length)}</span>
 					<div className="btn-row">
 						<button
 							type="button"
 							className="btn btn-ghost btn-sm"
 							onClick={() => setLimit((prev) => prev + step)}
 						>
-							Show {Math.min(step, remaining)} more
+							{t.pagination.showMore(Math.min(step, remaining))}
 						</button>
 						<button
 							type="button"
 							className="btn btn-ghost btn-sm"
 							onClick={() => setLimit(items.length)}
 						>
-							Show all ({items.length})
+							{t.pagination.showAll(items.length)}
 						</button>
 					</div>
 				</div>

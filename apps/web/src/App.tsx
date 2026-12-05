@@ -8,9 +8,9 @@ import {
 	type ClockContext,
 	type DomainSnapshot,
 	type LookaheadWindow,
-	type PlainDate,
 	type ProjectId,
 	type ReviewWindow,
+	type SeriesEndAction,
 	type TaskId,
 	type TodayWindow,
 } from "@gtd/domain";
@@ -31,6 +31,7 @@ import {
 	type TransitionProjectPayload,
 	type TransitionTaskPayload,
 	type TriageTaskPayload,
+	type UpdateProjectPayload,
 	type UpdateSettingsPayload,
 } from "./api.js";
 import { InboxView } from "./components/InboxView.js";
@@ -39,7 +40,9 @@ import { ProjectsDagView } from "./components/ProjectsDagView.js";
 import { QuickCaptureModal } from "./components/QuickCaptureModal.js";
 import { ReviewView } from "./components/ReviewView.js";
 import { SettingsView } from "./components/SettingsView.js";
+import { TaskEditor } from "./components/TaskEditor.js";
 import { TodayView } from "./components/TodayView.js";
+import { I18nProvider, formatAlertLevelLabel, useHasI18nProvider, useI18n } from "./i18n.js";
 import { resolveGlobalShortcut, WORKSPACE_TABS, type WorkspaceTab } from "./keyboard.js";
 
 export interface AppProps {
@@ -57,13 +60,29 @@ function buildFallbackClock(): ClockContext {
 	return createClockContext(isoRes.value, tzRes.value);
 }
 
-export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: AppProps) {
+export function App(props: AppProps) {
+	const hasProvider = useHasI18nProvider();
+	if (hasProvider) {
+		return <AppShell {...props} />;
+	}
+	return (
+		<I18nProvider>
+			<AppShell {...props} />
+		</I18nProvider>
+	);
+}
+
+function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: AppProps) {
 	const api = useMemo(() => apiProp ?? createGtdApiClient(), [apiProp]);
+	const { lang, setLang, t } = useI18n();
 
 	const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
 	const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+	const [selectedTaskId, setSelectedTaskId] = useState<TaskId | null>(null);
 	const quickCaptureOpenRef = useRef(quickCaptureOpen);
 	quickCaptureOpenRef.current = quickCaptureOpen;
+	const selectedTaskIdRef = useRef(selectedTaskId);
+	selectedTaskIdRef.current = selectedTaskId;
 
 	const [health, setHealth] = useState<DaemonHealthSnapshot | null>(null);
 	const [snapshot, setSnapshot] = useState<DomainSnapshot | null>(null);
@@ -163,6 +182,7 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 
 	useLayoutEffect(() => {
 		const onKeyDown = (e: KeyboardEvent): void => {
+			const hasModal = quickCaptureOpenRef.current || selectedTaskIdRef.current !== null;
 			const action = resolveGlobalShortcut(
 				{
 					key: e.key,
@@ -172,7 +192,7 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 					shiftKey: e.shiftKey,
 					target: e.target,
 				},
-				quickCaptureOpenRef.current,
+				hasModal,
 			);
 			if (action === null) {
 				return;
@@ -183,7 +203,11 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 					setQuickCaptureOpen(true);
 					break;
 				case "close_modal":
-					setQuickCaptureOpen(false);
+					if (quickCaptureOpenRef.current) {
+						setQuickCaptureOpen(false);
+					} else if (selectedTaskIdRef.current !== null) {
+						setSelectedTaskId(null);
+					}
 					break;
 				case "switch_tab":
 					switchTab(action.tab);
@@ -221,8 +245,8 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 	const inboxCount = useMemo(() => {
 		if (snapshot === null) return 0;
 		let count = 0;
-		for (const t of snapshot.tasks) {
-			if (t.deletedAt === null && t.conflictOf === null && t.lifecycle.status === "Inbox") {
+		for (const tItem of snapshot.tasks) {
+			if (tItem.deletedAt === null && tItem.conflictOf === null && tItem.lifecycle.status === "Inbox") {
 				count += 1;
 			}
 		}
@@ -232,8 +256,8 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 	const conflictCount = useMemo(() => {
 		if (snapshot === null) return 0;
 		let count = 0;
-		for (const t of snapshot.tasks) {
-			if (t.deletedAt === null && t.conflictOf !== null) {
+		for (const tItem of snapshot.tasks) {
+			if (tItem.deletedAt === null && tItem.conflictOf !== null) {
 				count += 1;
 			}
 		}
@@ -244,6 +268,13 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 		() => (snapshot?.areas ?? []).filter((a) => a.deletedAt === null && a.conflictOf === null),
 		[snapshot],
 	);
+
+	const selectedTask = useMemo(() => {
+		if (selectedTaskId === null || snapshot === null) {
+			return null;
+		}
+		return snapshot.tasks.find((item) => item.id === selectedTaskId && item.deletedAt === null) ?? null;
+	}, [selectedTaskId, snapshot]);
 
 	async function handleAckAlert(entry: ActiveAlertEntry): Promise<void> {
 		await runMutation(() =>
@@ -282,24 +313,43 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 			<header className="app-header">
 				<div className="app-header-inner">
 					<div className="brand-cluster">
-						<span className="brand-mark">GTD</span>
+						<span className="brand-mark">{t.common.gtdMark}</span>
 						<div>
-							<h1>Attention Gate</h1>
+							<h1>{t.common.appTitle}</h1>
 							<span className="muted-mono">
 								{health !== null
-									? `Daemon :${health.port} · ${health.timeZone}`
+									? t.header.daemonOnline(health.port, health.timeZone)
 									: offlineMessage !== null
-										? "Daemon Offline"
-										: "Connecting..."}
+										? t.header.daemonOffline
+										: t.header.connecting}
 							</span>
 						</div>
 					</div>
 
 					<div className="header-controls">
+						<div className="chip-group" role="group" aria-label={t.header.langSwitchAria}>
+							<button
+								type="button"
+								data-testid="header-lang-zh"
+								className={`chip ${lang === "zh" ? "chip-active" : ""}`}
+								onClick={() => setLang("zh")}
+							>
+								{t.header.langZh}
+							</button>
+							<button
+								type="button"
+								data-testid="header-lang-en"
+								className={`chip ${lang === "en" ? "chip-active" : ""}`}
+								onClick={() => setLang("en")}
+							>
+								{t.header.langEn}
+							</button>
+						</div>
+
 						{snapshot !== null ? (
 							<>
 								<select
-									aria-label="Global Active Focus Area"
+									aria-label={t.header.focusAriaLabel}
 									className="header-select"
 									value={snapshot.settings.activeAreaId ?? ""}
 									onChange={(e) => {
@@ -307,15 +357,15 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 										void runMutation(() => api.updateSettings({ activeAreaId: nextArea }));
 									}}
 								>
-									<option value="">Focus: All Areas</option>
+									<option value="">{t.header.focusAllAreas}</option>
 									{liveAreas.map((area) => (
 										<option key={area.id} value={area.id}>
-											Focus: {area.name}
+											{t.header.focusPrefix(area.name)}
 										</option>
 									))}
 								</select>
 								{snapshot.settings.vacationMode ? (
-									<span className="badge badge-warn">Vacation Mode</span>
+									<span className="badge badge-warn">{t.header.vacationMode}</span>
 								) : null}
 							</>
 						) : null}
@@ -326,12 +376,12 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 							data-testid="open-quick-capture-btn"
 							onClick={() => setQuickCaptureOpen(true)}
 						>
-							Quick Capture (c)
+							{t.header.quickCaptureBtn}
 						</button>
 					</div>
 				</div>
 
-				<nav className="nav-rail" aria-label="Primary Workspace Views">
+				<nav className="nav-rail" aria-label={t.header.navAriaLabel}>
 					{WORKSPACE_TABS.map((tab) => {
 						const isActive = activeTab === tab.id;
 						let badgeCount: number | null = null;
@@ -348,7 +398,7 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 								onClick={() => switchTab(tab.id)}
 							>
 								<span className="kbd-hint">{tab.shortcut}</span>
-								<span>{tab.label}</span>
+								<span>{t.tabs[tab.id]}</span>
 								{badgeCount !== null ? (
 									<span className={`badge ${tab.id === "review" ? "badge-danger" : "badge-neutral"}`}>
 										{badgeCount}
@@ -365,14 +415,14 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 				{offlineMessage !== null ? (
 					<div className="alert-banner alert-banner-critical" role="alert" data-testid="daemon-offline-banner">
 						<div>
-							<strong>Daemon Offline (503)</strong> — {offlineMessage}
+							<strong>{t.alerts.daemonOfflineTitle}</strong> — {offlineMessage}
 						</div>
 						<button
 							type="button"
 							className="btn btn-ghost btn-sm"
 							onClick={() => void loadTabResources(activeTab, true)}
 						>
-							Retry
+							{t.alerts.retry}
 						</button>
 					</div>
 				) : null}
@@ -380,9 +430,12 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 				{conflictBanner !== null ? (
 					<div className="alert-banner alert-banner-critical" role="alert" data-testid="conflict-recorded-banner">
 						<div>
-							<strong>Version conflict recorded</strong> on task{" "}
-							<span className="mono">{conflictBanner.originalTask.title}</span> (expected v
-							{conflictBanner.expectedVersion}, actual v{conflictBanner.originalVersion}).
+							<strong>{t.alerts.conflictTitle}</strong>{" "}
+							{t.alerts.conflictDetail(
+								conflictBanner.originalTask.title,
+								conflictBanner.expectedVersion,
+								conflictBanner.originalVersion,
+							)}
 						</div>
 						<div className="btn-row">
 							<button
@@ -393,14 +446,14 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 									switchTab("review");
 								}}
 							>
-								Resolve in Review
+								{t.alerts.resolveInReview}
 							</button>
 							<button
 								type="button"
 								className="btn btn-ghost btn-sm"
 								onClick={() => setConflictBanner(null)}
 							>
-								Dismiss
+								{t.alerts.dismiss}
 							</button>
 						</div>
 					</div>
@@ -423,9 +476,11 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 											alert.level === "Critical" ? "badge-alert-critical" : "badge-alert-nudge"
 										}`}
 									>
-										{alert.level}
+										{formatAlertLevelLabel(alert.level, lang)}
 									</span>
-									<span className="badge badge-neutral mono">{alert.triggerKind}</span>
+									<span className="badge badge-neutral">
+										{t.alerts.triggerKinds[alert.triggerKind]}
+									</span>
 									<strong>{alert.taskTitle}</strong>
 								</div>
 								<div className="btn-row">
@@ -435,14 +490,14 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 										data-testid={`ack-alert-${alert.taskId}`}
 										onClick={() => void handleAckAlert(alert)}
 									>
-										Ack
+										{t.alerts.ack}
 									</button>
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm"
 										onClick={() => void handleSnoozeAlert(alert)}
 									>
-										Snooze 15m
+										{t.alerts.snooze15m}
 									</button>
 								</div>
 							</div>
@@ -460,7 +515,7 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 				{snapshot === null ? (
 					<div className="panel">
 						<p className="empty-state">
-							{offlineMessage !== null ? "Waiting for GTD daemon..." : "Loading workspace..."}
+							{offlineMessage !== null ? t.common.waitingForDaemon : t.common.loadingWorkspace}
 						</p>
 					</div>
 				) : activeTab === "inbox" ? (
@@ -473,6 +528,7 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 						onTriageTask={(taskId: TaskId, payload: TriageTaskPayload) =>
 							runMutation(() => api.triageTask(taskId, payload)).then(() => undefined)
 						}
+						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenQuickCapture={() => setQuickCaptureOpen(true)}
 					/>
 				) : activeTab === "today" && todayWindow !== null ? (
@@ -484,36 +540,31 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 						onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
-						onExtendTimebox={(taskId: TaskId, expectedVersion: number, newCapMinutes?: number | null) =>
-							runMutation(() =>
-								api.extendTimebox(taskId, {
-									expectedVersion,
-									...(newCapMinutes !== undefined ? { newTimeboxCapMinutes: newCapMinutes } : {}),
-								}),
-							).then(() => undefined)
+						onAddToToday={(taskId: TaskId, expectedVersion: number) =>
+							runMutation(() => api.commitForToday(taskId, { expectedVersion })).then(() => undefined)
 						}
-						onCommitForToday={(taskId: TaskId, expectedVersion: number, committedForDate: PlainDate | null) =>
+						onRemoveFromToday={(taskId: TaskId, expectedVersion: number) =>
 							runMutation(() =>
-								api.commitForToday(taskId, { expectedVersion, committedForDate }),
+								api.updateTask(taskId, { committedForDate: null, expectedVersion }),
 							).then(() => undefined)
 						}
 						onBatchOverdueTriage={(items: readonly BatchOverdueTriagePayloadItem[]) =>
 							runMutation(() => api.batchOverdueTriage(items)).then(() => undefined)
 						}
+						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 					/>
 				) : activeTab === "lookahead" && lookaheadWindow !== null ? (
 					<LookaheadView
 						lookahead={lookaheadWindow}
 						projects={snapshot.projects}
 						clock={clock}
-						onCommitForToday={(taskId, expectedVersion, committedForDate) =>
-							runMutation(() =>
-								api.commitForToday(taskId, { expectedVersion, committedForDate }),
-							).then(() => undefined)
+						onAddToToday={(taskId: TaskId, expectedVersion: number) =>
+							runMutation(() => api.commitForToday(taskId, { expectedVersion })).then(() => undefined)
 						}
 						onTransitionTask={(taskId, payload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
+						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 					/>
 				) : activeTab === "review" && reviewWindow !== null ? (
 					<ReviewView
@@ -536,6 +587,7 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 						onRemoveDependency={(upstream, downstream) =>
 							runMutation(() => api.removeDependency(upstream, downstream)).then(() => undefined)
 						}
+						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 					/>
 				) : activeTab === "projects" ? (
 					<ProjectsDagView
@@ -548,6 +600,9 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 						defaultAlertLevel={snapshot.settings.defaultAlertLevel}
 						onCreateProject={(payload: CreateProjectPayload) =>
 							runMutation(() => api.createProject(payload)).then(() => undefined)
+						}
+						onUpdateProject={(projectId: ProjectId, payload: UpdateProjectPayload) =>
+							runMutation(() => api.updateProject(projectId, payload)).then(() => undefined)
 						}
 						onTransitionProject={(projectId: ProjectId, payload: TransitionProjectPayload) =>
 							runMutation(() => api.transitionProject(projectId, payload)).then(() => undefined)
@@ -564,6 +619,7 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 						onRemoveDependency={(up, down) =>
 							runMutation(() => api.removeDependency(up, down)).then(() => undefined)
 						}
+						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 					/>
 				) : activeTab === "settings" ? (
 					<SettingsView
@@ -581,7 +637,7 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 					/>
 				) : (
 					<div className="panel">
-						<p className="empty-state">Loading {activeTab}...</p>
+						<p className="empty-state">{t.common.loadingTab(t.tabs[activeTab])}</p>
 					</div>
 				)}
 			</main>
@@ -589,13 +645,42 @@ export function App({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }:
 			<QuickCaptureModal
 				open={quickCaptureOpen}
 				defaultTz={clock.tz}
-				defaultAlertLevel={snapshot?.settings.defaultAlertLevel ?? "Nudge"}
+				todayDate={clock.localDate}
+				defaultAlertLevel={snapshot?.settings.defaultAlertLevel ?? "Silent"}
 				projects={snapshot?.projects ?? []}
 				areas={snapshot?.areas ?? []}
 				onClose={() => setQuickCaptureOpen(false)}
 				onSubmit={(payload: CaptureTaskPayload) =>
 					runMutation(() => api.captureTask(payload)).then(() => undefined)
 				}
+			/>
+
+			<TaskEditor
+				task={selectedTask}
+				tasks={snapshot?.tasks ?? []}
+				projects={snapshot?.projects ?? []}
+				areas={snapshot?.areas ?? []}
+				dependencies={snapshot?.dependencies ?? []}
+				clock={clock}
+				onClose={() => setSelectedTaskId(null)}
+				onUpdateTask={(taskId: TaskId, payload: TriageTaskPayload) =>
+					runMutation(() => api.updateTask(taskId, payload)).then(() => undefined)
+				}
+				onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload) =>
+					runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
+				}
+				onAddToToday={(taskId: TaskId, expectedVersion: number) =>
+					runMutation(() => api.commitForToday(taskId, { expectedVersion })).then(() => undefined)
+				}
+				onRemoveFromToday={(taskId: TaskId, expectedVersion: number) =>
+					runMutation(() =>
+						api.updateTask(taskId, { committedForDate: null, expectedVersion }),
+					).then(() => undefined)
+				}
+				onSoftDeleteTask={(
+					taskId: TaskId,
+					payload: { readonly expectedVersion?: number; readonly seriesAction?: SeriesEndAction },
+				) => runMutation(() => api.softDeleteTask(taskId, payload)).then(() => undefined)}
 			/>
 		</div>
 	);

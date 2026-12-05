@@ -734,7 +734,6 @@ h3 {
 input[type="text"],
 input[type="search"],
 input[type="number"],
-input[type="date"],
 select,
 textarea {
 	width: 100%;
@@ -745,6 +744,210 @@ textarea {
 	color: var(--ink);
 	font: inherit;
 	font-size: 13px;
+}
+
+.task-title-btn {
+	background: none;
+	border: none;
+	padding: 0;
+	margin: 0;
+	font: inherit;
+	font-weight: 600;
+	color: var(--ink);
+	cursor: pointer;
+	text-align: left;
+}
+
+.task-title-btn:hover {
+	color: var(--primary);
+	text-decoration: underline;
+}
+
+.task-summary-box {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--surface-alt);
+	padding: 10px 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.task-editor-card {
+	max-width: 720px;
+}
+
+.picker-root {
+	position: relative;
+	width: 100%;
+}
+
+.picker-trigger {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 9px;
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--border-strong);
+	background: var(--surface);
+	color: var(--ink);
+	font: inherit;
+	font-size: 13px;
+	cursor: pointer;
+	text-align: left;
+}
+
+.picker-trigger:hover:not(:disabled) {
+	background: var(--surface-hover);
+}
+
+.picker-trigger:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.picker-trigger-empty .picker-trigger-text {
+	color: var(--ink-muted);
+}
+
+.picker-caret {
+	font-size: 11px;
+	color: var(--ink-muted);
+}
+
+.picker-popover {
+	position: absolute;
+	top: calc(100% + 4px);
+	left: 0;
+	z-index: 70;
+	min-width: 268px;
+	background: var(--surface);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	padding: 10px;
+	box-shadow: 0 14px 28px rgba(0, 0, 0, 0.16);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.calendar-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+}
+
+.calendar-month-label {
+	font-size: 13px;
+}
+
+.calendar-grid {
+	display: grid;
+	grid-template-columns: repeat(7, 1fr);
+	gap: 3px;
+}
+
+.calendar-weekday {
+	text-align: center;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--ink-muted);
+	padding: 2px 0;
+}
+
+.calendar-day {
+	padding: 5px 0;
+	border-radius: var(--radius-sm);
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--ink);
+	font: inherit;
+	font-size: 12.5px;
+	cursor: pointer;
+	text-align: center;
+}
+
+.calendar-day:hover {
+	background: var(--surface-alt);
+}
+
+.calendar-day-today {
+	border-color: var(--primary);
+}
+
+.calendar-day-selected {
+	background: var(--primary);
+	color: #ffffff;
+}
+
+.calendar-day-selected:hover {
+	background: var(--primary-hover);
+}
+
+.picker-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.datetime-picker {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.datetime-controls {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+}
+
+.datetime-controls > .picker-root {
+	flex: 1;
+}
+
+.datetime-time-select {
+	width: 96px;
+	flex-shrink: 0;
+}
+
+.tz-popover {
+	width: 290px;
+}
+
+.tz-listbox {
+	max-height: 210px;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.tz-option {
+	text-align: left;
+	padding: 5px 8px;
+	border: none;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--ink);
+	font-size: 12.5px;
+	cursor: pointer;
+}
+
+.tz-option:hover,
+.tz-option-selected {
+	background: var(--primary-soft);
+	color: var(--primary);
+}
+
+.tz-empty {
+	padding: 8px;
+	font-size: 12px;
+	color: var(--ink-muted);
+	text-align: center;
 }
 
 .header-select {

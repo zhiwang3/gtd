@@ -67,7 +67,7 @@ export function makeTask(overrides: Partial<Task> & { readonly id: TaskId; reado
 		committedForDate: null,
 		hardDeadline: null,
 		warningLeadDays: null,
-		alertLevel: "Nudge",
+		alertLevel: "Silent",
 		alertEpoch: 0,
 		firstStartedAt: null,
 		recurrenceRuleId: null,
@@ -122,7 +122,10 @@ export function createStubApi(overrides?: Partial<GtdApiClient>): GtdApiClient {
 		},
 	};
 
-	const snapshot: DomainSnapshot = createEmptySnapshot(DEFAULT_USER_SETTINGS);
+	const snapshot: DomainSnapshot = createEmptySnapshot({
+		...DEFAULT_USER_SETTINGS,
+		defaultAlertLevel: "Silent",
+	});
 
 	const todayWindow: TodayWindow = {
 		localDate: TEST_DATE,
@@ -187,6 +190,7 @@ export function createStubApi(overrides?: Partial<GtdApiClient>): GtdApiClient {
 		addDependency: async (u, d) => ({ dependency: { upstreamTaskId: u, downstreamTaskId: d } }),
 		removeDependency: async (u, d) => ({ dependency: { upstreamTaskId: u, downstreamTaskId: d } }),
 		createProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
+		updateProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
 		transitionProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
 		createRecurrence: async () => {
 			throw new Error("not stubbed");
@@ -197,7 +201,9 @@ export function createStubApi(overrides?: Partial<GtdApiClient>): GtdApiClient {
 		deleteArea: async () => {
 			throw new Error("not stubbed");
 		},
-		updateSettings: async () => ({ settings: DEFAULT_USER_SETTINGS }),
+		updateSettings: async () => ({
+			settings: { ...DEFAULT_USER_SETTINGS, defaultAlertLevel: "Silent" },
+		}),
 		ackAlert: async () => ({}),
 		snoozeAlert: async () => ({}),
 		...overrides,

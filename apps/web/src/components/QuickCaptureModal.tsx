@@ -1,20 +1,31 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import type { AlertLevel, Area, AreaId, IanaTimeZone, Priority, Project, ProjectId } from "@gtd/domain";
+import type {
+	AlertLevel,
+	Area,
+	AreaId,
+	IanaTimeZone,
+	PlainDate,
+	Priority,
+	Project,
+	ProjectId,
+} from "@gtd/domain";
 import type { CaptureTaskPayload } from "../api.js";
+import { formatAlertLevelLabel, formatPriorityLabel, useI18n } from "../i18n.js";
 import {
 	createEmptyDeadlineDraft,
 	parseDeadlineDraft,
-	parseOptionalPlainDateField,
 	parseOptionalPositiveIntField,
 	parseTagsInput,
 	type DeadlineDraft,
 } from "../validation.js";
+import { DatePicker, getBrowserLocalToday } from "./DatePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 
 export interface QuickCaptureModalProps {
 	readonly open: boolean;
 	readonly defaultTz: IanaTimeZone;
-	readonly defaultAlertLevel: AlertLevel;
+	readonly todayDate?: PlainDate | undefined;
+	readonly defaultAlertLevel?: AlertLevel | undefined;
 	readonly projects: readonly Project[];
 	readonly areas: readonly Area[];
 	readonly onClose: () => void;
@@ -24,12 +35,15 @@ export interface QuickCaptureModalProps {
 export function QuickCaptureModal({
 	open,
 	defaultTz,
-	defaultAlertLevel,
+	todayDate,
+	defaultAlertLevel = "Silent",
 	projects,
 	areas,
 	onClose,
 	onSubmit,
 }: QuickCaptureModalProps) {
+	const { lang, t } = useI18n();
+	const effectiveToday = todayDate ?? getBrowserLocalToday();
 	const titleInputRef = useRef<HTMLInputElement | null>(null);
 	const [title, setTitle] = useState("");
 	const [showDetails, setShowDetails] = useState(false);
@@ -39,12 +53,10 @@ export function QuickCaptureModal({
 	const [projectId, setProjectId] = useState("");
 	const [areaId, setAreaId] = useState("");
 	const [tagsRaw, setTagsRaw] = useState("");
-	const [scheduled, setScheduled] = useState("");
-	const [deferUntil, setDeferUntil] = useState("");
-	const [committedForDate, setCommittedForDate] = useState("");
+	const [scheduled, setScheduled] = useState<PlainDate | "">("");
+	const [deferUntil, setDeferUntil] = useState<PlainDate | "">("");
+	const [commitToToday, setCommitToToday] = useState(false);
 	const [warningLeadDays, setWarningLeadDays] = useState("");
-	const [estimatedMinutes, setEstimatedMinutes] = useState("");
-	const [timeboxCapMinutes, setTimeboxCapMinutes] = useState("");
 	const [deadline, setDeadline] = useState<DeadlineDraft>(() => createEmptyDeadlineDraft(defaultTz));
 	const [error, setError] = useState<string | null>(null);
 	const [submitting, setSubmitting] = useState(false);
@@ -62,10 +74,8 @@ export function QuickCaptureModal({
 		setTagsRaw("");
 		setScheduled("");
 		setDeferUntil("");
-		setCommittedForDate("");
+		setCommitToToday(false);
 		setWarningLeadDays("");
-		setEstimatedMinutes("");
-		setTimeboxCapMinutes("");
 		setDeadline(createEmptyDeadlineDraft(defaultTz));
 		setShowDetails(false);
 		setError(null);
@@ -79,7 +89,10 @@ export function QuickCaptureModal({
 	}
 
 	const openProjects = projects.filter(
-		(p) => p.deletedAt === null && p.conflictOf === null && (p.status === "Active" || p.status === "OnHold"),
+		(p) =>
+			p.deletedAt === null &&
+			p.conflictOf === null &&
+			(p.status === "Active" || p.status === "OnHold"),
 	);
 	const liveAreas = areas.filter((a) => a.deletedAt === null && a.conflictOf === null);
 
@@ -87,49 +100,30 @@ export function QuickCaptureModal({
 		e.preventDefault();
 		const trimmedTitle = title.trim();
 		if (trimmedTitle.length === 0) {
-			setError("Title is required.");
+			setError(t.quickCapture.titleRequired);
 			titleInputRef.current?.focus();
 			return;
 		}
 
-		const tagsRes = parseTagsInput(tagsRaw);
+		const tagsRes = parseTagsInput(tagsRaw, t.quickCapture.invalidTag);
 		if (!tagsRes.ok) {
 			setError(tagsRes.error);
 			return;
 		}
-		const schedRes = parseOptionalPlainDateField(scheduled, "Scheduled");
-		if (!schedRes.ok) {
-			setError(schedRes.error);
-			return;
-		}
-		const deferRes = parseOptionalPlainDateField(deferUntil, "Defer until");
-		if (!deferRes.ok) {
-			setError(deferRes.error);
-			return;
-		}
-		const commitRes = parseOptionalPlainDateField(committedForDate, "Committed for date");
-		if (!commitRes.ok) {
-			setError(commitRes.error);
-			return;
-		}
-		const dlRes = parseDeadlineDraft(deadline);
+		const dlRes = parseDeadlineDraft(deadline, {
+			dateRequired: t.deadline.dateRequiredError,
+			instantRequired: t.deadline.instantRequiredError,
+		});
 		if (!dlRes.ok) {
 			setError(dlRes.error);
 			return;
 		}
-		const leadRes = parseOptionalPositiveIntField(warningLeadDays, 0, "Warning lead days");
+		const leadRes = parseOptionalPositiveIntField(warningLeadDays, 0, t.quickCapture.warningLeadDays, {
+			mustBeInt: t.settings.errors.mustBeInt,
+			minValue: t.settings.errors.minValue,
+		});
 		if (!leadRes.ok) {
 			setError(leadRes.error);
-			return;
-		}
-		const estRes = parseOptionalPositiveIntField(estimatedMinutes, 0, "Estimated minutes");
-		if (!estRes.ok) {
-			setError(estRes.error);
-			return;
-		}
-		const capRes = parseOptionalPositiveIntField(timeboxCapMinutes, 1, "Timebox cap minutes");
-		if (!capRes.ok) {
-			setError(capRes.error);
 			return;
 		}
 
@@ -143,18 +137,16 @@ export function QuickCaptureModal({
 				...(!projectId && areaId ? { areaId: areaId as AreaId } : {}),
 				...(tagsRes.tags.length > 0 ? { tags: tagsRes.tags } : {}),
 				...(showDetails ? { priority, alertLevel } : {}),
-				...(schedRes.value !== null ? { scheduled: schedRes.value } : {}),
-				...(deferRes.value !== null ? { deferUntil: deferRes.value } : {}),
-				...(commitRes.value !== null ? { committedForDate: commitRes.value } : {}),
+				...(scheduled !== "" ? { scheduled } : {}),
+				...(deferUntil !== "" ? { deferUntil } : {}),
+				...(commitToToday ? { committedForDate: effectiveToday } : {}),
 				...(dlRes.value !== null ? { hardDeadline: dlRes.value } : {}),
 				...(leadRes.value !== null ? { warningLeadDays: leadRes.value } : {}),
-				...(estRes.value !== null ? { estimatedMinutes: estRes.value } : {}),
-				...(capRes.value !== null ? { timeboxCapMinutes: capRes.value } : {}),
 			};
 			await onSubmit(payload);
 			onClose();
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to capture task.");
+			setError(err instanceof Error ? err.message : t.quickCapture.failed);
 		} finally {
 			setSubmitting(false);
 		}
@@ -172,10 +164,15 @@ export function QuickCaptureModal({
 			>
 				<div className="modal-header">
 					<div>
-						<h2 id="quick-capture-heading">5-Second Quick Capture</h2>
-						<p className="muted-text">Zero required structural fields. Press Enter to save to Inbox, Esc to cancel.</p>
+						<h2 id="quick-capture-heading">{t.quickCapture.heading}</h2>
+						<p className="muted-text">{t.quickCapture.subtitle}</p>
 					</div>
-					<button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close Quick Capture">
+					<button
+						type="button"
+						className="btn btn-ghost btn-sm"
+						onClick={onClose}
+						aria-label={t.quickCapture.closeAria}
+					>
 						Esc
 					</button>
 				</div>
@@ -183,7 +180,7 @@ export function QuickCaptureModal({
 				<form onSubmit={(e) => void handleSubmit(e)} className="stack-md">
 					<div>
 						<label htmlFor="qc-title" className="field-label">
-							Task title
+							{t.quickCapture.titleLabel}
 						</label>
 						<input
 							ref={titleInputRef}
@@ -191,7 +188,7 @@ export function QuickCaptureModal({
 							data-testid="quick-capture-title"
 							type="text"
 							autoFocus
-							placeholder="Capture thought, interruption, or next action..."
+							placeholder={t.quickCapture.titlePlaceholder}
 							value={title}
 							onChange={(e) => setTitle(e.target.value)}
 						/>
@@ -201,16 +198,17 @@ export function QuickCaptureModal({
 						<button
 							type="button"
 							className="btn btn-ghost btn-sm"
+							data-testid="qc-toggle-details"
 							onClick={() => setShowDetails((prev) => !prev)}
 						>
-							{showDetails ? "Hide optional metadata" : "Add optional metadata"}
+							{showDetails ? t.quickCapture.hideDetails : t.quickCapture.showDetails}
 						</button>
 						<div className="btn-row">
 							<button type="button" className="btn btn-ghost" onClick={onClose}>
-								Cancel
+								{t.common.cancel}
 							</button>
 							<button type="submit" className="btn btn-primary" disabled={submitting}>
-								{submitting ? "Saving..." : "Capture to Inbox"}
+								{submitting ? t.quickCapture.submitting : t.quickCapture.submit}
 							</button>
 						</div>
 					</div>
@@ -225,7 +223,7 @@ export function QuickCaptureModal({
 						<div className="detail-grid">
 							<div className="span-2">
 								<label htmlFor="qc-notes" className="field-label">
-									Notes
+									{t.quickCapture.notes}
 								</label>
 								<textarea
 									id="qc-notes"
@@ -237,37 +235,37 @@ export function QuickCaptureModal({
 
 							<div>
 								<label htmlFor="qc-priority" className="field-label">
-									Priority
+									{t.quickCapture.priority}
 								</label>
 								<select
 									id="qc-priority"
 									value={priority}
 									onChange={(e) => setPriority(e.target.value as Priority)}
 								>
-									<option value="P1">P1</option>
-									<option value="P2">P2</option>
-									<option value="P3">P3</option>
+									<option value="P1">{formatPriorityLabel("P1", lang)}</option>
+									<option value="P2">{formatPriorityLabel("P2", lang)}</option>
+									<option value="P3">{formatPriorityLabel("P3", lang)}</option>
 								</select>
 							</div>
 
 							<div>
 								<label htmlFor="qc-alert" className="field-label">
-									Alert Level
+									{t.quickCapture.alertLevel}
 								</label>
 								<select
 									id="qc-alert"
 									value={alertLevel}
 									onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
 								>
-									<option value="Silent">Silent</option>
-									<option value="Nudge">Nudge</option>
-									<option value="Critical">Critical</option>
+									<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
+									<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
+									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
 								</select>
 							</div>
 
 							<div>
 								<label htmlFor="qc-project" className="field-label">
-									Project
+									{t.quickCapture.project}
 								</label>
 								<select
 									id="qc-project"
@@ -279,7 +277,7 @@ export function QuickCaptureModal({
 										}
 									}}
 								>
-									<option value="">None (Standalone)</option>
+									<option value="">{t.quickCapture.projectStandalone}</option>
 									{openProjects.map((p) => (
 										<option key={p.id} value={p.id}>
 											{p.title}
@@ -290,7 +288,7 @@ export function QuickCaptureModal({
 
 							<div>
 								<label htmlFor="qc-area" className="field-label">
-									Area {projectId ? "(derived from Project)" : ""}
+									{t.quickCapture.area} {projectId ? t.quickCapture.areaFromProject : ""}
 								</label>
 								<select
 									id="qc-area"
@@ -298,7 +296,7 @@ export function QuickCaptureModal({
 									disabled={projectId !== ""}
 									onChange={(e) => setAreaId(e.target.value)}
 								>
-									<option value="">None</option>
+									<option value="">{t.common.none}</option>
 									{liveAreas.map((a) => (
 										<option key={a.id} value={a.id}>
 											{a.name}
@@ -309,12 +307,12 @@ export function QuickCaptureModal({
 
 							<div className="span-2">
 								<label htmlFor="qc-tags" className="field-label">
-									Tags (comma or space separated, e.g. @5min office)
+									{t.quickCapture.tags}
 								</label>
 								<input
 									id="qc-tags"
 									type="text"
-									placeholder="@5min, office"
+									placeholder={t.quickCapture.tagsPlaceholder}
 									value={tagsRaw}
 									onChange={(e) => setTagsRaw(e.target.value)}
 								/>
@@ -322,43 +320,47 @@ export function QuickCaptureModal({
 
 							<div>
 								<label htmlFor="qc-scheduled" className="field-label">
-									Scheduled
+									{t.quickCapture.scheduled}
 								</label>
-								<input
+								<DatePicker
 									id="qc-scheduled"
-									type="date"
 									value={scheduled}
-									onChange={(e) => setScheduled(e.target.value)}
+									referenceDate={effectiveToday}
+									ariaLabel={t.quickCapture.scheduled}
+									onChange={setScheduled}
 								/>
 							</div>
 
 							<div>
 								<label htmlFor="qc-defer" className="field-label">
-									Defer until
+									{t.quickCapture.deferUntil}
 								</label>
-								<input
+								<DatePicker
 									id="qc-defer"
-									type="date"
 									value={deferUntil}
-									onChange={(e) => setDeferUntil(e.target.value)}
+									referenceDate={effectiveToday}
+									ariaLabel={t.quickCapture.deferUntil}
+									onChange={setDeferUntil}
 								/>
 							</div>
 
 							<div>
-								<label htmlFor="qc-commit" className="field-label">
-									Commit for date
-								</label>
-								<input
-									id="qc-commit"
-									type="date"
-									value={committedForDate}
-									onChange={(e) => setCommittedForDate(e.target.value)}
-								/>
+								<span className="field-label">{t.quickCapture.todayLabel}</span>
+								<button
+									type="button"
+									id="qc-today-toggle"
+									data-testid="qc-today-toggle"
+									aria-pressed={commitToToday}
+									className={`btn btn-sm ${commitToToday ? "btn-primary" : "btn-ghost"}`}
+									onClick={() => setCommitToToday((prev) => !prev)}
+								>
+									{commitToToday ? t.todayToggle.removeFromToday : t.todayToggle.addToToday}
+								</button>
 							</div>
 
 							<div>
 								<label htmlFor="qc-lead" className="field-label">
-									Warning lead days
+									{t.quickCapture.warningLeadDays}
 								</label>
 								<input
 									id="qc-lead"
@@ -369,34 +371,13 @@ export function QuickCaptureModal({
 								/>
 							</div>
 
-							<div>
-								<label htmlFor="qc-est" className="field-label">
-									Estimated minutes
-								</label>
-								<input
-									id="qc-est"
-									type="number"
-									min={0}
-									value={estimatedMinutes}
-									onChange={(e) => setEstimatedMinutes(e.target.value)}
-								/>
-							</div>
-
-							<div>
-								<label htmlFor="qc-cap" className="field-label">
-									Timebox cap (min)
-								</label>
-								<input
-									id="qc-cap"
-									type="number"
-									min={1}
-									value={timeboxCapMinutes}
-									onChange={(e) => setTimeboxCapMinutes(e.target.value)}
-								/>
-							</div>
-
 							<div className="span-2">
-								<DeadlineEditor idPrefix="qc-dl" value={deadline} onChange={setDeadline} />
+								<DeadlineEditor
+									idPrefix="qc-dl"
+									value={deadline}
+									referenceDate={effectiveToday}
+									onChange={setDeadline}
+								/>
 							</div>
 						</div>
 					) : null}

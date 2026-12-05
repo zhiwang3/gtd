@@ -1,28 +1,36 @@
 import { useMemo, useState, type FormEvent } from "react";
-import {
-	formatDeadlineSummary,
-	type AlertLevel,
-	type Area,
-	type AreaId,
-	type ClockContext,
-	type DropReason,
-	type Priority,
-	type Project,
-	type ProjectId,
-	type Task,
-	type TaskId,
-	type TaskStatus,
+import type {
+	AlertLevel,
+	Area,
+	AreaId,
+	ClockContext,
+	DropReason,
+	IsoUtc,
+	PlainDate,
+	Priority,
+	Project,
+	ProjectId,
+	Task,
+	TaskId,
+	TaskStatus,
 } from "@gtd/domain";
 import type { TriageTaskPayload } from "../api.js";
 import {
-	createEmptyDeadlineDraft,
+	formatAlertLevelLabel,
+	formatDeadline,
+	formatLocalDate,
+	formatPriorityLabel,
+	useI18n,
+} from "../i18n.js";
+import {
 	deadlineToDraft,
 	parseDeadlineDraft,
-	parseLocalDateTimeToIsoUtc,
-	parseOptionalPlainDateField,
+	parseOptionalPositiveIntField,
 	parseTagsInput,
 	type DeadlineDraft,
 } from "../validation.js";
+import { DatePicker } from "./DatePicker.js";
+import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PaginatedList } from "./PaginatedList.js";
 
@@ -31,31 +39,33 @@ export interface InboxViewProps {
 	readonly projects: readonly Project[];
 	readonly areas: readonly Area[];
 	readonly clock: ClockContext;
-	readonly defaultAlertLevel: AlertLevel;
+	readonly defaultAlertLevel?: AlertLevel | undefined;
 	readonly onTriageTask: (taskId: TaskId, payload: TriageTaskPayload) => Promise<void>;
+	readonly onOpenTask: (taskId: TaskId) => void;
 	readonly onOpenQuickCapture: () => void;
 }
 
 type TriageTargetStatus = "Active" | "Waiting" | "Someday" | "Dropped";
+type BatchTodayChoice = "__unchanged__" | "add" | "clear";
 
 interface TriageEditorState {
 	readonly targetStatus: TriageTargetStatus;
 	readonly waitingOn: string;
-	readonly followUpAt: string;
+	readonly followUpAt: IsoUtc | "";
 	readonly dropReason: DropReason;
 	readonly projectId: string;
 	readonly areaId: string;
 	readonly tagsRaw: string;
 	readonly priority: Priority;
-	readonly scheduled: string;
-	readonly deferUntil: string;
-	readonly committedForDate: string;
+	readonly scheduled: PlainDate | "";
+	readonly deferUntil: PlainDate | "";
+	readonly commitToToday: boolean;
 	readonly warningLeadDays: string;
 	readonly alertLevel: AlertLevel;
 	readonly deadline: DeadlineDraft;
 }
 
-function createEditorStateFromTask(task: Task, defaultTz: string): TriageEditorState {
+function createEditorStateFromTask(task: Task, clock: ClockContext): TriageEditorState {
 	return {
 		targetStatus: "Active",
 		waitingOn: "",
@@ -67,10 +77,10 @@ function createEditorStateFromTask(task: Task, defaultTz: string): TriageEditorS
 		priority: task.priority,
 		scheduled: task.scheduled ?? "",
 		deferUntil: task.deferUntil ?? "",
-		committedForDate: task.committedForDate ?? "",
+		commitToToday: task.committedForDate !== null,
 		warningLeadDays: task.warningLeadDays !== null ? String(task.warningLeadDays) : "",
 		alertLevel: task.alertLevel,
-		deadline: deadlineToDraft(task.hardDeadline, defaultTz),
+		deadline: deadlineToDraft(task.hardDeadline, clock.tz),
 	};
 }
 
@@ -79,10 +89,12 @@ export function InboxView({
 	projects,
 	areas,
 	clock,
-	defaultAlertLevel,
+	defaultAlertLevel = "Silent",
 	onTriageTask,
+	onOpenTask,
 	onOpenQuickCapture,
 }: InboxViewProps) {
+	const { lang, t } = useI18n();
 	const [search, setSearch] = useState("");
 	const [selectedIds, setSelectedIds] = useState<ReadonlySet<TaskId>>(() => new Set());
 	const [editingTaskId, setEditingTaskId] = useState<TaskId | null>(null);
@@ -93,14 +105,14 @@ export function InboxView({
 	// Batch triage form state
 	const [batchStatus, setBatchStatus] = useState<TriageTargetStatus>("Active");
 	const [batchWaitingOn, setBatchWaitingOn] = useState("");
-	const [batchFollowUpAt, setBatchFollowUpAt] = useState("");
+	const [batchFollowUpAt, setBatchFollowUpAt] = useState<IsoUtc | "">("");
 	const [batchDropReason, setBatchDropReason] = useState<DropReason>("cancelled");
 	const [batchProjectId, setBatchProjectId] = useState<string>("__unchanged__");
 	const [batchAreaId, setBatchAreaId] = useState<string>("__unchanged__");
 	const [batchTagsRaw, setBatchTagsRaw] = useState("");
-	const [batchScheduled, setBatchScheduled] = useState("");
-	const [batchDeferUntil, setBatchDeferUntil] = useState("");
-	const [batchCommitDate, setBatchCommitDate] = useState("");
+	const [batchScheduled, setBatchScheduled] = useState<PlainDate | "">("");
+	const [batchDeferUntil, setBatchDeferUntil] = useState<PlainDate | "">("");
+	const [batchTodayChoice, setBatchTodayChoice] = useState<BatchTodayChoice>("__unchanged__");
 	const [batchAlertLevel, setBatchAlertLevel] = useState<string>("__unchanged__");
 	const [batchError, setBatchError] = useState<string | null>(null);
 	const [batchSubmitting, setBatchSubmitting] = useState(false);
@@ -108,7 +120,10 @@ export function InboxView({
 	const openProjects = useMemo(
 		() =>
 			projects.filter(
-				(p) => p.deletedAt === null && p.conflictOf === null && (p.status === "Active" || p.status === "OnHold"),
+				(p) =>
+					p.deletedAt === null &&
+					p.conflictOf === null &&
+					(p.status === "Active" || p.status === "OnHold"),
 			),
 		[projects],
 	);
@@ -123,18 +138,18 @@ export function InboxView({
 		const needle = search.trim().toLowerCase();
 		return tasks
 			.filter(
-				(t) =>
-					t.deletedAt === null &&
-					t.conflictOf === null &&
-					t.lifecycle.status === "Inbox" &&
+				(tItem) =>
+					tItem.deletedAt === null &&
+					tItem.conflictOf === null &&
+					tItem.lifecycle.status === "Inbox" &&
 					(needle === "" ||
-						t.title.toLowerCase().includes(needle) ||
-						t.tags.some((tag) => tag.toLowerCase().includes(needle))),
+						tItem.title.toLowerCase().includes(needle) ||
+						tItem.tags.some((tag) => tag.toLowerCase().includes(needle))),
 			)
 			.sort((a, b) => (a.createdAt > b.createdAt ? -1 : a.createdAt < b.createdAt ? 1 : 0));
 	}, [tasks, search]);
 
-	const taskById = useMemo(() => new Map(inboxTasks.map((t) => [t.id, t])), [inboxTasks]);
+	const taskById = useMemo(() => new Map(inboxTasks.map((tItem) => [tItem.id, tItem])), [inboxTasks]);
 
 	function toggleSelection(id: TaskId): void {
 		setSelectedIds((prev) => {
@@ -149,7 +164,7 @@ export function InboxView({
 	}
 
 	function selectAllVisible(): void {
-		setSelectedIds(new Set(inboxTasks.map((t) => t.id)));
+		setSelectedIds(new Set(inboxTasks.map((tItem) => tItem.id)));
 	}
 
 	function clearSelection(): void {
@@ -171,7 +186,7 @@ export function InboxView({
 				return next;
 			});
 		} catch (err) {
-			setRowError(err instanceof Error ? err.message : "Failed to move task to Active.");
+			setRowError(err instanceof Error ? err.message : t.inbox.activateFailed);
 		} finally {
 			setBusyIds((prev) => {
 				const next = new Set(prev);
@@ -189,7 +204,7 @@ export function InboxView({
 			return;
 		}
 		setEditingTaskId(task.id);
-		setEditorState(createEditorStateFromTask(task, clock.tz));
+		setEditorState(createEditorStateFromTask(task, clock));
 		setRowError(null);
 	}
 
@@ -200,47 +215,34 @@ export function InboxView({
 		}
 
 		if (editorState.targetStatus === "Waiting" && editorState.waitingOn.trim().length === 0) {
-			setRowError("Waiting status requires non-empty Waiting On (INV-02).");
+			setRowError(t.inbox.waitingOnError);
 			return;
 		}
-		const followUpRes = parseLocalDateTimeToIsoUtc(editorState.followUpAt, clock.tz, "Follow-up at");
-		if (!followUpRes.ok) {
-			setRowError(followUpRes.error);
-			return;
-		}
-		const tagsRes = parseTagsInput(editorState.tagsRaw);
+		const tagsRes = parseTagsInput(editorState.tagsRaw, t.quickCapture.invalidTag);
 		if (!tagsRes.ok) {
 			setRowError(tagsRes.error);
 			return;
 		}
-		const schedRes = parseOptionalPlainDateField(editorState.scheduled, "Scheduled");
-		if (!schedRes.ok) {
-			setRowError(schedRes.error);
-			return;
-		}
-		const deferRes = parseOptionalPlainDateField(editorState.deferUntil, "Defer until");
-		if (!deferRes.ok) {
-			setRowError(deferRes.error);
-			return;
-		}
-		const commitRes = parseOptionalPlainDateField(editorState.committedForDate, "Committed for date");
-		if (!commitRes.ok) {
-			setRowError(commitRes.error);
-			return;
-		}
-		const dlRes = parseDeadlineDraft(editorState.deadline);
+		const dlRes = parseDeadlineDraft(editorState.deadline, {
+			dateRequired: t.deadline.dateRequiredError,
+			instantRequired: t.deadline.instantRequiredError,
+		});
 		if (!dlRes.ok) {
 			setRowError(dlRes.error);
 			return;
 		}
-		const leadTrimmed = editorState.warningLeadDays.trim();
-		let warningLeadDays: number | null = null;
-		if (leadTrimmed.length > 0) {
-			if (!/^\d+$/.test(leadTrimmed)) {
-				setRowError("Warning lead days must be a non-negative integer.");
-				return;
-			}
-			warningLeadDays = Number(leadTrimmed);
+		const leadRes = parseOptionalPositiveIntField(
+			editorState.warningLeadDays,
+			0,
+			t.inbox.warningLeadDays,
+			{
+				mustBeInt: t.settings.errors.mustBeInt,
+				minValue: t.settings.errors.minValue,
+			},
+		);
+		if (!leadRes.ok) {
+			setRowError(leadRes.error);
+			return;
 		}
 
 		setRowError(null);
@@ -252,28 +254,32 @@ export function InboxView({
 				...(editorState.targetStatus === "Waiting"
 					? {
 							waitingOn: editorState.waitingOn.trim(),
-							followUpAt: followUpRes.value,
+							followUpAt: editorState.followUpAt === "" ? null : editorState.followUpAt,
 						}
 					: {}),
 				...(editorState.targetStatus === "Dropped"
 					? { dropReason: editorState.dropReason }
 					: {}),
 				projectId: editorState.projectId ? (editorState.projectId as ProjectId) : null,
-				areaId: editorState.projectId ? null : editorState.areaId ? (editorState.areaId as AreaId) : null,
+				areaId: editorState.projectId
+					? null
+					: editorState.areaId
+						? (editorState.areaId as AreaId)
+						: null,
 				tags: tagsRes.tags,
 				priority: editorState.priority,
-				scheduled: schedRes.value,
-				deferUntil: deferRes.value,
-				committedForDate: commitRes.value,
+				scheduled: editorState.scheduled === "" ? null : editorState.scheduled,
+				deferUntil: editorState.deferUntil === "" ? null : editorState.deferUntil,
+				committedForDate: editorState.commitToToday ? clock.localDate : null,
 				hardDeadline: dlRes.value,
-				warningLeadDays,
+				warningLeadDays: leadRes.value,
 				alertLevel: editorState.alertLevel,
 			};
 			await onTriageTask(task.id, payload);
 			setEditingTaskId(null);
 			setEditorState(null);
 		} catch (err) {
-			setRowError(err instanceof Error ? err.message : "Failed to triage task.");
+			setRowError(err instanceof Error ? err.message : t.inbox.triageFailed);
 		} finally {
 			setBusyIds((prev) => {
 				const next = new Set(prev);
@@ -287,37 +293,19 @@ export function InboxView({
 		e.preventDefault();
 		const targetIds = [...selectedIds].filter((id) => taskById.has(id));
 		if (targetIds.length === 0) {
-			setBatchError("Select at least one Inbox item first.");
+			setBatchError(t.inbox.selectOneError);
 			return;
 		}
 		if (batchStatus === "Waiting" && batchWaitingOn.trim().length === 0) {
-			setBatchError("Waiting status requires non-empty Waiting On (INV-02).");
-			return;
-		}
-		const followUpRes = parseLocalDateTimeToIsoUtc(batchFollowUpAt, clock.tz, "Batch follow-up at");
-		if (!followUpRes.ok) {
-			setBatchError(followUpRes.error);
+			setBatchError(t.inbox.waitingOnError);
 			return;
 		}
 		const tagsRes =
-			batchTagsRaw.trim().length > 0 ? parseTagsInput(batchTagsRaw) : { ok: true as const, tags: null };
+			batchTagsRaw.trim().length > 0
+				? parseTagsInput(batchTagsRaw, t.quickCapture.invalidTag)
+				: { ok: true as const, tags: null };
 		if (!tagsRes.ok) {
 			setBatchError(tagsRes.error);
-			return;
-		}
-		const schedRes = parseOptionalPlainDateField(batchScheduled, "Batch scheduled");
-		if (!schedRes.ok) {
-			setBatchError(schedRes.error);
-			return;
-		}
-		const deferRes = parseOptionalPlainDateField(batchDeferUntil, "Batch defer until");
-		if (!deferRes.ok) {
-			setBatchError(deferRes.error);
-			return;
-		}
-		const commitRes = parseOptionalPlainDateField(batchCommitDate, "Batch commit date");
-		if (!commitRes.ok) {
-			setBatchError(commitRes.error);
 			return;
 		}
 
@@ -331,7 +319,10 @@ export function InboxView({
 					expectedVersion: task.version,
 					targetStatus: batchStatus,
 					...(batchStatus === "Waiting"
-						? { waitingOn: batchWaitingOn.trim(), followUpAt: followUpRes.value }
+						? {
+								waitingOn: batchWaitingOn.trim(),
+								followUpAt: batchFollowUpAt === "" ? null : batchFollowUpAt,
+							}
 						: {}),
 					...(batchStatus === "Dropped" ? { dropReason: batchDropReason } : {}),
 					...(batchProjectId !== "__unchanged__"
@@ -345,9 +336,13 @@ export function InboxView({
 							: {}
 						: {}),
 					...(tagsRes.tags !== null ? { tags: tagsRes.tags } : {}),
-					...(schedRes.value !== null ? { scheduled: schedRes.value } : {}),
-					...(deferRes.value !== null ? { deferUntil: deferRes.value } : {}),
-					...(commitRes.value !== null ? { committedForDate: commitRes.value } : {}),
+					...(batchScheduled !== "" ? { scheduled: batchScheduled } : {}),
+					...(batchDeferUntil !== "" ? { deferUntil: batchDeferUntil } : {}),
+					...(batchTodayChoice === "add"
+						? { committedForDate: clock.localDate }
+						: batchTodayChoice === "clear"
+							? { committedForDate: null }
+							: {}),
 					...(batchAlertLevel !== "__unchanged__"
 						? { alertLevel: batchAlertLevel as AlertLevel }
 						: {}),
@@ -360,9 +355,9 @@ export function InboxView({
 			setBatchTagsRaw("");
 			setBatchScheduled("");
 			setBatchDeferUntil("");
-			setBatchCommitDate("");
+			setBatchTodayChoice("__unchanged__");
 		} catch (err) {
-			setBatchError(err instanceof Error ? err.message : "Batch triage failed.");
+			setBatchError(err instanceof Error ? err.message : t.inbox.batchFailed);
 		} finally {
 			setBatchSubmitting(false);
 		}
@@ -375,23 +370,23 @@ export function InboxView({
 			<div className="panel">
 				<div className="panel-header">
 					<div>
-						<h2>Inbox Triage</h2>
+						<h2>{t.inbox.title}</h2>
 						<p className="muted-text">
-							Clarify captured items into Active, Waiting, Someday, or Dropped. Default alert level:{" "}
-							<span className="mono">{defaultAlertLevel}</span>.
+							{t.inbox.subtitlePrefix}{" "}
+							<span className="mono">{formatAlertLevelLabel(defaultAlertLevel, lang)}</span>
 						</p>
 					</div>
 					<div className="btn-row">
 						<input
 							type="search"
-							aria-label="Filter inbox tasks"
-							placeholder="Search inbox..."
+							aria-label={t.inbox.searchLabel}
+							placeholder={t.inbox.searchPlaceholder}
 							value={search}
 							onChange={(e) => setSearch(e.target.value)}
 							className="search-input"
 						/>
 						<button type="button" className="btn btn-primary" onClick={onOpenQuickCapture}>
-							Quick Capture (c)
+							{t.inbox.quickCaptureBtn}
 						</button>
 					</div>
 				</div>
@@ -401,38 +396,38 @@ export function InboxView({
 						<div className="batch-header">
 							<div className="btn-row">
 								<button type="button" className="btn btn-ghost btn-sm" onClick={selectAllVisible}>
-									Select all ({inboxTasks.length})
+									{t.inbox.selectAll(inboxTasks.length)}
 								</button>
 								{selectedCount > 0 ? (
 									<button type="button" className="btn btn-ghost btn-sm" onClick={clearSelection}>
-										Clear ({selectedCount})
+										{t.inbox.clearCount(selectedCount)}
 									</button>
 								) : null}
-								<span className="mono">{selectedCount} selected</span>
+								<span className="mono">{t.inbox.selectedCount(selectedCount)}</span>
 							</div>
 							<button
 								type="submit"
 								className="btn btn-primary btn-sm"
 								disabled={batchSubmitting || selectedCount === 0}
 							>
-								{batchSubmitting ? "Applying..." : `Batch Triage (${selectedCount})`}
+								{batchSubmitting ? t.inbox.applying : t.inbox.batchApply(selectedCount)}
 							</button>
 						</div>
 
 						<div className="batch-fields">
 							<div>
 								<label htmlFor="batch-status" className="field-label">
-									Target Status
+									{t.inbox.targetStatus}
 								</label>
 								<select
 									id="batch-status"
 									value={batchStatus}
 									onChange={(e) => setBatchStatus(e.target.value as TriageTargetStatus)}
 								>
-									<option value="Active">Active</option>
-									<option value="Waiting">Waiting</option>
-									<option value="Someday">Someday</option>
-									<option value="Dropped">Dropped</option>
+									<option value="Active">{t.taskStatus.Active}</option>
+									<option value="Waiting">{t.taskStatus.Waiting}</option>
+									<option value="Someday">{t.taskStatus.Someday}</option>
+									<option value="Dropped">{t.taskStatus.Dropped}</option>
 								</select>
 							</div>
 
@@ -440,26 +435,27 @@ export function InboxView({
 								<>
 									<div>
 										<label htmlFor="batch-waiting-on" className="field-label">
-											Waiting On *
+											{t.inbox.waitingOnRequired}
 										</label>
 										<input
 											id="batch-waiting-on"
 											type="text"
-											placeholder="Who or what..."
+											placeholder={t.inbox.waitingOnPlaceholder}
 											value={batchWaitingOn}
 											onChange={(e) => setBatchWaitingOn(e.target.value)}
 										/>
 									</div>
 									<div>
 										<label htmlFor="batch-follow-up" className="field-label">
-											Follow-up At
+											{t.inbox.followUpAt}
 										</label>
-										<input
+										<DateTimePicker
 											id="batch-follow-up"
-											type="text"
-											placeholder="YYYY-MM-DDTHH:MM"
 											value={batchFollowUpAt}
-											onChange={(e) => setBatchFollowUpAt(e.target.value)}
+											tz={clock.tz}
+											referenceDate={clock.localDate}
+											ariaLabel={t.inbox.followUpAt}
+											onChange={setBatchFollowUpAt}
 										/>
 									</div>
 								</>
@@ -468,23 +464,23 @@ export function InboxView({
 							{batchStatus === "Dropped" ? (
 								<div>
 									<label htmlFor="batch-drop-reason" className="field-label">
-										Drop Reason *
+										{t.inbox.dropReasonLabel}
 									</label>
 									<select
 										id="batch-drop-reason"
 										value={batchDropReason}
 										onChange={(e) => setBatchDropReason(e.target.value as DropReason)}
 									>
-										<option value="cancelled">cancelled</option>
-										<option value="handed_off">handed_off</option>
-										<option value="superseded">superseded</option>
+										<option value="cancelled">{t.dropReason.cancelled}</option>
+										<option value="handed_off">{t.dropReason.handed_off}</option>
+										<option value="superseded">{t.dropReason.superseded}</option>
 									</select>
 								</div>
 							) : null}
 
 							<div>
 								<label htmlFor="batch-project" className="field-label">
-									Project
+									{t.inbox.project}
 								</label>
 								<select
 									id="batch-project"
@@ -496,8 +492,8 @@ export function InboxView({
 										}
 									}}
 								>
-									<option value="__unchanged__">Keep unchanged</option>
-									<option value="">None</option>
+									<option value="__unchanged__">{t.common.keepUnchanged}</option>
+									<option value="">{t.common.none}</option>
 									{openProjects.map((p) => (
 										<option key={p.id} value={p.id}>
 											{p.title}
@@ -508,7 +504,7 @@ export function InboxView({
 
 							<div>
 								<label htmlFor="batch-area" className="field-label">
-									Area
+									{t.inbox.area}
 								</label>
 								<select
 									id="batch-area"
@@ -516,8 +512,8 @@ export function InboxView({
 									disabled={batchProjectId !== "__unchanged__" && batchProjectId !== ""}
 									onChange={(e) => setBatchAreaId(e.target.value)}
 								>
-									<option value="__unchanged__">Keep unchanged</option>
-									<option value="">None</option>
+									<option value="__unchanged__">{t.common.keepUnchanged}</option>
+									<option value="">{t.common.none}</option>
 									{liveAreas.map((a) => (
 										<option key={a.id} value={a.id}>
 											{a.name}
@@ -527,49 +523,54 @@ export function InboxView({
 							</div>
 
 							<div>
-								<label htmlFor="batch-commit" className="field-label">
-									Commit for Date
+								<label htmlFor="batch-today-choice" className="field-label">
+									{t.inbox.todayCommitment}
 								</label>
-								<input
-									id="batch-commit"
-									type="date"
-									value={batchCommitDate}
-									onChange={(e) => setBatchCommitDate(e.target.value)}
-								/>
+								<select
+									id="batch-today-choice"
+									value={batchTodayChoice}
+									onChange={(e) => setBatchTodayChoice(e.target.value as BatchTodayChoice)}
+								>
+									<option value="__unchanged__">{t.inbox.todayCommitKeep}</option>
+									<option value="add">{t.inbox.todayCommitAdd}</option>
+									<option value="clear">{t.inbox.todayCommitClear}</option>
+								</select>
 							</div>
 
 							<div>
 								<label htmlFor="batch-scheduled" className="field-label">
-									Scheduled
+									{t.inbox.scheduled}
 								</label>
-								<input
+								<DatePicker
 									id="batch-scheduled"
-									type="date"
 									value={batchScheduled}
-									onChange={(e) => setBatchScheduled(e.target.value)}
+									referenceDate={clock.localDate}
+									ariaLabel={t.inbox.scheduled}
+									onChange={setBatchScheduled}
 								/>
 							</div>
 
 							<div>
 								<label htmlFor="batch-defer" className="field-label">
-									Defer Until
+									{t.inbox.deferUntil}
 								</label>
-								<input
+								<DatePicker
 									id="batch-defer"
-									type="date"
 									value={batchDeferUntil}
-									onChange={(e) => setBatchDeferUntil(e.target.value)}
+									referenceDate={clock.localDate}
+									ariaLabel={t.inbox.deferUntil}
+									onChange={setBatchDeferUntil}
 								/>
 							</div>
 
 							<div>
 								<label htmlFor="batch-tags" className="field-label">
-									Tags (override)
+									{t.inbox.tagsOverride}
 								</label>
 								<input
 									id="batch-tags"
 									type="text"
-									placeholder="@5min, office"
+									placeholder={t.quickCapture.tagsPlaceholder}
 									value={batchTagsRaw}
 									onChange={(e) => setBatchTagsRaw(e.target.value)}
 								/>
@@ -577,17 +578,17 @@ export function InboxView({
 
 							<div>
 								<label htmlFor="batch-alert" className="field-label">
-									Alert Level
+									{t.inbox.alertLevel}
 								</label>
 								<select
 									id="batch-alert"
 									value={batchAlertLevel}
 									onChange={(e) => setBatchAlertLevel(e.target.value)}
 								>
-									<option value="__unchanged__">Keep unchanged</option>
-									<option value="Silent">Silent</option>
-									<option value="Nudge">Nudge</option>
-									<option value="Critical">Critical</option>
+									<option value="__unchanged__">{t.common.keepUnchanged}</option>
+									<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
+									<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
+									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
 								</select>
 							</div>
 						</div>
@@ -608,8 +609,8 @@ export function InboxView({
 
 				<PaginatedList
 					items={inboxTasks}
-					emptyText="Inbox is clear. Press c or Ctrl+K anytime to capture."
-					getKey={(t) => t.id}
+					emptyText={t.inbox.emptyText}
+					getKey={(tItem) => tItem.id}
 					renderItem={(task) => {
 						const proj = task.projectId !== null ? projectById.get(task.projectId) : undefined;
 						const area = task.areaId !== null ? areaById.get(task.areaId) : undefined;
@@ -622,18 +623,24 @@ export function InboxView({
 									<div className="task-main">
 										<input
 											type="checkbox"
-											aria-label={`Select ${task.title}`}
+											aria-label={t.inbox.selectItemAria(task.title)}
 											checked={selectedIds.has(task.id)}
 											onChange={() => toggleSelection(task.id)}
 										/>
 										<div className="task-title-block">
 											<div className="task-title-line">
-												<span className="task-title">{task.title}</span>
+												<button
+													type="button"
+													className="task-title-btn"
+													onClick={() => onOpenTask(task.id)}
+												>
+													{task.title}
+												</button>
 												<span className={`badge badge-priority-${task.priority.toLowerCase()}`}>
-													{task.priority}
+													{formatPriorityLabel(task.priority, lang)}
 												</span>
 												<span className={`badge badge-alert-${task.alertLevel.toLowerCase()}`}>
-													{task.alertLevel}
+													{formatAlertLevelLabel(task.alertLevel, lang)}
 												</span>
 												{proj !== undefined ? <span className="badge badge-neutral">{proj.title}</span> : null}
 												{area !== undefined ? <span className="badge badge-neutral">{area.name}</span> : null}
@@ -643,14 +650,30 @@ export function InboxView({
 													</span>
 												))}
 											</div>
-											<div className="task-meta-line mono">
-												<span>v{task.version}</span>
-												{task.scheduled !== null ? <span>sched {task.scheduled}</span> : null}
+											<div className="task-meta-line">
+												<span className="mono">
+													{t.common.versionPrefix}
+													{task.version}
+												</span>
+												{task.scheduled !== null ? (
+													<span>
+														{t.inbox.scheduledLabel}: {formatLocalDate(task.scheduled, lang)}
+													</span>
+												) : null}
+												{task.deferUntil !== null ? (
+													<span>
+														{t.inbox.deferLabel}: {formatLocalDate(task.deferUntil, lang)}
+													</span>
+												) : null}
 												{task.committedForDate !== null ? (
-													<span>commit {task.committedForDate}</span>
+													<span>
+														{t.inbox.committedLabel}: {formatLocalDate(task.committedForDate, lang)}
+													</span>
 												) : null}
 												{task.hardDeadline !== null ? (
-													<span>due {formatDeadlineSummary(task.hardDeadline, clock)}</span>
+													<span>
+														{t.inbox.dueLabel}: {formatDeadline(task.hardDeadline, clock, lang)}
+													</span>
 												) : null}
 											</div>
 										</div>
@@ -662,14 +685,22 @@ export function InboxView({
 											disabled={isBusy}
 											onClick={() => void handleQuickActivate(task)}
 										>
-											Send to Active
+											{t.inbox.sendToActive}
 										</button>
 										<button
 											type="button"
 											className="btn btn-ghost btn-sm"
 											onClick={() => openRowEditor(task)}
 										>
-											{isEditing ? "Close" : "Triage..."}
+											{isEditing ? t.inbox.closeBtn : t.inbox.triageBtn}
+										</button>
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm"
+											data-testid={`edit-task-${task.id}`}
+											onClick={() => onOpenTask(task.id)}
+										>
+											{t.taskEditor.editBtn}
 										</button>
 									</div>
 								</div>
@@ -682,7 +713,7 @@ export function InboxView({
 									>
 										<div>
 											<label htmlFor={`triage-status-${task.id}`} className="field-label">
-												Target Status
+												{t.inbox.targetStatus}
 											</label>
 											<select
 												id={`triage-status-${task.id}`}
@@ -694,16 +725,16 @@ export function InboxView({
 													})
 												}
 											>
-												<option value="Active">Active</option>
-												<option value="Waiting">Waiting</option>
-												<option value="Someday">Someday</option>
-												<option value="Dropped">Dropped</option>
+												<option value="Active">{t.taskStatus.Active}</option>
+												<option value="Waiting">{t.taskStatus.Waiting}</option>
+												<option value="Someday">{t.taskStatus.Someday}</option>
+												<option value="Dropped">{t.taskStatus.Dropped}</option>
 											</select>
 										</div>
 
 										<div>
 											<label htmlFor={`triage-priority-${task.id}`} className="field-label">
-												Priority
+												{t.inbox.priority}
 											</label>
 											<select
 												id={`triage-priority-${task.id}`}
@@ -715,9 +746,9 @@ export function InboxView({
 													})
 												}
 											>
-												<option value="P1">P1</option>
-												<option value="P2">P2</option>
-												<option value="P3">P3</option>
+												<option value="P1">{formatPriorityLabel("P1", lang)}</option>
+												<option value="P2">{formatPriorityLabel("P2", lang)}</option>
+												<option value="P3">{formatPriorityLabel("P3", lang)}</option>
 											</select>
 										</div>
 
@@ -725,7 +756,7 @@ export function InboxView({
 											<>
 												<div>
 													<label htmlFor={`triage-wait-${task.id}`} className="field-label">
-														Waiting On *
+														{t.inbox.waitingOnRequired}
 													</label>
 													<input
 														id={`triage-wait-${task.id}`}
@@ -738,15 +769,16 @@ export function InboxView({
 												</div>
 												<div>
 													<label htmlFor={`triage-followup-${task.id}`} className="field-label">
-														Follow-up At
+														{t.inbox.followUpAt}
 													</label>
-													<input
+													<DateTimePicker
 														id={`triage-followup-${task.id}`}
-														type="text"
-														placeholder="YYYY-MM-DDTHH:MM"
 														value={editorState.followUpAt}
-														onChange={(e) =>
-															setEditorState({ ...editorState, followUpAt: e.target.value })
+														tz={clock.tz}
+														referenceDate={clock.localDate}
+														ariaLabel={t.inbox.followUpAt}
+														onChange={(nextFollowUp) =>
+															setEditorState({ ...editorState, followUpAt: nextFollowUp })
 														}
 													/>
 												</div>
@@ -756,7 +788,7 @@ export function InboxView({
 										{editorState.targetStatus === "Dropped" ? (
 											<div>
 												<label htmlFor={`triage-drop-${task.id}`} className="field-label">
-													Drop Reason *
+													{t.inbox.dropReasonLabel}
 												</label>
 												<select
 													id={`triage-drop-${task.id}`}
@@ -768,16 +800,16 @@ export function InboxView({
 														})
 													}
 												>
-													<option value="cancelled">cancelled</option>
-													<option value="handed_off">handed_off</option>
-													<option value="superseded">superseded</option>
+													<option value="cancelled">{t.dropReason.cancelled}</option>
+													<option value="handed_off">{t.dropReason.handed_off}</option>
+													<option value="superseded">{t.dropReason.superseded}</option>
 												</select>
 											</div>
 										) : null}
 
 										<div>
 											<label htmlFor={`triage-project-${task.id}`} className="field-label">
-												Project
+												{t.inbox.project}
 											</label>
 											<select
 												id={`triage-project-${task.id}`}
@@ -790,7 +822,7 @@ export function InboxView({
 													})
 												}
 											>
-												<option value="">None</option>
+												<option value="">{t.common.none}</option>
 												{openProjects.map((p) => (
 													<option key={p.id} value={p.id}>
 														{p.title}
@@ -801,7 +833,7 @@ export function InboxView({
 
 										<div>
 											<label htmlFor={`triage-area-${task.id}`} className="field-label">
-												Area
+												{t.inbox.area}
 											</label>
 											<select
 												id={`triage-area-${task.id}`}
@@ -811,7 +843,7 @@ export function InboxView({
 													setEditorState({ ...editorState, areaId: e.target.value })
 												}
 											>
-												<option value="">None</option>
+												<option value="">{t.common.none}</option>
 												{liveAreas.map((a) => (
 													<option key={a.id} value={a.id}>
 														{a.name}
@@ -822,7 +854,7 @@ export function InboxView({
 
 										<div>
 											<label htmlFor={`triage-tags-${task.id}`} className="field-label">
-												Tags
+												{t.inbox.tags}
 											</label>
 											<input
 												id={`triage-tags-${task.id}`}
@@ -836,7 +868,7 @@ export function InboxView({
 
 										<div>
 											<label htmlFor={`triage-alert-${task.id}`} className="field-label">
-												Alert Level
+												{t.inbox.alertLevel}
 											</label>
 											<select
 												id={`triage-alert-${task.id}`}
@@ -848,60 +880,66 @@ export function InboxView({
 													})
 												}
 											>
-												<option value="Silent">Silent</option>
-												<option value="Nudge">Nudge</option>
-												<option value="Critical">Critical</option>
+												<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
+												<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
+												<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
 											</select>
 										</div>
 
 										<div>
 											<label htmlFor={`triage-sched-${task.id}`} className="field-label">
-												Scheduled
+												{t.inbox.scheduled}
 											</label>
-											<input
+											<DatePicker
 												id={`triage-sched-${task.id}`}
-												type="date"
 												value={editorState.scheduled}
-												onChange={(e) =>
-													setEditorState({ ...editorState, scheduled: e.target.value })
+												referenceDate={clock.localDate}
+												ariaLabel={t.inbox.scheduled}
+												onChange={(nextSched) =>
+													setEditorState({ ...editorState, scheduled: nextSched })
 												}
 											/>
 										</div>
 
 										<div>
 											<label htmlFor={`triage-defer-${task.id}`} className="field-label">
-												Defer until
+												{t.inbox.deferUntil}
 											</label>
-											<input
+											<DatePicker
 												id={`triage-defer-${task.id}`}
-												type="date"
 												value={editorState.deferUntil}
-												onChange={(e) =>
-													setEditorState({ ...editorState, deferUntil: e.target.value })
+												referenceDate={clock.localDate}
+												ariaLabel={t.inbox.deferUntil}
+												onChange={(nextDefer) =>
+													setEditorState({ ...editorState, deferUntil: nextDefer })
 												}
 											/>
 										</div>
 
 										<div>
-											<label htmlFor={`triage-commit-${task.id}`} className="field-label">
-												Commit for date
-											</label>
-											<input
-												id={`triage-commit-${task.id}`}
-												type="date"
-												value={editorState.committedForDate}
-												onChange={(e) =>
+											<span className="field-label">{t.inbox.todayCommitment}</span>
+											<button
+												type="button"
+												id={`triage-today-${task.id}`}
+												data-testid={`triage-today-${task.id}`}
+												aria-pressed={editorState.commitToToday}
+												className={`btn btn-sm ${editorState.commitToToday ? "btn-primary" : "btn-ghost"}`}
+												onClick={() =>
 													setEditorState({
 														...editorState,
-														committedForDate: e.target.value,
+														commitToToday: !editorState.commitToToday,
 													})
 												}
-											/>
+											>
+												{editorState.commitToToday
+													? t.todayToggle.removeFromToday
+													: t.todayToggle.addToToday}
+											</button>
 										</div>
 
 										<div>
 											<label htmlFor={`triage-lead-${task.id}`} className="field-label">
-												Warning lead days
+												{t.inbox.warningLeadDays}
 											</label>
 											<input
 												id={`triage-lead-${task.id}`}
@@ -921,6 +959,7 @@ export function InboxView({
 											<DeadlineEditor
 												idPrefix={`triage-dl-${task.id}`}
 												value={editorState.deadline}
+												referenceDate={clock.localDate}
 												onChange={(next) => setEditorState({ ...editorState, deadline: next })}
 											/>
 										</div>
@@ -931,10 +970,10 @@ export function InboxView({
 												className="btn btn-ghost btn-sm"
 												onClick={() => openRowEditor(task)}
 											>
-												Cancel
+												{t.common.cancel}
 											</button>
 											<button type="submit" className="btn btn-primary btn-sm" disabled={isBusy}>
-												Apply Triage
+												{t.inbox.applyTriage}
 											</button>
 										</div>
 									</form>

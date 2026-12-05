@@ -71,6 +71,53 @@ async function daemonHttpJson(portInfo, method, route, body) {
 	return { status: res.status, data };
 }
 
+async function pickCalendarDate(page, triggerSelector, targetYmd) {
+	const trigger = page.locator(triggerSelector);
+	await trigger.click();
+	const pickerRoot = trigger.locator("..");
+	const popover = pickerRoot.locator(".picker-popover");
+	await popover.waitFor({ state: "visible" });
+
+	const targetBtn = popover.locator(`button[data-date="${targetYmd}"]`);
+	if ((await targetBtn.count()) > 0) {
+		await targetBtn.click();
+		return;
+	}
+
+	const firstDayBtn = popover.locator("button[data-date]").first();
+	const currentMonthPrefix = (await firstDayBtn.getAttribute("data-date")).slice(0, 7);
+	const targetMonthPrefix = targetYmd.slice(0, 7);
+	const navIndex = targetMonthPrefix > currentMonthPrefix ? 1 : 0;
+
+	for (let step = 0; step < 24; step += 1) {
+		if ((await targetBtn.count()) > 0) {
+			await targetBtn.click();
+			return;
+		}
+		await popover.locator(".calendar-header button").nth(navIndex).click();
+	}
+	throw new Error(`Could not navigate DatePicker ${triggerSelector} to ${targetYmd}`);
+}
+
+async function selectTimeZone(page, triggerSelector, tz) {
+	const trigger = page.locator(triggerSelector);
+	await trigger.click();
+	const pickerRoot = trigger.locator("..");
+	const popover = pickerRoot.locator(".tz-popover");
+	await popover.waitFor({ state: "visible" });
+
+	const search = popover.locator('input[role="combobox"]');
+	// Verify invalid zone typing does not change or emit invalid zone
+	await search.fill("Mars/Olympus");
+	await popover.locator(".tz-empty").waitFor({ state: "visible" });
+
+	// Search real daemon timezone and pick it
+	await search.fill(tz);
+	const opt = popover.locator(`button[role="option"][data-tz="${tz}"]`);
+	await opt.waitFor({ state: "visible" });
+	await opt.click();
+}
+
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gtd-live-web-e2e-"));
 process.env.GTD_DATA_DIR = tempDir;
 
@@ -162,6 +209,10 @@ try {
 	await page.goto(webUrl, { waitUntil: "domcontentloaded" });
 	await page.waitForSelector('main[data-ready="today"]');
 
+	// Assert default zh language and zero native date/time inputs
+	assert.equal(await page.evaluate(() => document.documentElement.lang), "zh-CN");
+	assert.equal(await page.locator('input[type="date"], input[type="datetime-local"], input[type="time"]').count(), 0);
+
 	// 1. Keyboard quick-capture 2 tasks ('c' and 'Ctrl+K')
 	await page.keyboard.press("c");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]');
@@ -175,70 +226,80 @@ try {
 	await page.keyboard.press("Enter");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
 
-	// Switch to Settings ('6') to set todayWipCap = 2 so we can exceed it cleanly
+	// 2. Switch to Settings ('6') to verify nudge window inputs are hidden & set todayWipCap = 2
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
+	assert.equal(await page.locator("#set-nudge-start, #set-nudge-end").count(), 0);
 	await page.fill("#set-wip-cap", "2");
 	await page.click('[data-testid="settings-form"] button[type="submit"]');
-	await page.waitForSelector('text="Settings saved."');
+	await page.waitForSelector('text="设置已保存。"');
 
-	// Switch to Inbox ('1') and verify both captured tasks are visible
+	// 3. Switch to Inbox ('1') and triage via Today toggle & DatePicker
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
 	await page.waitForSelector('text="Live Alpha"');
 	await page.waitForSelector('text="Live Beta"');
 
-	// 2. Inbox triage to Active / Today
 	const alphaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Alpha" });
-	await alphaCard.getByRole("button", { name: "Triage..." }).click();
+	await alphaCard.locator('button:has-text("整理...")').click();
 	const alphaEditor = page.locator('[data-testid^="inbox-editor-"]');
-	await alphaEditor.locator('input[type="date"]').nth(2).fill(todayLocal);
-	await alphaEditor.getByRole("button", { name: "Apply Triage" }).click();
+	await alphaEditor.locator('[data-testid^="triage-today-"]').click();
+	await alphaEditor.locator('button:has-text("确认整理")').click();
 	await alphaCard.waitFor({ state: "detached" });
 
 	const betaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Beta" });
-	await betaCard.getByRole("button", { name: "Triage..." }).click();
+	await betaCard.locator('button:has-text("整理...")').click();
 	const betaEditor = page.locator('[data-testid^="inbox-editor-"]');
-	// Set scheduled = todayLocal so it appears as a Scheduled Due pull candidate in Today!
-	await betaEditor.locator('input[type="date"]').nth(0).fill(todayLocal);
-	await betaEditor.getByRole("button", { name: "Apply Triage" }).click();
+	// Pick scheduled = todayLocal via DatePicker so it appears as Scheduled Due pull candidate in Today!
+	await pickCalendarDate(page, '[data-testid^="inbox-editor-"] button[id^="triage-sched-"]', todayLocal);
+	await betaEditor.locator('button:has-text("确认整理")').click();
 	await betaCard.waitFor({ state: "detached" });
 
-	// Capture a 3rd task Gamma via 'c' and commit it to Today as well
+	// Capture a 3rd task Gamma via 'c' and toggle Today directly in QuickCapture optional metadata
 	await page.keyboard.press("c");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]');
 	await page.keyboard.type("Live Gamma");
-	await page.click('button:has-text("Add optional metadata")');
-	await page.fill("#qc-commit", todayLocal);
-	await page.click('button:has-text("Capture to Inbox")');
+	await page.click('[data-testid="qc-toggle-details"]');
+	assert.equal(await page.locator('#quick-capture-modal input[type="date"]').count(), 0);
+	await page.click('[data-testid="qc-today-toggle"]');
+	await page.click('[data-testid="quick-capture-modal"] button[type="submit"]');
 	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
 
 	const gammaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Gamma" });
-	await gammaCard.getByRole("button", { name: "Send to Active" }).click();
+	await gammaCard.locator('button:has-text("设为可执行")').click();
 	await gammaCard.waitFor({ state: "detached" });
 
-	// 3. Switch to Today ('2') & pull Live Beta from Scheduled Due -> triggers Soft WIP warning (> 2)
+	// 4. Switch to Today ('2'), pull Live Beta via Today toggle button -> triggers Soft WIP warning (> 2)
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	const betaCandidate = page.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Live Beta" });
-	await betaCandidate.getByRole("button", { name: "Commit to Today" }).click();
+	await betaCandidate.locator('[data-testid^="today-toggle-"]').click();
 	const wipBanner = await page.waitForSelector('[data-testid="wip-warning-banner"]');
 	const wipBannerText = await wipBanner.textContent();
 	assert.ok(wipBannerText && wipBannerText.includes("3 / 2"), `Expected WIP 3 / 2 in banner, got: ${wipBannerText}`);
 
-	// 4. Create & triage an overdue task -> execute Batch Overdue Triage
-	await page.keyboard.press("c");
-	await page.waitForSelector('[data-testid="quick-capture-modal"]');
-	await page.keyboard.type("Overdue Expense Report");
-	await page.click('button:has-text("Add optional metadata")');
-	await page.fill("#qc-commit", yesterdayLocal);
-	await page.click('button:has-text("Capture to Inbox")');
-	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
+	// Open TaskEditor from Today to edit Live Alpha notes via PATCH /tasks/:id
+	const alphaTodayRow = page.locator('[data-testid^="today-item-"]', { hasText: "Live Alpha" });
+	await alphaTodayRow.locator('[data-testid^="edit-task-"]').click();
+	const taskEditor = page.locator('[data-testid="task-editor-modal"]');
+	await taskEditor.waitFor({ state: "visible" });
+	await taskEditor.locator("#te-notes").fill("Updated in TaskEditor");
+	await taskEditor.locator('[data-testid="task-editor-save"]').click();
+	await taskEditor.locator('text="任务修改已保存。"').waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await taskEditor.waitFor({ state: "detached" });
+
+	// 5. Seed an overdue task via daemon API -> activate in Inbox -> Batch Overdue Triage in Today (no committed date input!)
+	const overdueCreateRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		title: "Overdue Expense Report",
+		committedForDate: yesterdayLocal,
+	});
+	assert.equal(overdueCreateRes.status, 201);
 
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
 	const overdueInbCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Overdue Expense Report" });
-	await overdueInbCard.getByRole("button", { name: "Send to Active" }).click();
+	await overdueInbCard.locator('button:has-text("设为可执行")').click();
 	await overdueInbCard.waitFor({ state: "detached" });
 
 	await page.keyboard.press("2");
@@ -247,53 +308,69 @@ try {
 	await overdueRow.waitFor({ state: "visible" });
 	await overdueRow.locator('input[type="checkbox"]').check();
 	await page.selectOption("#overdue-action-kind", "reschedule");
-	await page.fill("#overdue-resched-date", todayLocal);
+	await page.selectOption("#overdue-resched-mode", "today");
 	await page.click('[data-testid="overdue-triage-form"] button[type="submit"]');
 	await overdueRow.waitFor({ state: "detached" });
 	await page.locator('[data-testid="today-committed-section"]', { hasText: "Overdue Expense Report" }).waitFor({ state: "visible" });
 
-	// 5. Create & complete a recurring task -> verify new occurrence (#2) appears
+	// 6. Projects & DAG: Create & complete recurring task -> edit task via TaskEditor -> Create & edit Project
 	await page.keyboard.press("5");
 	await page.waitForSelector('main[data-ready="projects"]');
+	assert.equal(await page.locator("#rec-alert").inputValue(), "Silent");
 	await page.fill("#rec-title", "Daily Filter Check");
 	await page.selectOption("#rec-mode", "StrictCalendar");
-	await page.fill("#rec-anchor-date", todayLocal);
+	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
 	await page.fill("#rec-every", "1");
 	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
 
 	const occ1Row = page.locator('[data-testid^="explorer-task-"]', {
 		hasText: "Daily Filter Check",
-	}).filter({ hasText: "occ #1" });
+	}).filter({ hasText: "#1" });
 	await occ1Row.waitFor({ state: "visible" });
-	await occ1Row.getByRole("button", { name: "Done" }).click();
+	await occ1Row.locator('button:has-text("完成")').click();
 
 	const occ2Row = page.locator('[data-testid^="explorer-task-"]', {
 		hasText: "Daily Filter Check",
-	}).filter({ hasText: "occ #2" });
+	}).filter({ hasText: "#2" });
 	await occ2Row.waitFor({ state: "visible" });
 
-	// 6. Create Project with Buffer & verify Project Buffer days in Lookahead view
-	await page.fill("#proj-title", "Buffer Launch");
-	await page.fill("#proj-target", targetDate);
-	await page.selectOption("#proj-dl-kind", "date");
-	await page.fill("#proj-dl-date", deadlineDate);
-	await page.fill("#proj-dl-tz", daemonTz);
-	await page.click('[data-testid="create-project-form"] button[type="submit"]');
-	await page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch" }).waitFor({ state: "visible" });
+	// Open TaskEditor from Projects & DAG
+	await occ2Row.locator('[data-testid^="edit-task-"]').click();
+	await taskEditor.waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await taskEditor.waitFor({ state: "detached" });
 
+	// Create Project with DatePicker + TimeZoneSelect -> Edit Project via PATCH /projects/:id
+	await page.fill("#proj-title", "Buffer Launch");
+	await pickCalendarDate(page, "#proj-target", targetDate);
+	await page.selectOption("#proj-dl-kind", "date");
+	await pickCalendarDate(page, "#proj-dl-date", deadlineDate);
+	await selectTimeZone(page, "#proj-dl-tz", daemonTz);
+	await page.click('[data-testid="create-project-form"] button[type="submit"]');
+	const projCard = page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch" });
+	await projCard.waitFor({ state: "visible" });
+
+	await projCard.locator('[data-testid^="edit-project-"]').click();
+	const projEditForm = projCard.locator('[data-testid^="project-editor-"]');
+	await projEditForm.waitFor({ state: "visible" });
+	await projEditForm.locator('input[type="text"]').first().fill("Buffer Launch v2");
+	await projEditForm.locator('button[type="submit"]').click();
+	await projEditForm.waitFor({ state: "detached" });
+	await page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch v2" }).waitFor({ state: "visible" });
+
+	// 7. Lookahead: verify Buffer Launch v2 buffer
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
-	const bufferRow = page.locator('[data-testid^="project-buffer-"]', { hasText: "Buffer Launch" });
+	const bufferRow = page.locator('[data-testid^="project-buffer-"]', { hasText: "Buffer Launch v2" });
 	await bufferRow.waitFor({ state: "visible" });
-	const bufferText = await bufferRow.textContent();
-	assert.ok(bufferText && bufferText.includes("/7d remaining"), `Expected 7d planned buffer in Lookahead, got: ${bufferText}`);
+	const bufferTextZh = await bufferRow.textContent();
+	assert.ok(bufferTextZh && bufferTextZh.includes("7 天"), `Expected 7 天 buffer in Lookahead, got: ${bufferTextZh}`);
 
-	// 7. Create a version conflict via daemon API -> open Review -> resolve conflict in UI
+	// 8. Create a version conflict via daemon API -> open Review -> resolve conflict in UI
 	const snapAfterProjects = await daemonHttpJson(portInfo, "GET", "/snapshot");
 	const alphaTask = snapAfterProjects.data.tasks.find((t) => t.title === "Live Alpha" && t.conflictOf === null);
 	assert.ok(alphaTask, "Expected Live Alpha task in snapshot");
 
-	// Bump version once cleanly, then send stale expectedVersion to trigger conflict copy
 	const bumpRes = await daemonHttpJson(portInfo, "PATCH", `/tasks/${alphaTask.id}`, {
 		expectedVersion: alphaTask.version,
 		notes: "Authoritative note v+1",
@@ -313,35 +390,35 @@ try {
 		hasText: "Live Alpha (Remote Conflict)",
 	});
 	await conflictCard.waitFor({ state: "visible" });
-	await conflictCard.getByRole("button", { name: "Merge" }).click();
+	await conflictCard.locator('button:has-text("合并字段")').click();
 	const mergeForm = conflictCard.locator('[data-testid^="conflict-merge-form-"]');
 	await mergeForm.locator('input[type="text"]').first().fill("Live Alpha (Merged)");
-	await mergeForm.getByRole("button", { name: "Confirm Merge" }).click();
+	await mergeForm.locator('button:has-text("确认合并")').click();
 	await conflictCard.waitFor({ state: "detached" });
 
-	// 8. Create/trigger a Critical alert -> click Ack in UI
+	// 9. Create/trigger a Critical alert using DateTimePicker + TimeZoneSelect -> click Ack in UI
 	await page.keyboard.press("c");
 	await page.waitForSelector('[data-testid="quick-capture-modal"]');
 	await page.keyboard.type("Critical Wire Deadline");
-	await page.click('button:has-text("Add optional metadata")');
+	await page.click('[data-testid="qc-toggle-details"]');
 	await page.selectOption("#qc-alert", "Critical");
 	await page.selectOption("#qc-dl-kind", "instant");
-	await page.fill("#qc-dl-dt", new Date(Date.now() - 1000).toISOString());
-	await page.fill("#qc-dl-tz", daemonTz);
-	await page.click('button:has-text("Capture to Inbox")');
+	await pickCalendarDate(page, "#qc-dl-dt", yesterdayLocal);
+	await selectTimeZone(page, "#qc-dl-tz", daemonTz);
+	await page.click('[data-testid="quick-capture-modal"] button[type="submit"]');
 	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
 
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
 	const critInb = page.locator('[data-testid^="inbox-item-"]', { hasText: "Critical Wire Deadline" });
-	await critInb.getByRole("button", { name: "Send to Active" }).click();
+	await critInb.locator('button:has-text("设为可执行")').click();
 	await critInb.waitFor({ state: "detached" });
 
 	const alertBanner = page.locator('[data-testid^="active-alert-"]', {
 		hasText: "Critical Wire Deadline",
 	});
 	await alertBanner.waitFor({ state: "visible", timeout: 10_000 });
-	await alertBanner.getByRole("button", { name: "Ack" }).click();
+	await alertBanner.locator('[data-testid^="ack-alert-"]').click();
 	await alertBanner.waitFor({ state: "detached", timeout: 10_000 });
 
 	const alertsAfterAck = await daemonHttpJson(portInfo, "GET", "/alerts");
@@ -351,9 +428,30 @@ try {
 	const ackedRow = alertsAfterAck.data.states.find((s) => s.taskId === critTask.id);
 	assert.ok(ackedRow && ackedRow.ackedAt !== null, "Expected ackedAt persisted in daemon DB");
 
-	// 9. Reload page and assert persisted state & 0 uncaught console/page errors
+	// 10. Switch language to English in Settings -> assert ZERO 年|月|日 in rendered date text across views
+	await page.keyboard.press("6");
+	await page.waitForSelector('main[data-ready="settings"]');
+	await page.click('[data-testid="lang-btn-en"]');
+	assert.equal(await page.evaluate(() => localStorage.getItem("gtd.lang")), "en");
+
+	// Check Today, Lookahead, Review, Projects in English mode for zero 年|月|日 and proper English date/buffer text
+	await page.keyboard.press("2");
+	await page.waitForSelector('main[data-ready="today"]');
+	const todayMainText = await page.locator("main").textContent();
+	assert.ok(todayMainText && !/[年月日]/.test(todayMainText), `Unexpected CJK date char in Today EN: ${todayMainText}`);
+
+	await page.keyboard.press("3");
+	await page.waitForSelector('main[data-ready="lookahead"]');
+	const lookaheadMainText = await page.locator("main").textContent();
+	assert.ok(lookaheadMainText && !/[年月日]/.test(lookaheadMainText), `Unexpected CJK date char in Lookahead EN: ${lookaheadMainText}`);
+	const bufferRowEn = page.locator('[data-testid^="project-buffer-"]', { hasText: "Buffer Launch v2" });
+	const bufferTextEn = await bufferRowEn.textContent();
+	assert.ok(bufferTextEn && bufferTextEn.includes("/7d remaining"), `Expected 7d/7d remaining in Lookahead EN, got: ${bufferTextEn}`);
+
+	// 11. Reload page and assert persisted English language, persisted data, & 0 uncaught console/page errors
 	await page.reload({ waitUntil: "domcontentloaded" });
 	await page.waitForSelector('main[data-ready]');
+	assert.equal(await page.evaluate(() => document.documentElement.lang), "en");
 
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
@@ -362,7 +460,7 @@ try {
 
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
-	await page.waitForSelector('text="Buffer Launch"');
+	await page.waitForSelector('text="Buffer Launch v2"');
 
 	await page.keyboard.press("4");
 	await page.waitForSelector('main[data-ready="review"]');
@@ -373,6 +471,7 @@ try {
 	await page.waitForSelector('main[data-ready="projects"]');
 	await page.locator('[data-testid^="explorer-task-"]', { hasText: "Daily Filter Check" }).filter({ hasText: "occ #2" }).waitFor({ state: "visible" });
 
+	assert.equal(await page.locator('input[type="date"], input[type="datetime-local"], input[type="time"]').count(), 0);
 	assert.equal(consoleErrors.length, 0, `Console errors detected: ${consoleErrors.join(" | ")} (HTTP: ${http4xx5xx.join(" | ")})`);
 	assert.equal(pageErrors.length, 0, `Page errors detected: ${pageErrors.join(" | ")}`);
 	assert.equal(http4xx5xx.length, 0, `Unexpected HTTP >= 400 responses: ${http4xx5xx.join(" | ")}`);
@@ -386,7 +485,8 @@ try {
 				daemonTz,
 				todayLocal,
 				wipBannerText: wipBannerText.trim(),
-				bufferVerified: bufferText.trim(),
+				bufferVerifiedZh: bufferTextZh.trim(),
+				bufferVerifiedEn: bufferTextEn.trim(),
 				ackedAt: ackedRow.ackedAt,
 				consoleErrors: consoleErrors.length,
 				pageErrors: pageErrors.length,

@@ -202,6 +202,15 @@ export interface CreateProjectPayload {
 	readonly hardDeadline?: AnchoredDeadline | null | undefined;
 }
 
+export interface UpdateProjectPayload {
+	readonly expectedVersion?: number | undefined;
+	readonly title?: string | undefined;
+	readonly notes?: string | undefined;
+	readonly areaId?: AreaId | null | undefined;
+	readonly internalTargetDate?: PlainDate | null | undefined;
+	readonly hardDeadline?: AnchoredDeadline | null | undefined;
+}
+
 export interface TransitionProjectPayload {
 	readonly targetStatus: ProjectStatus;
 	readonly expectedVersion?: number | undefined;
@@ -282,6 +291,7 @@ export interface GtdApiClient {
 	addDependency(upstreamTaskId: TaskId, downstreamTaskId: TaskId): Promise<{ readonly dependency: TaskDependency }>;
 	removeDependency(upstreamTaskId: TaskId, downstreamTaskId: TaskId): Promise<{ readonly dependency: TaskDependency }>;
 	createProject(payload: CreateProjectPayload): Promise<{ readonly project: Project }>;
+	updateProject(projectId: ProjectId, payload: UpdateProjectPayload): Promise<{ readonly project: Project }>;
 	transitionProject(projectId: ProjectId, payload: TransitionProjectPayload): Promise<{ readonly project: Project }>;
 	createRecurrence(payload: CreateRecurrencePayload): Promise<{ readonly rule: RecurrenceRule; readonly firstTask: Task }>;
 	createArea(payload: { readonly name: string; readonly description?: string | undefined }): Promise<{ readonly area: Area }>;
@@ -387,6 +397,8 @@ export function createGtdApiClient(
 		removeDependency: (upstreamTaskId, downstreamTaskId) =>
 			request("DELETE", "/dependencies", { upstreamTaskId, downstreamTaskId }),
 		createProject: (payload) => request("POST", "/projects", payload),
+		updateProject: (projectId, payload) =>
+			request("PATCH", `/projects/${encodeURIComponent(projectId)}`, payload),
 		transitionProject: (projectId, payload) =>
 			request("POST", `/projects/${encodeURIComponent(projectId)}/transition`, payload),
 		createRecurrence: (payload) => request("POST", "/recurrence", payload),

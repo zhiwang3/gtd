@@ -1,22 +1,31 @@
+import type { PlainDate } from "@gtd/domain";
+import { useT } from "../i18n.js";
 import type { DeadlineDraft } from "../validation.js";
+import { DatePicker } from "./DatePicker.js";
+import { DateTimePicker } from "./DateTimePicker.js";
+import { TimeZoneSelect } from "./TimeZoneSelect.js";
 
 export interface DeadlineEditorProps {
 	readonly idPrefix: string;
 	readonly value: DeadlineDraft;
 	readonly onChange: (next: DeadlineDraft) => void;
-	readonly label?: string;
+	readonly referenceDate?: PlainDate | undefined;
+	readonly label?: string | undefined;
 }
 
 export function DeadlineEditor({
 	idPrefix,
 	value,
 	onChange,
-	label = "Hard deadline",
+	referenceDate,
+	label,
 }: DeadlineEditorProps) {
+	const t = useT();
+
 	return (
 		<div className="deadline-editor">
 			<label htmlFor={`${idPrefix}-kind`} className="field-label">
-				{label}
+				{label ?? t.deadline.label}
 			</label>
 			<div className="deadline-controls">
 				<select
@@ -29,48 +38,44 @@ export function DeadlineEditor({
 						})
 					}
 				>
-					<option value="none">None</option>
-					<option value="date">Anchored Date</option>
-					<option value="instant">Exact Instant</option>
+					<option value="none">{t.deadline.kindNone}</option>
+					<option value="date">{t.deadline.kindDate}</option>
+					<option value="instant">{t.deadline.kindInstant}</option>
 				</select>
 
 				{value.kind === "date" ? (
 					<>
-						<input
+						<DatePicker
 							id={`${idPrefix}-date`}
-							type="date"
-							aria-label="Deadline date"
 							value={value.date}
-							onChange={(e) => onChange({ ...value, date: e.target.value })}
+							referenceDate={referenceDate}
+							ariaLabel={t.deadline.dateAria}
+							onChange={(nextDate) => onChange({ ...value, date: nextDate })}
 						/>
-						<input
+						<TimeZoneSelect
 							id={`${idPrefix}-tz`}
-							type="text"
-							aria-label="Deadline time zone"
-							placeholder="UTC or America/New_York"
 							value={value.tz}
-							onChange={(e) => onChange({ ...value, tz: e.target.value })}
+							ariaLabel={t.deadline.tzAria}
+							onChange={(nextTz) => onChange({ ...value, tz: nextTz })}
 						/>
 					</>
 				) : null}
 
 				{value.kind === "instant" ? (
 					<>
-						<input
+						<DateTimePicker
 							id={`${idPrefix}-dt`}
-							type="text"
-							aria-label="Deadline instant"
-							placeholder="YYYY-MM-DDTHH:MM or ...Z"
-							value={value.dateTimeLocal}
-							onChange={(e) => onChange({ ...value, dateTimeLocal: e.target.value })}
+							value={value.utc}
+							tz={value.tz}
+							referenceDate={referenceDate}
+							ariaLabel={t.deadline.dateTimeAria}
+							onChange={(nextUtc) => onChange({ ...value, utc: nextUtc })}
 						/>
-						<input
+						<TimeZoneSelect
 							id={`${idPrefix}-tz`}
-							type="text"
-							aria-label="Origin time zone"
-							placeholder="Origin TZ (e.g. UTC)"
 							value={value.tz}
-							onChange={(e) => onChange({ ...value, tz: e.target.value })}
+							ariaLabel={t.deadline.originTzAria}
+							onChange={(nextTz) => onChange({ ...value, tz: nextTz })}
 						/>
 					</>
 				) : null}
