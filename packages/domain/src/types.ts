@@ -623,6 +623,9 @@ export type OverdueTriageAction =
 			readonly committedForDate?: PlainDate | null | undefined;
 			readonly scheduled?: PlainDate | null | undefined;
 			readonly deferUntil?: PlainDate | null | undefined;
+			readonly hardDeadline?: AnchoredDeadline | null | undefined;
+			readonly followUpAt?: IsoUtc | null | undefined;
+			readonly activateIfWaiting?: boolean | undefined;
 	  }
 	| { readonly kind: "defer"; readonly deferUntil: PlainDate }
 	| { readonly kind: "wait"; readonly waitingOn: string; readonly followUpAt?: IsoUtc | null | undefined }
@@ -715,6 +718,7 @@ export type TaskCommand =
 			readonly kind: "RestoreTask";
 			readonly taskId: TaskId;
 			readonly supersedeOpenSuccessor?: boolean | undefined;
+			readonly restoreToInbox?: boolean | undefined;
 	  }
 	| {
 			readonly kind: "RecordTaskConflict";
@@ -823,6 +827,15 @@ export type RecurrenceCommand =
 			readonly deferUntil?: PlainDate | null | undefined;
 			readonly scheduled?: PlainDate | null | undefined;
 			readonly hardDeadline?: AnchoredDeadline | null | undefined;
+	  }
+	| {
+			readonly kind: "UpdateRecurrenceRule";
+			readonly ruleId: RecurrenceRuleId;
+			readonly active?: boolean | undefined;
+	  }
+	| {
+			readonly kind: "SoftDeleteRecurrenceRule";
+			readonly ruleId: RecurrenceRuleId;
 	  };
 
 export type ProposalCommand =
@@ -864,6 +877,7 @@ export interface TodayScheduledSuggestion {
 	readonly effectiveAreaId: AreaId | null;
 	readonly matchesActiveArea: boolean;
 	readonly isPastDue: boolean;
+	readonly dueKind?: "scheduled" | "hardDeadline" | "waitingFollowUp" | undefined;
 }
 
 export interface TodayOverdueItem {
@@ -872,6 +886,7 @@ export interface TodayOverdueItem {
 	readonly daysOverdue: number;
 	readonly availability: DerivedAvailability | null;
 	readonly effectiveAreaId: AreaId | null;
+	readonly overdueKind?: "scheduled" | "hardDeadline" | "waitingFollowUp" | undefined;
 }
 
 export interface TodayWindow {

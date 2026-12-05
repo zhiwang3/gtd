@@ -18,6 +18,7 @@ import type {
 	ReviewSomedayTaskInput,
 	SoftDeleteAreaInput,
 	SoftDeleteProjectInput,
+	SoftDeleteRecurrenceRuleInput,
 	SoftDeleteTaskInput,
 	TaskFieldsInput,
 	TaskMergePatchInput,
@@ -26,6 +27,7 @@ import type {
 	TriageTaskInput,
 	UpdateAreaInput,
 	UpdateProjectInput,
+	UpdateRecurrenceRuleInput,
 	UpdateSettingsInput,
 	UpdateTaskInput,
 } from "@gtd/app";
@@ -608,6 +610,7 @@ export function parseRestoreTaskBody(taskId: string, obj: JsonObject): RestoreTa
 		taskId,
 		expectedVersion: expectOptionalNumber(obj, "expectedVersion"),
 		supersedeOpenSuccessor: expectOptionalBoolean(obj, "supersedeOpenSuccessor"),
+		restoreToInbox: expectOptionalBoolean(obj, "restoreToInbox"),
 	};
 }
 
@@ -637,6 +640,9 @@ export function parseBatchOverdueTriageBody(obj: JsonObject): BatchOverdueTriage
 					committedForDate: expectOptionalNullableString(actionObj, "committedForDate", actionPrefix),
 					scheduled: expectOptionalNullableString(actionObj, "scheduled", actionPrefix),
 					deferUntil: expectOptionalNullableString(actionObj, "deferUntil", actionPrefix),
+					hardDeadline: expectOptionalAnchoredDeadlineInput(actionObj, "hardDeadline", actionPrefix),
+					followUpAt: expectOptionalNullableString(actionObj, "followUpAt", actionPrefix),
+					activateIfWaiting: expectOptionalBoolean(actionObj, "activateIfWaiting", actionPrefix),
 				};
 				break;
 			case "defer":
@@ -951,6 +957,40 @@ export function parseCreateRecurrenceBody(obj: JsonObject): CreateRecurrenceSeri
 	};
 }
 
+export function parseUpdateRecurrenceBody(
+	ruleId: string,
+	obj: JsonObject,
+): UpdateRecurrenceRuleInput {
+	return {
+		ruleId,
+		expectedVersion: expectOptionalNumber(obj, "expectedVersion"),
+		active: expectOptionalBoolean(obj, "active"),
+	};
+}
+
+export function parseSoftDeleteRecurrenceInput(
+	ruleId: string,
+	obj: JsonObject,
+	query: URLSearchParams,
+	bodyWasEmpty: boolean,
+): SoftDeleteRecurrenceRuleInput {
+	if (bodyWasEmpty) {
+		const rawExpected = query.get("expectedVersion");
+		let expectedVersion: number | undefined;
+		if (rawExpected !== null && rawExpected !== "") {
+			if (!/^\d+$/.test(rawExpected)) {
+				badInput("expectedVersion", "expectedVersion must be a positive integer.");
+			}
+			expectedVersion = Number(rawExpected);
+		}
+		return { ruleId, expectedVersion };
+	}
+	return {
+		ruleId,
+		expectedVersion: expectOptionalNumber(obj, "expectedVersion"),
+	};
+}
+
 export function parseUpdateSettingsBody(obj: JsonObject): UpdateSettingsInput {
 	return {
 		activeAreaId: expectOptionalNullableString(obj, "activeAreaId"),
@@ -1159,6 +1199,16 @@ function parseProposalTaskCommand(obj: JsonObject, prefix: string): TaskCommand 
 								parsePlainDate,
 								`${itemPrefix}.action.deferUntil`,
 							),
+							hardDeadline: parseBrandedDeadline(
+								item.action.hardDeadline,
+								`${itemPrefix}.action.hardDeadline`,
+							),
+							followUpAt: parseBrandedOptionalNullable(
+								item.action.followUpAt,
+								parseIsoUtc,
+								`${itemPrefix}.action.followUpAt`,
+							),
+							activateIfWaiting: item.action.activateIfWaiting,
 						};
 						break;
 					case "defer":
@@ -1286,6 +1336,7 @@ function parseProposalTaskCommand(obj: JsonObject, prefix: string): TaskCommand 
 					parseTaskId(expectRequiredString(obj, "taskId", prefix), `${prefix}.taskId`),
 				),
 				supersedeOpenSuccessor: expectOptionalBoolean(obj, "supersedeOpenSuccessor", prefix),
+				restoreToInbox: expectOptionalBoolean(obj, "restoreToInbox", prefix),
 			};
 		case "RecordTaskConflict": {
 			const incomingObj = expectPlainObject(obj["incoming"], `${prefix}.incoming`);
@@ -1510,7 +1561,29 @@ function parseProposalSettingsCommand(obj: JsonObject, prefix: string): Settings
 }
 
 function parseProposalRecurrenceCommand(obj: JsonObject, prefix: string): RecurrenceCommand {
-	const kind = expectRequiredEnum(obj, "kind", ["CreateRecurrenceSeries"] as const, prefix);
+	const kind = expectRequiredEnum(
+		obj,
+		"kind",
+		["CreateRecurrenceSeries", "UpdateRecurrenceRule", "SoftDeleteRecurrenceRule"] as const,
+		prefix,
+	);
+	if (kind === "UpdateRecurrenceRule") {
+		return {
+			kind,
+			ruleId: expectDomain(
+				parseRecurrenceRuleId(expectRequiredString(obj, "ruleId", prefix), `${prefix}.ruleId`),
+			),
+			active: expectOptionalBoolean(obj, "active", prefix),
+		};
+	}
+	if (kind === "SoftDeleteRecurrenceRule") {
+		return {
+			kind,
+			ruleId: expectDomain(
+				parseRecurrenceRuleId(expectRequiredString(obj, "ruleId", prefix), `${prefix}.ruleId`),
+			),
+		};
+	}
 	const rawSpec = parseRecurrenceDeadlineSpecInputBody(obj, "deadlineSpec", prefix);
 	let deadlineSpec: RecurrenceDeadlineSpec | null | undefined;
 	if (rawSpec === undefined || rawSpec === null) {

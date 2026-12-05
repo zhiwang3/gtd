@@ -20,12 +20,14 @@ import type {
 	ClockContext,
 	DerivedAvailability,
 	DomainSnapshot,
+	IanaTimeZone,
 	IsoUtc,
 	LookaheadDeadlineItem,
 	LookaheadFollowUpItem,
 	LookaheadScheduledItem,
 	LookaheadWarningItem,
 	LookaheadWindow,
+	PlainDate,
 	Priority,
 	Project,
 	ProjectBuffer,
@@ -133,8 +135,19 @@ function buildSnapshotMaps(snapshot: DomainSnapshot): SnapshotMaps {
 	return { projectById, taskById, upstreamsByTaskId };
 }
 
+function getEffectiveDeadlineDateInClockTz(
+	deadline: AnchoredDeadline,
+	breachUtc: IsoUtc,
+	clockTz: IanaTimeZone,
+): PlainDate {
+	return deadline.kind === "date"
+		? deadline.date
+		: utcToLocalDateTimeInTz(breachUtc, clockTz).date;
+}
+
 export function buildTodayWindow(snapshot: DomainSnapshot, clock: ClockContext): TodayWindow {
 	const todayLocal = clock.localDate;
+	const nowMs = Date.parse(clock.nowUtc);
 	const { projectById, upstreamsByTaskId } = buildSnapshotMaps(snapshot);
 
 	const items: TodayWindowItem[] = [];
@@ -147,7 +160,9 @@ export function buildTodayWindow(snapshot: DomainSnapshot, clock: ClockContext):
 			task === undefined ||
 			task.deletedAt !== null ||
 			task.conflictOf !== null ||
-			!isOpenLifecycleStatus(task.lifecycle.status)
+			!isOpenLifecycleStatus(task.lifecycle.status) ||
+			task.lifecycle.status === "Inbox" ||
+			task.lifecycle.status === "Someday"
 		) {
 			continue;
 		}
@@ -158,29 +173,24 @@ export function buildTodayWindow(snapshot: DomainSnapshot, clock: ClockContext):
 			snapshot.settings.activeAreaId === null ||
 			effectiveAreaId === snapshot.settings.activeAreaId;
 
+		let cachedAvail: DerivedAvailability | null | undefined;
+		const getAvailability = (): DerivedAvailability | null => {
+			if (cachedAvail === undefined) {
+				const upstreams = upstreamsByTaskId.get(task.id) ?? EMPTY_TASKS;
+				cachedAvail = computeAvailability(task, project, upstreams, todayLocal);
+			}
+			return cachedAvail;
+		};
+
 		const isCommittedTodayOrFuture =
 			task.committedForDate !== null && task.committedForDate >= todayLocal;
 		const isInProgress = task.lifecycle.status === "InProgress";
 		const inToday = isInProgress || isCommittedTodayOrFuture;
 
-		if (task.committedForDate !== null && task.committedForDate < todayLocal) {
-			const upstreams = upstreamsByTaskId.get(task.id) ?? EMPTY_TASKS;
-			const availability = computeAvailability(task, project, upstreams, todayLocal);
-			overdueTriageItems.push({
-				task,
-				committedForDate: task.committedForDate,
-				daysOverdue: diffCalendarDays(todayLocal, task.committedForDate),
-				availability,
-				effectiveAreaId,
-			});
-		}
-
 		if (inToday) {
-			const upstreams = upstreamsByTaskId.get(task.id) ?? EMPTY_TASKS;
-			const availability = computeAvailability(task, project, upstreams, todayLocal);
 			items.push({
 				task,
-				availability,
+				availability: getAvailability(),
 				effectiveAreaId,
 				matchesActiveArea,
 				isAdvanceCommitment: task.committedForDate !== null && task.committedForDate > todayLocal,
@@ -188,21 +198,147 @@ export function buildTodayWindow(snapshot: DomainSnapshot, clock: ClockContext):
 			continue;
 		}
 
+		// Gentle Overdue Triage: waitingFollowUp -> hardDeadline -> scheduled (at most one entry per task).
+		let isOverdue = false;
 		if (
-			task.lifecycle.status === "Active" &&
-			task.scheduled !== null &&
-			task.scheduled <= todayLocal
+			task.lifecycle.status === "Waiting" &&
+			!task.waitingProjectHoldPaused &&
+			task.lifecycle.followUpAt !== null
 		) {
-			const upstreams = upstreamsByTaskId.get(task.id) ?? EMPTY_TASKS;
-			const availability = computeAvailability(task, project, upstreams, todayLocal);
-			if (availability === "Ready") {
-				scheduledDueItems.push({
+			const followUpMs = Date.parse(task.lifecycle.followUpAt);
+			const followUpLocalDate = utcToLocalDateTimeInTz(task.lifecycle.followUpAt, clock.tz).date;
+			if (followUpLocalDate < todayLocal || followUpMs < nowMs) {
+				isOverdue = true;
+				overdueTriageItems.push({
 					task,
+					committedForDate: followUpLocalDate,
+					daysOverdue: Math.max(1, diffCalendarDays(todayLocal, followUpLocalDate)),
+					availability: getAvailability(),
 					effectiveAreaId,
-					matchesActiveArea,
-					isPastDue: task.scheduled < todayLocal,
+					overdueKind: "waitingFollowUp",
 				});
 			}
+		}
+
+		let deadlineBreach: ReturnType<typeof deadlineBreachEntry> | undefined;
+		let deadlineEffectiveDate: PlainDate | undefined;
+		if (!isOverdue && task.hardDeadline !== null) {
+			if (task.hardDeadline.kind === "date") {
+				if (task.hardDeadline.date < todayLocal) {
+					isOverdue = true;
+					overdueTriageItems.push({
+						task,
+						committedForDate: task.hardDeadline.date,
+						daysOverdue: Math.max(1, diffCalendarDays(todayLocal, task.hardDeadline.date)),
+						availability: getAvailability(),
+						effectiveAreaId,
+						overdueKind: "hardDeadline",
+					});
+				} else if (diffCalendarDays(task.hardDeadline.date, todayLocal) <= 1) {
+					deadlineBreach = deadlineBreachEntry(task.hardDeadline);
+					deadlineEffectiveDate = task.hardDeadline.date;
+					if (deadlineBreach.ms < nowMs) {
+						isOverdue = true;
+						overdueTriageItems.push({
+							task,
+							committedForDate: deadlineEffectiveDate,
+							daysOverdue: Math.max(1, diffCalendarDays(todayLocal, deadlineEffectiveDate)),
+							availability: getAvailability(),
+							effectiveAreaId,
+							overdueKind: "hardDeadline",
+						});
+					}
+				}
+			} else {
+				deadlineBreach = deadlineBreachEntry(task.hardDeadline);
+				if (deadlineBreach.ms < nowMs) {
+					deadlineEffectiveDate = getEffectiveDeadlineDateInClockTz(
+						task.hardDeadline,
+						deadlineBreach.utc,
+						clock.tz,
+					);
+					isOverdue = true;
+					overdueTriageItems.push({
+						task,
+						committedForDate: deadlineEffectiveDate,
+						daysOverdue: Math.max(1, diffCalendarDays(todayLocal, deadlineEffectiveDate)),
+						availability: getAvailability(),
+						effectiveAreaId,
+						overdueKind: "hardDeadline",
+					});
+				}
+			}
+		}
+
+		const hasOverdueCommit =
+			task.committedForDate !== null && task.committedForDate < todayLocal;
+		const hasOverdueScheduled =
+			task.lifecycle.status === "Active" &&
+			task.scheduled !== null &&
+			task.scheduled < todayLocal &&
+			(task.deferUntil === null || task.deferUntil <= todayLocal);
+		if (!isOverdue && (hasOverdueCommit || hasOverdueScheduled)) {
+			const refDate = hasOverdueCommit ? task.committedForDate! : task.scheduled!;
+			isOverdue = true;
+			overdueTriageItems.push({
+				task,
+				committedForDate: refDate,
+				daysOverdue: Math.max(1, diffCalendarDays(todayLocal, refDate)),
+				availability: getAvailability(),
+				effectiveAreaId,
+				overdueKind: "scheduled",
+			});
+		}
+
+		if (isOverdue) {
+			continue;
+		}
+
+		// Due Today (deduplicated: hardDeadline > waitingFollowUp > scheduled).
+		let dueKind: "scheduled" | "hardDeadline" | "waitingFollowUp" | undefined;
+		if (task.hardDeadline !== null && deadlineBreach !== undefined) {
+			if (deadlineEffectiveDate === undefined) {
+				deadlineEffectiveDate = getEffectiveDeadlineDateInClockTz(
+					task.hardDeadline,
+					deadlineBreach.utc,
+					clock.tz,
+				);
+			}
+			if (deadlineBreach.ms >= nowMs && deadlineEffectiveDate === todayLocal) {
+				dueKind = "hardDeadline";
+			}
+		}
+		if (
+			dueKind === undefined &&
+			task.lifecycle.status === "Waiting" &&
+			!task.waitingProjectHoldPaused &&
+			task.lifecycle.followUpAt !== null
+		) {
+			const followUpMs = Date.parse(task.lifecycle.followUpAt);
+			if (followUpMs >= nowMs) {
+				const followUpLocalDate = utcToLocalDateTimeInTz(task.lifecycle.followUpAt, clock.tz).date;
+				if (followUpLocalDate === todayLocal) {
+					dueKind = "waitingFollowUp";
+				}
+			}
+		}
+		if (
+			dueKind === undefined &&
+			task.lifecycle.status === "Active" &&
+			task.scheduled === todayLocal &&
+			getAvailability() === "Ready"
+		) {
+			dueKind = "scheduled";
+		}
+
+		if (dueKind !== undefined) {
+			scheduledDueItems.push({
+				task,
+				effectiveAreaId,
+				matchesActiveArea,
+				isPastDue: false,
+				dueKind,
+			});
 		}
 	}
 
@@ -270,8 +406,33 @@ export function buildLookaheadWindow(
 			task.deletedAt !== null ||
 			task.conflictOf !== null ||
 			!isOpenLifecycleStatus(task.lifecycle.status) ||
+			task.lifecycle.status === "Inbox" ||
 			task.lifecycle.status === "Someday"
 		) {
+			continue;
+		}
+
+		if (task.committedForDate === clock.localDate) {
+			continue;
+		}
+
+		if (task.lifecycle.status === "Waiting") {
+			if (!task.waitingProjectHoldPaused && task.lifecycle.followUpAt !== null) {
+				const followUpMs = Date.parse(task.lifecycle.followUpAt);
+				if (followUpMs <= horizonEndMs && followUpMs >= nowMs) {
+					const followUpLocalDate = utcToLocalDateTimeInTz(
+						task.lifecycle.followUpAt,
+						clock.tz,
+					).date;
+					if (followUpLocalDate > clock.localDate) {
+						waitingFollowUpItems.push({
+							task,
+							followUpAt: task.lifecycle.followUpAt,
+							isDueNow: false,
+						});
+					}
+				}
+			}
 			continue;
 		}
 
@@ -282,49 +443,45 @@ export function buildLookaheadWindow(
 				diffCalendarDays(task.hardDeadline.date, horizonEndDate) > leadDays + 2;
 			if (!skipFarDate) {
 				const breach = deadlineBreachEntry(task.hardDeadline);
-				if (breach.ms <= horizonEndMs) {
-					hardDeadlineItems.push({
-						task,
-						breachUtc: breach.utc,
-						anchorDate: getDeadlineAnchorLocalDate(task.hardDeadline),
-						isOverdue: breach.ms < nowMs,
-					});
-				}
-				if (leadDays > 0 && breach.ms >= nowMs) {
-					const warn = deadlineWarningStartEntry(task.hardDeadline, leadDays, breach);
-					if (warn.ms <= horizonEndMs) {
-						warningLeadItems.push({
+				const effectiveBreachDate = getEffectiveDeadlineDateInClockTz(
+					task.hardDeadline,
+					breach.utc,
+					clock.tz,
+				);
+				if (breach.ms >= nowMs && effectiveBreachDate > clock.localDate) {
+					if (breach.ms <= horizonEndMs) {
+						hardDeadlineItems.push({
 							task,
-							warningStartUtc: warn.utc,
 							breachUtc: breach.utc,
-							isActiveNow: nowMs >= warn.ms,
+							anchorDate: getDeadlineAnchorLocalDate(task.hardDeadline),
+							isOverdue: false,
 						});
+					}
+					if (leadDays > 0) {
+						const warn = deadlineWarningStartEntry(task.hardDeadline, leadDays, breach);
+						if (warn.ms <= horizonEndMs) {
+							warningLeadItems.push({
+								task,
+								warningStartUtc: warn.utc,
+								breachUtc: breach.utc,
+								isActiveNow: nowMs >= warn.ms,
+							});
+						}
 					}
 				}
 			}
 		}
 
-		if (task.scheduled !== null && task.scheduled <= horizonEndDate) {
+		if (
+			task.scheduled !== null &&
+			task.scheduled > clock.localDate &&
+			task.scheduled <= horizonEndDate
+		) {
 			scheduledItems.push({
 				task,
 				scheduled: task.scheduled,
-				isPastDue: task.scheduled < clock.localDate,
+				isPastDue: false,
 			});
-		}
-
-		if (
-			task.lifecycle.status === "Waiting" &&
-			!task.waitingProjectHoldPaused &&
-			task.lifecycle.followUpAt !== null
-		) {
-			const followUpMs = Date.parse(task.lifecycle.followUpAt);
-			if (followUpMs <= horizonEndMs) {
-				waitingFollowUpItems.push({
-					task,
-					followUpAt: task.lifecycle.followUpAt,
-					isDueNow: followUpMs <= nowMs,
-				});
-			}
 		}
 	}
 

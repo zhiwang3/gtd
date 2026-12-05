@@ -316,11 +316,46 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 			).status,
 		).toBe(200);
 
-		// Soft delete & restore task
+		// Soft delete & restore task (including restoreToInbox)
 		expect((await authed("DELETE", "/tasks/t-2")).status).toBe(200);
 		expect((await authed("POST", "/tasks/t-2/restore", {})).status).toBe(200);
 
-		// Recurrence & Proposal confirm (INV-09: unconfirmed -> 422, confirmed -> 200)
+		await authed("POST", "/tasks", { id: "t-recall", title: "Recall me" });
+		await authed("POST", "/tasks/t-recall/triage", {
+			targetStatus: "Active",
+			committedForDate: "2026-03-10",
+		});
+		expect((await authed("DELETE", "/tasks/t-recall")).status).toBe(200);
+		const recallRes = await authed("POST", "/tasks/t-recall/restore", { restoreToInbox: true });
+		expect(recallRes.status).toBe(200);
+		expect((recallRes.data["task"] as Record<string, unknown>)["lifecycle"]).toEqual({
+			status: "Inbox",
+		});
+		expect((recallRes.data["task"] as Record<string, unknown>)["committedForDate"]).toBeNull();
+
+		// Overdue triage with Waiting followUpAt & hardDeadline
+		await authed("POST", "/tasks", { id: "t-wait-http", title: "Waiting overdue" });
+		await authed("POST", "/tasks/t-wait-http/triage", {
+			targetStatus: "Waiting",
+			waitingOn: "Vendor",
+			followUpAt: "2026-03-09T10:00:00.000Z",
+		});
+		const waitResched = await authed("POST", "/tasks/overdue-triage", {
+			items: [
+				{
+					taskId: "t-wait-http",
+					action: {
+						kind: "reschedule",
+						committedForDate: null,
+						followUpAt: "2026-03-14T10:00:00.000Z",
+						hardDeadline: { kind: "date", date: "2026-03-16", tz: "UTC" },
+					},
+				},
+			],
+		});
+		expect(waitResched.status).toBe(200);
+
+		// Recurrence create, PATCH /recurrence/:id, DELETE /recurrence/:id & Proposal confirm (INV-09)
 		expect(
 			(
 				await authed("POST", "/recurrence", {
@@ -335,6 +370,29 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 				})
 			).status,
 		).toBe(201);
+
+		const recPatch = await authed("PATCH", "/recurrence/rule-w", {
+			expectedVersion: 1,
+			active: false,
+		});
+		expect(recPatch.status).toBe(200);
+		expect((recPatch.data["rule"] as Record<string, unknown>)["active"]).toBe(false);
+
+		const recConflict = await authed("PATCH", "/recurrence/rule-w", {
+			expectedVersion: 1,
+			active: true,
+		});
+		expect(recConflict.status).toBe(409);
+
+		const recMissing = await authed("PATCH", "/recurrence/missing-rule", { active: false });
+		expect(recMissing.status).toBe(404);
+
+		const recWrongMethod = await authed("GET", "/recurrence/rule-w");
+		expect(recWrongMethod.status).toBe(405);
+
+		const recDelete = await authed("DELETE", "/recurrence/rule-w", { expectedVersion: 2 });
+		expect(recDelete.status).toBe(200);
+		expect((recDelete.data["rule"] as Record<string, unknown>)["deletedAt"]).not.toBeNull();
 
 		const proposal = createCommandProposal({
 			id: "prop-http-1",

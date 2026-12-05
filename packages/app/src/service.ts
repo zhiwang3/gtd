@@ -179,6 +179,9 @@ export type OverdueTriageActionInput =
 			readonly committedForDate?: string | null | undefined;
 			readonly scheduled?: string | null | undefined;
 			readonly deferUntil?: string | null | undefined;
+			readonly hardDeadline?: AnchoredDeadlineInput | null | undefined;
+			readonly followUpAt?: string | null | undefined;
+			readonly activateIfWaiting?: boolean | undefined;
 	  }
 	| { readonly kind: "defer"; readonly deferUntil: string }
 	| { readonly kind: "wait"; readonly waitingOn: string; readonly followUpAt?: string | null | undefined }
@@ -218,6 +221,7 @@ export interface RestoreTaskInput {
 	readonly taskId: string;
 	readonly expectedVersion?: number | undefined;
 	readonly supersedeOpenSuccessor?: boolean | undefined;
+	readonly restoreToInbox?: boolean | undefined;
 }
 
 export interface TaskMergePatchInput extends TaskFieldsInput {
@@ -316,6 +320,17 @@ export interface CreateRecurrenceSeriesInput {
 	readonly hardDeadline?: AnchoredDeadlineInput | null | undefined;
 }
 
+export interface UpdateRecurrenceRuleInput {
+	readonly ruleId: string;
+	readonly expectedVersion?: number | undefined;
+	readonly active?: boolean | undefined;
+}
+
+export interface SoftDeleteRecurrenceRuleInput {
+	readonly ruleId: string;
+	readonly expectedVersion?: number | undefined;
+}
+
 export interface UpdateSettingsInput {
 	readonly activeAreaId?: string | null | undefined;
 	readonly vacationMode?: boolean | undefined;
@@ -393,6 +408,12 @@ export interface AreaOutcome {
 export interface RecurrenceSeriesOutcome {
 	readonly rule: RecurrenceRule;
 	readonly firstTask: Task;
+	readonly snapshot: DomainSnapshot;
+	readonly bundle: MutationBundle;
+}
+
+export interface RecurrenceRuleOutcome {
+	readonly rule: RecurrenceRule;
 	readonly snapshot: DomainSnapshot;
 	readonly bundle: MutationBundle;
 }
@@ -1355,11 +1376,25 @@ export class GtdAppService {
 						`items[${i}].action.deferUntil`,
 					);
 					if (!d.ok) return d;
+					const h = parseAnchoredDeadlineInput(
+						raw.action.hardDeadline,
+						`items[${i}].action.hardDeadline`,
+					);
+					if (!h.ok) return h;
+					const f = parseOptionalNullable(
+						raw.action.followUpAt,
+						parseIsoUtc,
+						`items[${i}].action.followUpAt`,
+					);
+					if (!f.ok) return f;
 					parsedAction = {
 						kind: "reschedule",
 						committedForDate: c.value,
 						scheduled: s.value,
 						deferUntil: d.value,
+						hardDeadline: h.value,
+						followUpAt: f.value,
+						activateIfWaiting: raw.action.activateIfWaiting,
 					};
 					break;
 				}
@@ -1585,7 +1620,11 @@ export class GtdAppService {
 					snapshot,
 					existing,
 					expRes.value,
-					{ lifecycle: existing.lifecycle },
+					{
+						lifecycle:
+							input.restoreToInbox === true ? { status: "Inbox" } : existing.lifecycle,
+						...(input.restoreToInbox === true ? { committedForDate: null } : {}),
+					},
 					clock,
 				);
 			}
@@ -1596,6 +1635,7 @@ export class GtdAppService {
 					kind: "RestoreTask",
 					taskId: existing.id,
 					supersedeOpenSuccessor: input.supersedeOpenSuccessor,
+					restoreToInbox: input.restoreToInbox,
 				},
 				clock,
 			);
@@ -2203,6 +2243,111 @@ export class GtdAppService {
 			return ok({
 				rule: res.value.changedRecurrenceRules[0]!,
 				firstTask: res.value.changedTasks[0]!,
+				snapshot: res.value.snapshot,
+				bundle: res.value,
+			});
+		});
+	}
+
+	updateRecurrenceRule(input: UpdateRecurrenceRuleInput): Result<RecurrenceRuleOutcome, DomainError> {
+		const ruleIdRes = parseRecurrenceRuleId(input.ruleId, "ruleId");
+		if (!ruleIdRes.ok) {
+			return ruleIdRes;
+		}
+		const expRes = validateExpectedVersion(input.expectedVersion);
+		if (!expRes.ok) {
+			return expRes;
+		}
+
+		return withImmediateTransaction(this.db, () => {
+			const snapshot = loadDomainSnapshot(this.db);
+			const clock = this.clockProvider();
+			if (expRes.value !== undefined) {
+				const existing = snapshot.recurrenceRules.find((r) => r.id === ruleIdRes.value);
+				if (existing !== undefined && existing.version !== expRes.value) {
+					return err({
+						code: "CONFLICT",
+						field: "expectedVersion",
+						message: `RecurrenceRule ${existing.id} version mismatch: expected ${expRes.value}, actual ${existing.version}.`,
+						details: {
+							entityType: "recurrence_rule",
+							entityId: existing.id,
+							expectedVersion: expRes.value,
+							actualVersion: existing.version,
+						},
+					});
+				}
+			}
+
+			const res = applyRecurrenceCommand(
+				snapshot,
+				{
+					kind: "UpdateRecurrenceRule",
+					ruleId: ruleIdRes.value,
+					active: input.active,
+				},
+				clock,
+			);
+			if (!res.ok) {
+				return res;
+			}
+			persistMutationBundle(this.db, res.value, this.idGenerator);
+			const rule = res.value.snapshot.recurrenceRules.find((r) => r.id === ruleIdRes.value)!;
+			return ok({
+				rule,
+				snapshot: res.value.snapshot,
+				bundle: res.value,
+			});
+		});
+	}
+
+	softDeleteRecurrenceRule(
+		input: SoftDeleteRecurrenceRuleInput,
+	): Result<RecurrenceRuleOutcome, DomainError> {
+		const ruleIdRes = parseRecurrenceRuleId(input.ruleId, "ruleId");
+		if (!ruleIdRes.ok) {
+			return ruleIdRes;
+		}
+		const expRes = validateExpectedVersion(input.expectedVersion);
+		if (!expRes.ok) {
+			return expRes;
+		}
+
+		return withImmediateTransaction(this.db, () => {
+			const snapshot = loadDomainSnapshot(this.db);
+			const clock = this.clockProvider();
+			if (expRes.value !== undefined) {
+				const existing = snapshot.recurrenceRules.find((r) => r.id === ruleIdRes.value);
+				if (existing !== undefined && existing.version !== expRes.value) {
+					return err({
+						code: "CONFLICT",
+						field: "expectedVersion",
+						message: `RecurrenceRule ${existing.id} version mismatch: expected ${expRes.value}, actual ${existing.version}.`,
+						details: {
+							entityType: "recurrence_rule",
+							entityId: existing.id,
+							expectedVersion: expRes.value,
+							actualVersion: existing.version,
+						},
+					});
+				}
+			}
+
+			const res = applyRecurrenceCommand(
+				snapshot,
+				{
+					kind: "SoftDeleteRecurrenceRule",
+					ruleId: ruleIdRes.value,
+				},
+				clock,
+			);
+			if (!res.ok) {
+				return res;
+			}
+			persistMutationBundle(this.db, res.value, this.idGenerator);
+			const rule = res.value.snapshot.recurrenceRules.find((r) => r.id === ruleIdRes.value)!;
+			return ok({
+				rule,
 				snapshot: res.value.snapshot,
 				bundle: res.value,
 			});

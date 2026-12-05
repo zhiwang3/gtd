@@ -152,13 +152,13 @@ describe("@gtd/app GtdAppService PR-03", () => {
 				app.triageTask({
 					taskId: "t-down",
 					projectId: project.id,
-					scheduled: "2026-03-10",
+					scheduled: "2026-03-11",
 					targetStatus: "Active",
 				}),
 			);
 			must(app.addDependency({ upstreamTaskId: "t-up", downstreamTaskId: "t-down" }));
 
-			// Today & Lookahead windows reflect persisted DB state
+			// Today & Lookahead windows reflect persisted DB state (today scheduled is excluded from Lookahead)
 			const today = app.getTodayWindow();
 			expect(today.items.map((i) => i.task.id)).toEqual(["t-up"]);
 			const lookahead = app.getLookaheadWindow();
@@ -848,6 +848,101 @@ try {
 			} else {
 				process.env["TZ"] = prevTz;
 			}
+		}
+	});
+
+	it("persists updateRecurrenceRule, softDeleteRecurrenceRule, restoreTask restoreToInbox, and extended batchOverdueTriage reschedule", () => {
+		const dir = makeTempDir();
+		const db = openDatabase(path.join(dir, "stage1-service.db"));
+		try {
+			const app = new GtdAppService({ db, clockProvider: makeFixedClockSeq("2026-03-10T10:00:00Z", UTC) });
+
+			// Recurrence toggle & soft delete with optimistic concurrency
+			const created = must(
+				app.createRecurrenceSeries({
+					ruleId: "r-svc",
+					firstTaskId: "r-svc-1",
+					title: "Service rule",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-03-10",
+					every: 1,
+					unit: "day",
+				}),
+			);
+			expect(created.rule.version).toBe(1);
+
+			const paused = must(
+				app.updateRecurrenceRule({ ruleId: "r-svc", expectedVersion: 1, active: false }),
+			);
+			expect(paused.rule.active).toBe(false);
+			expect(paused.rule.version).toBe(2);
+
+			const staleToggle = app.updateRecurrenceRule({
+				ruleId: "r-svc",
+				expectedVersion: 1,
+				active: true,
+			});
+			expect(staleToggle.ok).toBe(false);
+			if (!staleToggle.ok) {
+				expect(staleToggle.error.code).toBe("CONFLICT");
+			}
+
+			const deleted = must(app.softDeleteRecurrenceRule({ ruleId: "r-svc", expectedVersion: 2 }));
+			expect(deleted.rule.active).toBe(false);
+			expect(deleted.rule.deletedAt).not.toBeNull();
+
+			// RestoreTask with restoreToInbox
+			must(app.captureInboxTask({ id: "t-del-inbox", title: "Trash recall" }));
+			must(
+				app.triageTask({
+					taskId: "t-del-inbox",
+					targetStatus: "Active",
+					committedForDate: "2026-03-10",
+				}),
+			);
+			must(app.softDeleteTask({ taskId: "t-del-inbox" }));
+			const recalled = must(app.restoreTask({ taskId: "t-del-inbox", restoreToInbox: true }));
+			expect(recalled.status === "applied" && recalled.task.lifecycle.status).toBe("Inbox");
+			expect(recalled.status === "applied" && recalled.task.committedForDate).toBeNull();
+
+			// Extended BatchOverdueTriage reschedule (Waiting followUpAt + hardDeadline)
+			must(app.captureInboxTask({ id: "t-wait-ov", title: "Follow up" }));
+			must(
+				app.triageTask({
+					taskId: "t-wait-ov",
+					targetStatus: "Waiting",
+					waitingOn: "Ops",
+					followUpAt: "2026-03-09T10:00:00.000Z",
+				}),
+			);
+			expect(app.getTodayWindow().overdueTriageItems.map((o) => o.task.id)).toEqual(["t-wait-ov"]);
+
+			must(
+				app.batchOverdueTriage({
+					items: [
+						{
+							taskId: "t-wait-ov",
+							action: {
+								kind: "reschedule",
+								committedForDate: null,
+								followUpAt: "2026-03-12T10:00:00.000Z",
+								hardDeadline: { kind: "date", date: "2026-03-15", tz: "UTC" },
+							},
+						},
+					],
+				}),
+			);
+			expect(app.getTodayWindow().overdueTriageItems).toHaveLength(0);
+			const waitTask = app.getSnapshot().tasks.find((t) => t.id === "t-wait-ov")!;
+			expect(waitTask.lifecycle.status).toBe("Waiting");
+			if (waitTask.lifecycle.status === "Waiting") {
+				expect(waitTask.lifecycle.followUpAt).toBe("2026-03-12T10:00:00.000Z");
+			}
+			expect(waitTask.hardDeadline).toEqual({ kind: "date", date: "2026-03-15", tz: "UTC" });
+			expect(checkDomainInvariants(app.getSnapshot()).ok).toBe(true);
+		} finally {
+			db.close();
 		}
 	});
 });

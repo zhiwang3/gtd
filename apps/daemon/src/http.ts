@@ -27,12 +27,14 @@ import {
 	parseSnoozeAlertBody,
 	parseSoftDeleteAreaInput,
 	parseSoftDeleteProjectInput,
+	parseSoftDeleteRecurrenceInput,
 	parseSoftDeleteTaskInput,
 	parseTransitionProjectBody,
 	parseTransitionTaskBody,
 	parseTriageTaskBody,
 	parseUpdateAreaBody,
 	parseUpdateProjectBody,
+	parseUpdateRecurrenceBody,
 	parseUpdateSettingsBody,
 	parseUpdateTaskBody,
 	type JsonObject,
@@ -854,6 +856,37 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 					firstTask: outcome.firstTask,
 					events: outcome.bundle.events,
 				},
+			};
+		}
+
+		if (segments.length === 2 && segments[0] === "recurrence") {
+			const ruleId = segments[1]!;
+			if (method === "PATCH") {
+				const body = await readJsonBody(req, maxBodyBytes, false);
+				const outcome = unwrapDomainResult(
+					app.updateRecurrenceRule(parseUpdateRecurrenceBody(ruleId, body.object)),
+				);
+				return {
+					statusCode: 200,
+					body: { rule: outcome.rule, events: outcome.bundle.events },
+				};
+			}
+			if (method === "DELETE") {
+				const body = await readJsonBody(req, maxBodyBytes, true);
+				const outcome = unwrapDomainResult(
+					app.softDeleteRecurrenceRule(
+						parseSoftDeleteRecurrenceInput(ruleId, body.object, url.searchParams, body.isEmpty),
+					),
+				);
+				return {
+					statusCode: 200,
+					body: { rule: outcome.rule, events: outcome.bundle.events },
+				};
+			}
+			return {
+				statusCode: 405,
+				body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use PATCH or DELETE /recurrence/:id." } },
+				headers: { Allow: "PATCH, DELETE" },
 			};
 		}
 

@@ -567,14 +567,17 @@ describe("Attention windows (Today, Lookahead, Review) & BatchOverdueTriage", ()
 		expect(lookahead.warningLeadItems.map((w) => w.task.id)).toEqual([tWarn]);
 		expect(lookahead.warningLeadItems[0]!.isActiveNow).toBe(true);
 		expect(lookahead.hardDeadlineItems.map((h) => h.task.id)).toEqual([tWarn]);
-		expect(lookahead.scheduledItems.map((s) => s.task.id)).toEqual([tSched]);
+		// Today's scheduled task tSched stays in Today Due Today, excluded from Lookahead
+		expect(lookahead.scheduledItems).toHaveLength(0);
 		expect(lookahead.waitingFollowUpItems.map((f) => f.task.id)).toEqual([tWaitProj]);
 		expect(lookahead.projectBuffers).toHaveLength(1);
 		expect(lookahead.projectBuffers[0]!.projectId).toBe(pWaitOnly);
 
 		const todayWin = buildTodayWindow(snap, d40);
 		expect(todayWin.scheduledDueItems.map((s) => s.task.id)).toEqual([tSched]);
+		expect(todayWin.scheduledDueItems[0]!.dueKind).toBe("scheduled");
 		expect(todayWin.overdueTriageItems.map((o) => o.task.id)).toEqual([tOverdue]);
+		expect(todayWin.overdueTriageItems[0]!.overdueKind).toBe("scheduled");
 
 		// BatchOverdueTriage clears overdue commit
 		snap = must(
@@ -594,6 +597,406 @@ describe("Attention windows (Today, Lookahead, Review) & BatchOverdueTriage", ()
 		const wipWin = buildTodayWindow(snap, d40);
 		expect(wipWin.wipCount).toBe(2);
 		expect(wipWin.wipExceeded).toBe(true);
+	});
+
+	it("excludes Inbox from Today & Lookahead, separates Due Today / Overdue Triage by dueKind/overdueKind, and isolates Waiting in Lookahead", () => {
+		const clock = createClockContext(must(parseIsoUtc("2026-03-10T12:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+
+		const pHold = must(parseProjectId("p-hold-w"));
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: pHold, title: "Held", status: "OnHold" }, clock),
+		).snapshot;
+
+		// 1. Inbox tasks with scheduled/hardDeadline/committedForDate (past, today, future) must NEVER leak into Today or Lookahead
+		const tInboxToday = must(parseTaskId("t-inbox-today"));
+		const tInboxFuture = must(parseTaskId("t-inbox-future"));
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tInboxToday,
+					title: "Inbox today",
+					scheduled: must(parsePlainDate("2026-03-10")),
+					committedForDate: must(parsePlainDate("2026-03-09")),
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-03-10")), tz: UTC },
+				},
+				clock,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tInboxFuture,
+					title: "Inbox future",
+					scheduled: must(parsePlainDate("2026-03-12")),
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-03-14")), tz: UTC },
+					warningLeadDays: 3,
+				},
+				clock,
+			),
+		).snapshot;
+
+		// 2. Due Today items: scheduled, hardDeadline (instant later today), waitingFollowUp (later today), plus deduplication
+		const tDueSched = must(parseTaskId("t-due-sched"));
+		const tDueDeadline = must(parseTaskId("t-due-dl"));
+		const tDueBoth = must(parseTaskId("t-due-both"));
+		const tDueWait = must(parseTaskId("t-due-wait"));
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "CaptureTask", id: tDueSched, title: "Due sched", scheduled: must(parsePlainDate("2026-03-10")) },
+				clock,
+			),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tDueSched, targetStatus: "Active" }, clock)).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tDueDeadline,
+					title: "Due deadline",
+					hardDeadline: { kind: "instant", utc: must(parseIsoUtc("2026-03-10T18:00:00Z")), originTz: UTC },
+				},
+				clock,
+			),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tDueDeadline, targetStatus: "Active" }, clock)).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tDueBoth,
+					title: "Due both",
+					scheduled: must(parsePlainDate("2026-03-10")),
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-03-10")), tz: UTC },
+				},
+				clock,
+			),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tDueBoth, targetStatus: "Active" }, clock)).snapshot;
+
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tDueWait, title: "Due wait" }, clock),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: tDueWait,
+					targetStatus: "Waiting",
+					waitingOn: "Vendor",
+					followUpAt: must(parseIsoUtc("2026-03-10T17:00:00Z")),
+				},
+				clock,
+			),
+		).snapshot;
+
+		// 3. Overdue items: waitingFollowUp (earlier today), hardDeadline (instant earlier today), scheduled (past)
+		const tOvWait = must(parseTaskId("t-ov-wait"));
+		const tOvDeadline = must(parseTaskId("t-ov-dl"));
+		const tOvSched = must(parseTaskId("t-ov-sched"));
+		const tPausedWait = must(parseTaskId("t-paused-wait"));
+
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tOvWait, title: "Ov wait" }, clock)).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: tOvWait,
+					targetStatus: "Waiting",
+					waitingOn: "Bob",
+					followUpAt: must(parseIsoUtc("2026-03-10T09:00:00Z")),
+				},
+				clock,
+			),
+		).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tOvDeadline,
+					title: "Ov deadline",
+					scheduled: must(parsePlainDate("2026-03-10")),
+					hardDeadline: { kind: "instant", utc: must(parseIsoUtc("2026-03-10T10:00:00Z")), originTz: UTC },
+				},
+				clock,
+			),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tOvDeadline, targetStatus: "Active" }, clock)).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "CaptureTask", id: tOvSched, title: "Ov sched", scheduled: must(parsePlainDate("2026-03-08")) },
+				clock,
+			),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tOvSched, targetStatus: "Active" }, clock)).snapshot;
+
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tPausedWait, title: "Paused wait", projectId: pHold }, clock),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: tPausedWait,
+					targetStatus: "Waiting",
+					waitingOn: "Paused",
+					followUpAt: must(parseIsoUtc("2026-03-08T10:00:00Z")),
+				},
+				clock,
+			),
+		).snapshot;
+
+		// 4. Future items & Waiting isolation in Lookahead
+		const tFutActive = must(parseTaskId("t-fut-active"));
+		const tFutWait = must(parseTaskId("t-fut-wait"));
+		const tTodayCommitWithFutDl = must(parseTaskId("t-commit-today-fut-dl"));
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tFutActive,
+					title: "Fut active",
+					scheduled: must(parsePlainDate("2026-03-12")),
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-03-14")), tz: UTC },
+					warningLeadDays: 5,
+				},
+				clock,
+			),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tFutActive, targetStatus: "Active" }, clock)).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tFutWait,
+					title: "Fut wait",
+					scheduled: must(parsePlainDate("2026-03-12")),
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-03-14")), tz: UTC },
+					warningLeadDays: 5,
+				},
+				clock,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: tFutWait,
+					targetStatus: "Waiting",
+					waitingOn: "Alice",
+					followUpAt: must(parseIsoUtc("2026-03-13T10:00:00Z")),
+				},
+				clock,
+			),
+		).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tTodayCommitWithFutDl,
+					title: "Committed today",
+					committedForDate: clock.localDate,
+					scheduled: must(parsePlainDate("2026-03-12")),
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-03-14")), tz: UTC },
+				},
+				clock,
+			),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tTodayCommitWithFutDl, targetStatus: "Active" }, clock)).snapshot;
+
+		const today = buildTodayWindow(snap, clock);
+		// Inbox never appears anywhere in Today
+		const allTodayIds = [
+			...today.items.map((x) => x.task.id),
+			...today.scheduledDueItems.map((x) => x.task.id),
+			...today.overdueTriageItems.map((x) => x.task.id),
+		];
+		expect(allTodayIds).not.toContain(tInboxToday);
+		expect(allTodayIds).not.toContain(tInboxFuture);
+		expect(allTodayIds).not.toContain(tPausedWait);
+
+		expect(today.items.map((x) => x.task.id)).toEqual([tTodayCommitWithFutDl]);
+
+		const dueById = new Map(today.scheduledDueItems.map((x) => [x.task.id, x]));
+		expect(dueById.size).toBe(4);
+		expect(dueById.get(tDueSched)?.dueKind).toBe("scheduled");
+		expect(dueById.get(tDueDeadline)?.dueKind).toBe("hardDeadline");
+		expect(dueById.get(tDueBoth)?.dueKind).toBe("hardDeadline");
+		expect(dueById.get(tDueWait)?.dueKind).toBe("waitingFollowUp");
+		// Overdue task tOvDeadline (with scheduled=today too) must NOT duplicate into scheduledDueItems
+		expect(dueById.has(tOvDeadline)).toBe(false);
+
+		const ovById = new Map(today.overdueTriageItems.map((x) => [x.task.id, x]));
+		expect(ovById.size).toBe(3);
+		expect(ovById.get(tOvWait)?.overdueKind).toBe("waitingFollowUp");
+		expect(ovById.get(tOvWait)?.daysOverdue).toBe(1);
+		expect(ovById.get(tOvDeadline)?.overdueKind).toBe("hardDeadline");
+		expect(ovById.get(tOvDeadline)?.daysOverdue).toBe(1);
+		expect(ovById.get(tOvSched)?.overdueKind).toBe("scheduled");
+		expect(ovById.get(tOvSched)?.daysOverdue).toBe(2);
+
+		const look = buildLookaheadWindow(snap, clock);
+		// Future only: no Inbox, no Today, no Overdue, and Waiting ONLY in waitingFollowUpItems
+		expect(look.scheduledItems.map((x) => x.task.id)).toEqual([tFutActive]);
+		expect(look.hardDeadlineItems.map((x) => x.task.id)).toEqual([tFutActive]);
+		expect(look.warningLeadItems.map((x) => x.task.id)).toEqual([tFutActive]);
+		expect(look.waitingFollowUpItems.map((x) => x.task.id)).toEqual([tFutWait]);
+
+		// BatchOverdueTriage reschedule extensions:
+		// - tOvWait -> committedForDate today activates Waiting -> Active & moves to today.items
+		// - tOvDeadline -> reschedule hardDeadline to future removes from overdue and moves to Lookahead
+		// - tOvSched -> committedForDate today clears stale past scheduled date
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "BatchOverdueTriage",
+					items: [
+						{ taskId: tOvWait, action: { kind: "reschedule", committedForDate: clock.localDate } },
+						{
+							taskId: tOvDeadline,
+							action: {
+								kind: "reschedule",
+								committedForDate: null,
+								scheduled: null,
+								hardDeadline: { kind: "date", date: must(parsePlainDate("2026-03-15")), tz: UTC },
+							},
+						},
+						{ taskId: tOvSched, action: { kind: "reschedule", committedForDate: clock.localDate } },
+					],
+				},
+				clock,
+			),
+		).snapshot;
+
+		const updatedOvWait = snap.tasks.find((t) => t.id === tOvWait)!;
+		expect(updatedOvWait.lifecycle.status).toBe("Active");
+		expect(updatedOvWait.committedForDate).toBe("2026-03-10");
+		const updatedOvSched = snap.tasks.find((t) => t.id === tOvSched)!;
+		expect(updatedOvSched.scheduled).toBeNull();
+		expect(buildTodayWindow(snap, clock).overdueTriageItems).toHaveLength(0);
+		expect(buildLookaheadWindow(snap, clock).hardDeadlineItems.map((h) => h.task.id)).toContain(tOvDeadline);
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+	});
+
+	it("supports RestoreTask restoreToInbox (including closed projects & recurrence INV-07) and RecurrenceRule Update/SoftDelete", () => {
+		const clock = createClockContext(must(parseIsoUtc("2026-03-10T10:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+		const pClosed = must(parseProjectId("p-closed"));
+		const tInClosed = must(parseTaskId("t-in-closed"));
+
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: pClosed, title: "Closed Proj" }, clock),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tInClosed,
+					title: "Recalled item",
+					projectId: pClosed,
+					committedForDate: clock.localDate,
+				},
+				clock,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tInClosed, targetStatus: "Active" }, clock),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tInClosed, targetStatus: "Done" }, clock),
+		).snapshot;
+		snap = must(
+			applyProjectCommand(snap, { kind: "TransitionProject", projectId: pClosed, targetStatus: "Completed" }, clock),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "SoftDeleteTask", taskId: tInClosed }, clock)).snapshot;
+
+		// Recall to Inbox detaches closed project, clears committedForDate, and enters Inbox
+		const recallRes = must(
+			applyTaskCommand(snap, { kind: "RestoreTask", taskId: tInClosed, restoreToInbox: true }, clock),
+		);
+		snap = recallRes.snapshot;
+		const recalled = snap.tasks.find((t) => t.id === tInClosed)!;
+		expect(recalled.deletedAt).toBeNull();
+		expect(recalled.lifecycle.status).toBe("Inbox");
+		expect(recalled.projectId).toBeNull();
+		expect(recalled.committedForDate).toBeNull();
+		expect(recalled.alertEpoch).toBe(1);
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+
+		// Recurrence rule toggle & soft delete
+		const rId = must(parseRecurrenceRuleId("r-toggle"));
+		const rT1 = must(parseTaskId("rt-1"));
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId: rId,
+					firstTaskId: rT1,
+					title: "Toggleable",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: clock.localDate,
+					every: 1,
+					unit: "day",
+				},
+				clock,
+			),
+		).snapshot;
+
+		const pausedRes = must(
+			applyRecurrenceCommand(snap, { kind: "UpdateRecurrenceRule", ruleId: rId, active: false }, clock),
+		);
+		snap = pausedRes.snapshot;
+		expect(snap.recurrenceRules[0]!.active).toBe(false);
+		expect(pausedRes.events[0]!.eventType).toBe("RecurrenceRuleUpdated");
+
+		const resumedRes = must(
+			applyRecurrenceCommand(snap, { kind: "UpdateRecurrenceRule", ruleId: rId, active: true }, clock),
+		);
+		snap = resumedRes.snapshot;
+		expect(snap.recurrenceRules[0]!.active).toBe(true);
+
+		const delRuleRes = must(
+			applyRecurrenceCommand(snap, { kind: "SoftDeleteRecurrenceRule", ruleId: rId }, clock),
+		);
+		snap = delRuleRes.snapshot;
+		expect(snap.recurrenceRules[0]!.active).toBe(false);
+		expect(snap.recurrenceRules[0]!.deletedAt).toBe(clock.nowUtc);
+		expect(delRuleRes.events[0]!.eventType).toBe("RecurrenceRuleSoftDeleted");
+
+		// Completing existing occurrence after rule soft-delete does NOT spawn occ #2
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: rT1, targetStatus: "Done" }, clock),
+		).snapshot;
+		expect(snap.tasks.filter((t) => t.recurrenceRuleId === rId)).toHaveLength(1);
+		expect(checkDomainInvariants(snap).ok).toBe(true);
 	});
 });
 

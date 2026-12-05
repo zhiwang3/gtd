@@ -25,6 +25,7 @@ export {
 	type OverdueTriageItemInput,
 	type ProjectOutcome,
 	type RecurrenceDeadlineSpecInput,
+	type RecurrenceRuleOutcome,
 	type RecurrenceSeriesOutcome,
 	type ResolveConflictOutcome,
 	type ResolveTaskConflictInput,
@@ -34,6 +35,7 @@ export {
 	type SettingsOutcome,
 	type SoftDeleteAreaInput,
 	type SoftDeleteProjectInput,
+	type SoftDeleteRecurrenceRuleInput,
 	type SoftDeleteTaskInput,
 	type TaskFieldsInput,
 	type TaskMergePatchInput,
@@ -43,6 +45,7 @@ export {
 	type TriageTaskInput,
 	type UpdateAreaInput,
 	type UpdateProjectInput,
+	type UpdateRecurrenceRuleInput,
 	type UpdateSettingsInput,
 	type UpdateTaskInput,
 } from "./service.js";

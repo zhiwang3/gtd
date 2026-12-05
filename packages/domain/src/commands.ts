@@ -1142,22 +1142,63 @@ export function applyTaskCommand(
 
 				let subRes: Result<MutationBundle, DomainError>;
 				switch (item.action.kind) {
-					case "reschedule":
+					case "reschedule": {
+						const curTask = currentSnapshot.tasks.find((t) => t.id === item.taskId);
+						const targetCommit =
+							item.action.committedForDate !== undefined ? item.action.committedForDate : null;
+						let activatedToActive = false;
+						if (
+							targetCommit !== null &&
+							curTask !== undefined &&
+							curTask.lifecycle.status === "Waiting" &&
+							item.action.activateIfWaiting !== false
+						) {
+							const activateRes = applyTaskCommand(
+								currentSnapshot,
+								{ kind: "TransitionTask", taskId: item.taskId, targetStatus: "Active" },
+								clock,
+							);
+							if (!activateRes.ok) {
+								return activateRes;
+							}
+							activatedToActive = true;
+							currentSnapshot = activateRes.value.snapshot;
+							allEvents.push(...activateRes.value.events);
+							for (const t of activateRes.value.changedTasks) {
+								changedTaskMap.set(t.id, t);
+							}
+						}
+						const latestTask = currentSnapshot.tasks.find((t) => t.id === item.taskId);
+						const nextScheduled =
+							item.action.scheduled !== undefined
+								? item.action.scheduled
+								: targetCommit !== null &&
+									  latestTask !== undefined &&
+									  latestTask.scheduled !== null &&
+									  latestTask.scheduled < clock.localDate
+									? null
+									: undefined;
+						const nextFollowUpAt =
+							activatedToActive && item.action.followUpAt === null
+								? undefined
+								: item.action.followUpAt;
 						subRes = applyTaskCommand(
 							currentSnapshot,
 							{
 								kind: "UpdateTask",
 								taskId: item.taskId,
-								committedForDate:
-									item.action.committedForDate !== undefined
-										? item.action.committedForDate
-										: null,
-								scheduled: item.action.scheduled,
+								committedForDate: targetCommit,
+								scheduled: nextScheduled,
 								deferUntil: item.action.deferUntil,
+								...(item.action.hardDeadline !== undefined
+									? { hardDeadline: item.action.hardDeadline }
+									: {}),
+								...(nextFollowUpAt !== undefined ? { followUpAt: nextFollowUpAt } : {}),
 							},
 							clock,
 						);
 						break;
+					}
 					case "defer": {
 						const curTask = currentSnapshot.tasks.find((t) => t.id === item.taskId);
 						if (curTask !== undefined && curTask.lifecycle.status === "InProgress") {
@@ -1188,6 +1229,21 @@ export function applyTaskCommand(
 						break;
 					}
 					case "wait": {
+						const curTask = currentSnapshot.tasks.find((t) => t.id === item.taskId);
+						if (curTask !== undefined && curTask.lifecycle.status === "Waiting") {
+							subRes = applyTaskCommand(
+								currentSnapshot,
+								{
+									kind: "UpdateTask",
+									taskId: item.taskId,
+									committedForDate: null,
+									waitingOn: item.action.waitingOn,
+									followUpAt: item.action.followUpAt ?? null,
+								},
+								clock,
+							);
+							break;
+						}
 						const clearCommit = applyTaskCommand(
 							currentSnapshot,
 							{ kind: "UpdateTask", taskId: item.taskId, committedForDate: null },
@@ -1643,10 +1699,15 @@ export function applyTaskCommand(
 			const projectDeleted =
 				existing.projectId !== null &&
 				(rawProj === undefined || rawProj.deletedAt !== null || rawProj.conflictOf !== null);
-			const effectiveProjectId = projectDeleted ? null : existing.projectId;
-			const projCheck = validateProjectForTaskAttachment(snapshot, effectiveProjectId);
-			if (!projCheck.ok && isOpenLifecycleStatus(existing.lifecycle.status)) {
-				return projCheck;
+			let effectiveProjectId = projectDeleted ? null : existing.projectId;
+			let projCheck = validateProjectForTaskAttachment(snapshot, effectiveProjectId);
+			if (!projCheck.ok) {
+				if (cmd.restoreToInbox === true) {
+					effectiveProjectId = null;
+					projCheck = ok(null);
+				} else if (isOpenLifecycleStatus(existing.lifecycle.status)) {
+					return projCheck;
+				}
 			}
 			let effectiveAreaId: AreaId | null = effectiveProjectId !== null ? null : existing.areaId;
 			if (effectiveAreaId !== null && !validateAreaExists(snapshot, effectiveAreaId).ok) {
@@ -1657,10 +1718,9 @@ export function applyTaskCommand(
 			const changedTasks: Task[] = [];
 			const events: DomainEventDraft[] = [];
 
-			if (
-				existing.recurrenceRuleId !== null &&
-				isOpenLifecycleStatus(existing.lifecycle.status)
-			) {
+			const targetIsOpen =
+				cmd.restoreToInbox === true || isOpenLifecycleStatus(existing.lifecycle.status);
+			if (existing.recurrenceRuleId !== null && targetIsOpen) {
 				const openIdx = findOtherOpenRecurringTaskIndex(
 					nextTasks,
 					existing.recurrenceRuleId,
@@ -1700,7 +1760,8 @@ export function applyTaskCommand(
 				}
 			}
 
-			let restoredLifecycle = existing.lifecycle;
+			let restoredLifecycle: TaskLifecycle =
+				cmd.restoreToInbox === true ? { status: "Inbox" } : existing.lifecycle;
 			if (restoredLifecycle.status === "InProgress") {
 				const candidateRestored: Task = {
 					...existing,
@@ -1737,6 +1798,7 @@ export function applyTaskCommand(
 				projectId: effectiveProjectId,
 				areaId: effectiveAreaId,
 				lifecycle: restoredLifecycle,
+				committedForDate: cmd.restoreToInbox === true ? null : existing.committedForDate,
 				deletedAt: null,
 				alertEpoch: restoredOpen ? existing.alertEpoch + 1 : existing.alertEpoch,
 				waitingProjectHoldPaused:
@@ -1752,7 +1814,7 @@ export function applyTaskCommand(
 				entityType: "task",
 				entityId: restored.id,
 				eventType: "TaskRestored",
-				payload: {},
+				payload: cmd.restoreToInbox === true ? { restoreToInbox: true } : {},
 				occurredAt: clock.nowUtc,
 			});
 
@@ -2911,6 +2973,106 @@ export function applyRecurrenceCommand(
 	cmd: RecurrenceCommand,
 	clock: ClockContext,
 ): Result<MutationBundle, DomainError> {
+	switch (cmd.kind) {
+		case "UpdateRecurrenceRule": {
+			const idx = snapshot.recurrenceRules.findIndex((r) => r.id === cmd.ruleId);
+			const existing = idx !== -1 ? snapshot.recurrenceRules[idx] : undefined;
+			if (
+				existing === undefined ||
+				existing.deletedAt !== null ||
+				existing.conflictOf !== null
+			) {
+				return err({
+					code: "NOT_FOUND",
+					field: "ruleId",
+					message: `RecurrenceRule ${cmd.ruleId} not found.`,
+				});
+			}
+			if (cmd.active === undefined) {
+				return ok(emptyBundle(snapshot));
+			}
+			if (cmd.active === true && existing.projectId !== null) {
+				const projCheck = validateProjectForTaskAttachment(snapshot, existing.projectId);
+				if (!projCheck.ok) {
+					return projCheck;
+				}
+			}
+			const updated: RecurrenceRule = {
+				...existing,
+				active: cmd.active,
+				version: existing.version + 1,
+				updatedAt: clock.nowUtc,
+			};
+			const nextRules = snapshot.recurrenceRules.slice();
+			nextRules[idx] = updated;
+			return ok({
+				snapshot: { ...snapshot, recurrenceRules: nextRules },
+				events: [
+					{
+						entityType: "recurrence_rule",
+						entityId: updated.id,
+						eventType: "RecurrenceRuleUpdated",
+						payload: { active: updated.active },
+						occurredAt: clock.nowUtc,
+					},
+				],
+				changedTasks: [],
+				changedProjects: [],
+				changedAreas: [],
+				changedRecurrenceRules: [updated],
+				addedDependencies: [],
+				removedDependencies: [],
+				settingsChanged: false,
+			});
+		}
+
+		case "SoftDeleteRecurrenceRule": {
+			const idx = snapshot.recurrenceRules.findIndex((r) => r.id === cmd.ruleId);
+			const existing = idx !== -1 ? snapshot.recurrenceRules[idx] : undefined;
+			if (existing === undefined || existing.conflictOf !== null) {
+				return err({
+					code: "NOT_FOUND",
+					field: "ruleId",
+					message: `RecurrenceRule ${cmd.ruleId} not found.`,
+				});
+			}
+			if (existing.deletedAt !== null) {
+				return ok(emptyBundle(snapshot));
+			}
+			const deletedRule: RecurrenceRule = {
+				...existing,
+				active: false,
+				deletedAt: clock.nowUtc,
+				version: existing.version + 1,
+				updatedAt: clock.nowUtc,
+			};
+			const nextRules = snapshot.recurrenceRules.slice();
+			nextRules[idx] = deletedRule;
+			return ok({
+				snapshot: { ...snapshot, recurrenceRules: nextRules },
+				events: [
+					{
+						entityType: "recurrence_rule",
+						entityId: deletedRule.id,
+						eventType: "RecurrenceRuleSoftDeleted",
+						payload: {},
+						occurredAt: clock.nowUtc,
+					},
+				],
+				changedTasks: [],
+				changedProjects: [],
+				changedAreas: [],
+				changedRecurrenceRules: [deletedRule],
+				addedDependencies: [],
+				removedDependencies: [],
+				settingsChanged: false,
+			});
+		}
+
+		case "CreateRecurrenceSeries":
+			break;
+	}
+
 	const title = cmd.title.trim();
 	if (title.length === 0) {
 		return err({ code: "INVALID_INPUT", field: "title", message: "Recurrence title empty." });
