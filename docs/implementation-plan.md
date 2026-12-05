@@ -90,13 +90,13 @@ flowchart LR
 
 ### PR-06 Phase 4b 键盘优先 Web UI
 
-- [ ] 依赖：`PR-04` 已合入，与 `PR-05` 互不阻塞。
-- [ ] 涉及文件：`apps/web/src/**`、`apps/web/test/**`、`apps/web/index.html`、`apps/web/vite.config.ts`。
-- [ ] 单一变更目标：构建键盘优先的 Vite React 前端，交付全局 5 秒快记弹窗（`c` 与 `Ctrl+K`）、收件箱批量分诊视图、拉动式今日执行窗（含软 WIP 上限提示、跨时区提前承诺标记与低羞耻批量逾期分诊）、未来预览窗（含项目缓冲消耗条）、周期回顾窗（区分 `Stalled` 与 `WaitingOnly`、展示 `BlockedBySomeday`、`DependencyBroken` 与 `UnresolvedConflicts` 冲突合并入口及超龄项）、项目 DAG 视图及焦点配置面板（暴露默认阈值设置）。
-- [ ] 可见结果：浏览器打开本地地址即可通过键盘流完成每日捕获、分诊、执行、冲突合并与回顾全周期，且页面状态刷新后 100% 与后端持久化一致。
-- [ ] Unit：执行 `npm test --workspace=@gtd/web`，覆盖快记快捷键分发、批量分诊表单、软 WIP 警告显隐、`DependencyBroken` 与 `ResolveConflict` 交互逻辑以及阈值配置表单校验。
-- [ ] Live：同时启动真实 `apps/daemon` 与 `apps/web`，驱动真实无头或桌面浏览器完整走通全流程（键盘快记 2 条任务、收件箱分诊、拉入今日触发软 WIP 提示、构造跨天逾期任务执行批量重置、完成重复任务核对新实例生成、在预览窗验证项目缓冲天数、解决一条冲突副本、确认一条 `Critical` 提醒并刷新页面），通过标准为所有可见 DOM 断言与跨刷新持久性全部成立且控制台零未捕获异常。
-- [ ] Perf：先测量空白页加载基线，再在数据库预置 1,000 条任务时测量打开今日执行窗与切换回顾窗的完整请求加渲染耗时；若可交互渲染耗时大于 `200 ms` 则判为失败。
+- [x] 依赖：`PR-04` 已合入，与 `PR-05` 互不阻塞。
+- [x] 涉及文件：`apps/web/package.json`、`apps/web/tsconfig.json`、`apps/web/vite.config.ts`、`apps/web/index.html`、`apps/web/src/**`、`apps/web/test/**`、`apps/web/scripts/**`、`package-lock.json`。
+- [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付全局 5 秒快记弹窗（`c` 与 `Ctrl+K`）、收件箱批量分诊视图、拉动式今日执行窗（含软 WIP 上限提示、跨时区提前承诺标记与低羞耻批量逾期分诊）、未来预览窗（含项目缓冲消耗条）、周期回顾窗（区分 `Stalled` 与 `WaitingOnly`、展示 `BlockedBySomeday`、`DependencyBroken` 与 `UnresolvedConflicts` 冲突合并入口及超龄项）、项目 DAG 视图、焦点配置面板（暴露默认阈值设置）及本地一键启动脚本 `start-local-app.mjs`。
+- [x] 可见结果：浏览器打开本地地址即可通过键盘流完成每日捕获、分诊、执行、冲突合并与回顾全周期，且页面状态刷新后 100% 与后端持久化一致。
+- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（37 个模块 117 ms 构建）与 `npm test --workspace=@gtd/web`（2 个测试文件共 8 项测试全绿，1.17 s），覆盖 Vite 代理自动注入 `authToken`/`Host`/`401` 轮换重放、快记快捷键分发（含输入框内不误触 `c`）、批量分诊表单、软 WIP 警告显隐、`DependencyBroken` 与 `ResolveConflict` 交互逻辑以及阈值配置表单校验。
+- [x] Live：运行 `node apps/web/scripts/live-web-e2e.mjs` 同时启动真实 `apps/daemon` 与 `apps/web`，驱动真实无头 Chrome 走通全流程（`c` 与 `Ctrl+K` 快记 2 条任务、收件箱分诊、拉入今日触发软 WIP 提示 `3 / 2`、批量逾期重置、完成重复任务生成第 2 期实例、预览窗校验项目缓冲 `10d/7d remaining`、在回顾窗合并解决冲突副本、确认 `Critical` 提醒并刷新页面），实测全部 DOM 断言与跨刷新持久化成立，`consoleErrors: 0`、`pageErrors: 0`。
+- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中先测空库 Today 基线（7 轮 p50 `79.98 ms`、p95 `83.68 ms`），再预置 1,000 条任务、40 个项目、100 条依赖与 10 条冲突测量 7 轮交互渲染：Today 窗 p50 `114.51 ms`、p95 `140.15 ms`，切换 Review 窗 p50 `80.01 ms`、p95 `99.96 ms`，均远低于 `200 ms` 失败阈值（0 错误）。
 - [ ] 人工审阅门控：前端键盘快捷键映射、视觉信息密度、冲突合并与逾期分诊流交互体验须经操作者实操审阅后方可合入。
 
 ---
