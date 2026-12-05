@@ -7,6 +7,8 @@ import {
 	createCommandProposal,
 	parseIanaTimeZone,
 	parseIsoUtc,
+	parsePlainDate,
+	parseRecurrenceRuleId,
 	parseTaskId,
 	type AlertDispatch,
 	type ClockContext,
@@ -393,6 +395,132 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		const recDelete = await authed("DELETE", "/recurrence/rule-w", { expectedVersion: 2 });
 		expect(recDelete.status).toBe(200);
 		expect((recDelete.data["rule"] as Record<string, unknown>)["deletedAt"]).not.toBeNull();
+
+		// Full PATCH /recurrence/:id editing, validation, INV-01, and proposal confirm
+		expect(
+			(
+				await authed("POST", "/recurrence", {
+					ruleId: "rule-full",
+					firstTaskId: "rec-full-1",
+					title: "Full edit target",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-03-10",
+					every: 1,
+					unit: "week",
+				})
+			).status,
+		).toBe(201);
+
+		const recFullPatch = await authed("PATCH", "/recurrence/rule-full", {
+			expectedVersion: 1,
+			title: "Full edit updated",
+			notes: "Updated via HTTP",
+			mode: "CatchUpCalendar",
+			anchorField: "hardDeadline",
+			anchorDate: "2026-03-20",
+			every: 2,
+			unit: "month",
+			areaId: "area-work",
+			alertLevel: "Critical",
+			active: false,
+		});
+		expect(recFullPatch.status).toBe(200);
+		const patchedRule = recFullPatch.data["rule"] as Record<string, unknown>;
+		expect(patchedRule["title"]).toBe("Full edit updated");
+		expect(patchedRule["notes"]).toBe("Updated via HTTP");
+		expect(patchedRule["mode"]).toBe("CatchUpCalendar");
+		expect(patchedRule["anchorField"]).toBe("hardDeadline");
+		expect(patchedRule["anchorDate"]).toBe("2026-03-20");
+		expect(patchedRule["every"]).toBe(2);
+		expect(patchedRule["unit"]).toBe("month");
+		expect(patchedRule["areaId"]).toBe("area-work");
+		expect(patchedRule["alertLevel"]).toBe("Critical");
+		expect(patchedRule["active"]).toBe(false);
+		expect(patchedRule["version"]).toBe(2);
+
+		const recBadEvery = await authed("PATCH", "/recurrence/rule-full", { every: 0 });
+		expect(recBadEvery.status).toBe(400);
+
+		const recBadTitle = await authed("PATCH", "/recurrence/rule-full", { title: "   " });
+		expect(recBadTitle.status).toBe(400);
+
+		const recBadMode = await authed("PATCH", "/recurrence/rule-full", { mode: "InvalidMode" });
+		expect(recBadMode.status).toBe(400);
+
+		const recBadDate = await authed("PATCH", "/recurrence/rule-full", { anchorDate: "2026-02-30" });
+		expect(recBadDate.status).toBe(400);
+
+		const recFullConflict = await authed("PATCH", "/recurrence/rule-full", {
+			expectedVersion: 1,
+			title: "Stale full edit",
+		});
+		expect(recFullConflict.status).toBe(409);
+
+		// Project-bound recurrence rule keeps areaId === null (INV-01)
+		expect(
+			(
+				await authed("POST", "/projects", {
+					id: "proj-rec-edit",
+					title: "Recurrence Project",
+				})
+			).status,
+		).toBe(201);
+		expect(
+			(
+				await authed("POST", "/recurrence", {
+					ruleId: "rule-proj-http",
+					firstTaskId: "rec-proj-1",
+					title: "Proj rule",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-03-10",
+					every: 1,
+					unit: "week",
+					projectId: "proj-rec-edit",
+				})
+			).status,
+		).toBe(201);
+		const recProjArea = await authed("PATCH", "/recurrence/rule-proj-http", {
+			expectedVersion: 1,
+			areaId: "area-work",
+			title: "Proj rule edited",
+		});
+		expect(recProjArea.status).toBe(200);
+		expect((recProjArea.data["rule"] as Record<string, unknown>)["title"]).toBe("Proj rule edited");
+		expect((recProjArea.data["rule"] as Record<string, unknown>)["areaId"]).toBeNull();
+
+		// Proposal confirming UpdateRecurrenceRule with extended fields
+		const recProposal = createCommandProposal({
+			id: "prop-http-rec-1",
+			proposedBy: "ai",
+			summary: "Update rule-full",
+			command: {
+				target: "recurrence",
+				command: {
+					kind: "UpdateRecurrenceRule",
+					ruleId: must(parseRecurrenceRuleId("rule-full")),
+					title: "Proposed rule title",
+					anchorDate: must(parsePlainDate("2026-03-25")),
+					every: 1,
+					unit: "year",
+					areaId: null,
+					active: true,
+				},
+			},
+			clock: clockProvider(),
+		});
+		const recPropRes = await authed("POST", "/proposals/confirm", {
+			proposal: recProposal,
+			approval: { confirmedByUser: true },
+		});
+		expect(recPropRes.status).toBe(200);
+		const confirmedRules = recPropRes.data["changedRecurrenceRules"] as Array<Record<string, unknown>>;
+		expect(confirmedRules[0]!["title"]).toBe("Proposed rule title");
+		expect(confirmedRules[0]!["anchorDate"]).toBe("2026-03-25");
+		expect(confirmedRules[0]!["unit"]).toBe("year");
+		expect(confirmedRules[0]!["areaId"]).toBeNull();
+		expect(confirmedRules[0]!["active"]).toBe(true);
 
 		const proposal = createCommandProposal({
 			id: "prop-http-1",

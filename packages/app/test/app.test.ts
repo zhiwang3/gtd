@@ -945,4 +945,118 @@ try {
 			db.close();
 		}
 	});
+
+	it("persists full updateRecurrenceRule field edits, validates inputs, and enforces INV-01", () => {
+		const dir = makeTempDir();
+		const db = openDatabase(path.join(dir, "recurrence-full-edit.db"));
+		try {
+			const app = new GtdAppService({ db, clockProvider: makeFixedClockSeq("2026-03-10T10:00:00Z", UTC) });
+			const area = must(app.createArea({ id: "area-home", name: "Home" })).area;
+			const proj = must(app.createProject({ id: "proj-ops", title: "Ops" })).project;
+
+			must(
+				app.createRecurrenceSeries({
+					ruleId: "r-full",
+					firstTaskId: "r-full-1",
+					title: "Initial rule",
+					notes: "Initial notes",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-03-10",
+					every: 1,
+					unit: "day",
+				}),
+			);
+
+			const updated = must(
+				app.updateRecurrenceRule({
+					ruleId: "r-full",
+					expectedVersion: 1,
+					title: "  Updated rule  ",
+					notes: "Detailed notes",
+					mode: "CatchUpCalendar",
+					anchorField: "hardDeadline",
+					anchorDate: "2026-03-12",
+					every: 3,
+					unit: "month",
+					areaId: area.id,
+					alertLevel: "Critical",
+					active: false,
+				}),
+			);
+			expect(updated.rule.title).toBe("Updated rule");
+			expect(updated.rule.notes).toBe("Detailed notes");
+			expect(updated.rule.mode).toBe("CatchUpCalendar");
+			expect(updated.rule.anchorField).toBe("hardDeadline");
+			expect(updated.rule.anchorDate).toBe("2026-03-12");
+			expect(updated.rule.every).toBe(3);
+			expect(updated.rule.unit).toBe("month");
+			expect(updated.rule.areaId).toBe(area.id);
+			expect(updated.rule.alertLevel).toBe("Critical");
+			expect(updated.rule.active).toBe(false);
+			expect(updated.rule.version).toBe(2);
+
+			const clearedArea = must(
+				app.updateRecurrenceRule({
+					ruleId: "r-full",
+					expectedVersion: 2,
+					areaId: null,
+					active: true,
+				}),
+			);
+			expect(clearedArea.rule.areaId).toBeNull();
+			expect(clearedArea.rule.active).toBe(true);
+			expect(clearedArea.rule.version).toBe(3);
+
+			// Validation failures
+			const badDate = app.updateRecurrenceRule({ ruleId: "r-full", anchorDate: "2026-02-30" });
+			expect(badDate.ok).toBe(false);
+			if (!badDate.ok) expect(badDate.error.code).toBe("INVALID_DATE");
+
+			const badAreaId = app.updateRecurrenceRule({ ruleId: "r-full", areaId: "   " });
+			expect(badAreaId.ok).toBe(false);
+			if (!badAreaId.ok) expect(badAreaId.error.code).toBe("INVALID_ID");
+
+			const badEvery = app.updateRecurrenceRule({ ruleId: "r-full", every: -2 });
+			expect(badEvery.ok).toBe(false);
+			if (!badEvery.ok) expect(badEvery.error.code).toBe("INVALID_INPUT");
+
+			const badTitle = app.updateRecurrenceRule({ ruleId: "r-full", title: "   " });
+			expect(badTitle.ok).toBe(false);
+			if (!badTitle.ok) expect(badTitle.error.code).toBe("INVALID_INPUT");
+
+			const stale = app.updateRecurrenceRule({ ruleId: "r-full", expectedVersion: 2, title: "Stale" });
+			expect(stale.ok).toBe(false);
+			if (!stale.ok) expect(stale.error.code).toBe("CONFLICT");
+
+			// Project-scoped rule keeps areaId === null (INV-01)
+			must(
+				app.createRecurrenceSeries({
+					ruleId: "r-proj",
+					firstTaskId: "r-proj-1",
+					title: "Proj rule",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-03-10",
+					every: 1,
+					unit: "week",
+					projectId: proj.id,
+				}),
+			);
+			const projUpdated = must(
+				app.updateRecurrenceRule({
+					ruleId: "r-proj",
+					expectedVersion: 1,
+					title: "Proj rule edited",
+					areaId: area.id,
+				}),
+			);
+			expect(projUpdated.rule.title).toBe("Proj rule edited");
+			expect(projUpdated.rule.projectId).toBe(proj.id);
+			expect(projUpdated.rule.areaId).toBeNull();
+			expect(checkDomainInvariants(app.getSnapshot()).ok).toBe(true);
+		} finally {
+			db.close();
+		}
+	});
 });

@@ -964,6 +964,15 @@ export function parseUpdateRecurrenceBody(
 	return {
 		ruleId,
 		expectedVersion: expectOptionalNumber(obj, "expectedVersion"),
+		title: expectOptionalString(obj, "title"),
+		notes: expectOptionalString(obj, "notes"),
+		mode: expectOptionalEnum(obj, "mode", RECURRENCE_MODES),
+		anchorField: expectOptionalEnum(obj, "anchorField", RECURRENCE_ANCHOR_FIELDS),
+		anchorDate: expectOptionalString(obj, "anchorDate"),
+		every: expectOptionalNumber(obj, "every"),
+		unit: expectOptionalEnum(obj, "unit", RECURRENCE_UNITS),
+		areaId: expectOptionalNullableString(obj, "areaId"),
+		alertLevel: expectOptionalEnum(obj, "alertLevel", ALERT_LEVELS),
 		active: expectOptionalBoolean(obj, "active"),
 	};
 }
@@ -1568,11 +1577,28 @@ function parseProposalRecurrenceCommand(obj: JsonObject, prefix: string): Recurr
 		prefix,
 	);
 	if (kind === "UpdateRecurrenceRule") {
+		const rawAnchorDate = expectOptionalString(obj, "anchorDate", prefix);
 		return {
 			kind,
 			ruleId: expectDomain(
 				parseRecurrenceRuleId(expectRequiredString(obj, "ruleId", prefix), `${prefix}.ruleId`),
 			),
+			title: expectOptionalString(obj, "title", prefix),
+			notes: expectOptionalString(obj, "notes", prefix),
+			mode: expectOptionalEnum(obj, "mode", RECURRENCE_MODES, prefix),
+			anchorField: expectOptionalEnum(obj, "anchorField", RECURRENCE_ANCHOR_FIELDS, prefix),
+			anchorDate:
+				rawAnchorDate !== undefined
+					? expectDomain(parsePlainDate(rawAnchorDate, `${prefix}.anchorDate`))
+					: undefined,
+			every: expectOptionalNumber(obj, "every", prefix),
+			unit: expectOptionalEnum(obj, "unit", RECURRENCE_UNITS, prefix),
+			areaId: parseBrandedOptionalNullable(
+				expectOptionalNullableString(obj, "areaId", prefix),
+				parseAreaId,
+				`${prefix}.areaId`,
+			),
+			alertLevel: expectOptionalEnum(obj, "alertLevel", ALERT_LEVELS, prefix),
 			active: expectOptionalBoolean(obj, "active", prefix),
 		};
 	}

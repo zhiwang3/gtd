@@ -998,6 +998,186 @@ describe("Attention windows (Today, Lookahead, Review) & BatchOverdueTriage", ()
 		expect(snap.tasks.filter((t) => t.recurrenceRuleId === rId)).toHaveLength(1);
 		expect(checkDomainInvariants(snap).ok).toBe(true);
 	});
+
+	it("supports full UpdateRecurrenceRule editing, validation, and INV-01 areaId with projectId", () => {
+		const clock = createClockContext(must(parseIsoUtc("2026-03-10T10:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+		const areaId = must(parseAreaId("a-edit"));
+		const projId = must(parseProjectId("p-edit"));
+		const standaloneRuleId = must(parseRecurrenceRuleId("r-edit-standalone"));
+		const standaloneTaskId = must(parseTaskId("t-edit-1"));
+		const projRuleId = must(parseRecurrenceRuleId("r-edit-proj"));
+		const projTaskId = must(parseTaskId("t-edit-proj-1"));
+
+		snap = must(applyAreaCommand(snap, { kind: "CreateArea", id: areaId, name: "Health" }, clock)).snapshot;
+		snap = must(applyProjectCommand(snap, { kind: "CreateProject", id: projId, title: "Ops" }, clock)).snapshot;
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId: standaloneRuleId,
+					firstTaskId: standaloneTaskId,
+					title: "Old title",
+					notes: "Old notes",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-03-10")),
+					every: 1,
+					unit: "day",
+				},
+				clock,
+			),
+		).snapshot;
+
+		// No-op update leaves version unchanged and emits no events
+		const noopRes = must(
+			applyRecurrenceCommand(snap, { kind: "UpdateRecurrenceRule", ruleId: standaloneRuleId }, clock),
+		);
+		expect(noopRes.events).toHaveLength(0);
+		expect(noopRes.snapshot.recurrenceRules[0]!.version).toBe(1);
+
+		// Validation checks
+		const emptyTitleRes = applyRecurrenceCommand(
+			snap,
+			{ kind: "UpdateRecurrenceRule", ruleId: standaloneRuleId, title: "   " },
+			clock,
+		);
+		expect(emptyTitleRes.ok).toBe(false);
+		if (!emptyTitleRes.ok) {
+			expect(emptyTitleRes.error.code).toBe("INVALID_INPUT");
+			expect(emptyTitleRes.error.field).toBe("title");
+		}
+
+		const ctrlTitleRes = applyRecurrenceCommand(
+			snap,
+			{ kind: "UpdateRecurrenceRule", ruleId: standaloneRuleId, title: "Bad\nTitle" },
+			clock,
+		);
+		expect(ctrlTitleRes.ok).toBe(false);
+		if (!ctrlTitleRes.ok) {
+			expect(ctrlTitleRes.error.code).toBe("INVALID_INPUT");
+			expect(ctrlTitleRes.error.field).toBe("title");
+		}
+
+		const badEveryRes = applyRecurrenceCommand(
+			snap,
+			{ kind: "UpdateRecurrenceRule", ruleId: standaloneRuleId, every: 0 },
+			clock,
+		);
+		expect(badEveryRes.ok).toBe(false);
+		if (!badEveryRes.ok) {
+			expect(badEveryRes.error.code).toBe("INVALID_INPUT");
+			expect(badEveryRes.error.field).toBe("every");
+		}
+
+		const missingAreaRes = applyRecurrenceCommand(
+			snap,
+			{ kind: "UpdateRecurrenceRule", ruleId: standaloneRuleId, areaId: must(parseAreaId("a-missing")) },
+			clock,
+		);
+		expect(missingAreaRes.ok).toBe(false);
+		if (!missingAreaRes.ok) {
+			expect(missingAreaRes.error.code).toBe("NOT_FOUND");
+			expect(missingAreaRes.error.field).toBe("areaId");
+		}
+
+		// Full field edit on standalone rule
+		const nextAnchorDate = must(parsePlainDate("2026-03-15"));
+		const editedRes = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "UpdateRecurrenceRule",
+					ruleId: standaloneRuleId,
+					title: "  Evening walk  ",
+					notes: "30 min brisk pace\noutside",
+					mode: "FromCompletion",
+					anchorField: "deferUntil",
+					anchorDate: nextAnchorDate,
+					every: 2,
+					unit: "week",
+					areaId,
+					alertLevel: "Nudge",
+					active: true,
+				},
+				clock,
+			),
+		);
+		snap = editedRes.snapshot;
+		const editedRule = snap.recurrenceRules.find((r) => r.id === standaloneRuleId)!;
+		expect(editedRule.title).toBe("Evening walk");
+		expect(editedRule.notes).toBe("30 min brisk pace\noutside");
+		expect(editedRule.mode).toBe("FromCompletion");
+		expect(editedRule.anchorField).toBe("deferUntil");
+		expect(editedRule.anchorDate).toBe(nextAnchorDate);
+		expect(editedRule.every).toBe(2);
+		expect(editedRule.unit).toBe("week");
+		expect(editedRule.areaId).toBe(areaId);
+		expect(editedRule.alertLevel).toBe("Nudge");
+		expect(editedRule.active).toBe(true);
+		expect(editedRule.version).toBe(2);
+		expect(editedRes.events[0]!.eventType).toBe("RecurrenceRuleUpdated");
+
+		// Next occurrence inherits updated rule properties
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: standaloneTaskId, targetStatus: "Done" }, clock),
+		).snapshot;
+		const occ2 = snap.tasks.find((t) => t.recurrenceRuleId === standaloneRuleId && t.occurrenceIndex === 2)!;
+		expect(occ2.title).toBe("Evening walk");
+		expect(occ2.notes).toBe("30 min brisk pace\noutside");
+		expect(occ2.areaId).toBe(areaId);
+		expect(occ2.alertLevel).toBe("Nudge");
+		expect(occ2.deferUntil).toBe(must(parsePlainDate("2026-03-24")));
+
+		// Clearing areaId back to null works
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{ kind: "UpdateRecurrenceRule", ruleId: standaloneRuleId, areaId: null },
+				clock,
+			),
+		).snapshot;
+		expect(snap.recurrenceRules.find((r) => r.id === standaloneRuleId)!.areaId).toBeNull();
+
+		// INV-01: rule attached to a project forces areaId = null (mirroring UpdateTask)
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId: projRuleId,
+					firstTaskId: projTaskId,
+					title: "Project rule",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: clock.localDate,
+					every: 1,
+					unit: "week",
+					projectId: projId,
+				},
+				clock,
+			),
+		).snapshot;
+		const projEdited = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "UpdateRecurrenceRule",
+					ruleId: projRuleId,
+					title: "Project rule v2",
+					areaId,
+				},
+				clock,
+			),
+		);
+		snap = projEdited.snapshot;
+		const updatedProjRule = snap.recurrenceRules.find((r) => r.id === projRuleId)!;
+		expect(updatedProjRule.title).toBe("Project rule v2");
+		expect(updatedProjRule.projectId).toBe(projId);
+		expect(updatedProjRule.areaId).toBeNull();
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+	});
 });
 
 describe("Deterministic alert tick, alertEpoch, and Wake Coalescing", () => {

@@ -67,7 +67,7 @@ export type IsoUtc = string & { readonly __brand: "IsoUtc" };
 export type IanaTimeZone = string & { readonly __brand: "IanaTimeZone" };
 export type LocalTimeHM = string & { readonly __brand: "LocalTimeHM" };
 
-const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
+export const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
 const TAG_SLUG_RE = /^@?[a-z0-9][a-z0-9_-]{0,63}$/;
 const PLAIN_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_UTC_RE = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/;
@@ -831,6 +831,15 @@ export type RecurrenceCommand =
 	| {
 			readonly kind: "UpdateRecurrenceRule";
 			readonly ruleId: RecurrenceRuleId;
+			readonly title?: string | undefined;
+			readonly notes?: string | undefined;
+			readonly mode?: RecurrenceMode | undefined;
+			readonly anchorField?: RecurrenceAnchorField | undefined;
+			readonly anchorDate?: PlainDate | undefined;
+			readonly every?: number | undefined;
+			readonly unit?: RecurrenceUnit | undefined;
+			readonly areaId?: AreaId | null | undefined;
+			readonly alertLevel?: AlertLevel | undefined;
 			readonly active?: boolean | undefined;
 	  }
 	| {

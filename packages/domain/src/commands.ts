@@ -6,7 +6,9 @@ import {
 import { computeNextOccurrence } from "./recurrence.js";
 import { diffCalendarDays, getDeadlineAnchorLocalDate } from "./time.js";
 import {
+	CONTROL_CHARS_RE,
 	err,
+	isPlainDate,
 	ok,
 	parseTaskId,
 	type AnchoredDeadline,
@@ -80,6 +82,24 @@ function deadlinesEqual(a: AnchoredDeadline | null, b: AnchoredDeadline | null):
 		return a.utc === b.utc && a.originTz === b.originTz;
 	}
 	return false;
+}
+
+function validateTitle(raw: unknown, field = "title"): Result<string, DomainError> {
+	if (typeof raw !== "string") {
+		return err({ code: "INVALID_INPUT", field, message: "Title must be a string." });
+	}
+	if (CONTROL_CHARS_RE.test(raw)) {
+		return err({
+			code: "INVALID_INPUT",
+			field,
+			message: "Title must not contain control characters.",
+		});
+	}
+	const trimmed = raw.trim();
+	if (trimmed.length === 0) {
+		return err({ code: "INVALID_INPUT", field, message: "Title cannot be empty." });
+	}
+	return ok(trimmed);
 }
 
 function emptyBundle(snapshot: DomainSnapshot): MutationBundle {
@@ -2988,9 +3008,121 @@ export function applyRecurrenceCommand(
 					message: `RecurrenceRule ${cmd.ruleId} not found.`,
 				});
 			}
-			if (cmd.active === undefined) {
+			if (
+				cmd.title === undefined &&
+				cmd.notes === undefined &&
+				cmd.mode === undefined &&
+				cmd.anchorField === undefined &&
+				cmd.anchorDate === undefined &&
+				cmd.every === undefined &&
+				cmd.unit === undefined &&
+				cmd.areaId === undefined &&
+				cmd.alertLevel === undefined &&
+				cmd.active === undefined
+			) {
 				return ok(emptyBundle(snapshot));
 			}
+
+			let nextTitle = existing.title;
+			if (cmd.title !== undefined) {
+				const titleRes = validateTitle(cmd.title, "title");
+				if (!titleRes.ok) {
+					return titleRes;
+				}
+				nextTitle = titleRes.value;
+			}
+			if (cmd.notes !== undefined && typeof cmd.notes !== "string") {
+				return err({
+					code: "INVALID_INPUT",
+					field: "notes",
+					message: "Recurrence notes must be a string.",
+				});
+			}
+			if (
+				cmd.mode !== undefined &&
+				cmd.mode !== "StrictCalendar" &&
+				cmd.mode !== "CatchUpCalendar" &&
+				cmd.mode !== "FromCompletion"
+			) {
+				return err({
+					code: "INVALID_INPUT",
+					field: "mode",
+					message: "Invalid recurrence mode.",
+				});
+			}
+			if (
+				cmd.anchorField !== undefined &&
+				cmd.anchorField !== "scheduled" &&
+				cmd.anchorField !== "hardDeadline" &&
+				cmd.anchorField !== "deferUntil"
+			) {
+				return err({
+					code: "INVALID_INPUT",
+					field: "anchorField",
+					message: "Invalid recurrence anchorField.",
+				});
+			}
+			if (cmd.anchorDate !== undefined && !isPlainDate(cmd.anchorDate)) {
+				return err({
+					code: "INVALID_DATE",
+					field: "anchorDate",
+					message: "PlainDate must be a valid calendar date in YYYY-MM-DD format.",
+				});
+			}
+			if (cmd.every !== undefined && (!Number.isInteger(cmd.every) || cmd.every < 1)) {
+				return err({
+					code: "INVALID_INPUT",
+					field: "every",
+					message: "every must be an integer >= 1.",
+				});
+			}
+			if (
+				cmd.unit !== undefined &&
+				cmd.unit !== "day" &&
+				cmd.unit !== "week" &&
+				cmd.unit !== "month" &&
+				cmd.unit !== "year"
+			) {
+				return err({
+					code: "INVALID_INPUT",
+					field: "unit",
+					message: "Invalid recurrence unit.",
+				});
+			}
+			if (
+				cmd.alertLevel !== undefined &&
+				cmd.alertLevel !== "Silent" &&
+				cmd.alertLevel !== "Nudge" &&
+				cmd.alertLevel !== "Critical"
+			) {
+				return err({
+					code: "INVALID_INPUT",
+					field: "alertLevel",
+					message: "Invalid alertLevel.",
+				});
+			}
+			if (cmd.active !== undefined && typeof cmd.active !== "boolean") {
+				return err({
+					code: "INVALID_INPUT",
+					field: "active",
+					message: "active must be a boolean.",
+				});
+			}
+
+			// INV-01: areaId is forced null whenever projectId is non-null (mirrors UpdateTask).
+			let nextAreaId: AreaId | null;
+			if (existing.projectId !== null) {
+				nextAreaId = null;
+			} else if (cmd.areaId !== undefined) {
+				const areaCheck = validateAreaExists(snapshot, cmd.areaId);
+				if (!areaCheck.ok) {
+					return areaCheck;
+				}
+				nextAreaId = cmd.areaId;
+			} else {
+				nextAreaId = existing.areaId;
+			}
+
 			if (cmd.active === true && existing.projectId !== null) {
 				const projCheck = validateProjectForTaskAttachment(snapshot, existing.projectId);
 				if (!projCheck.ok) {
@@ -2999,7 +3131,16 @@ export function applyRecurrenceCommand(
 			}
 			const updated: RecurrenceRule = {
 				...existing,
-				active: cmd.active,
+				title: nextTitle,
+				notes: cmd.notes !== undefined ? cmd.notes : existing.notes,
+				mode: cmd.mode !== undefined ? cmd.mode : existing.mode,
+				anchorField: cmd.anchorField !== undefined ? cmd.anchorField : existing.anchorField,
+				anchorDate: cmd.anchorDate !== undefined ? cmd.anchorDate : existing.anchorDate,
+				every: cmd.every !== undefined ? cmd.every : existing.every,
+				unit: cmd.unit !== undefined ? cmd.unit : existing.unit,
+				areaId: nextAreaId,
+				alertLevel: cmd.alertLevel !== undefined ? cmd.alertLevel : existing.alertLevel,
+				active: cmd.active !== undefined ? cmd.active : existing.active,
 				version: existing.version + 1,
 				updatedAt: clock.nowUtc,
 			};

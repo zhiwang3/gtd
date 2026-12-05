@@ -323,6 +323,15 @@ export interface CreateRecurrenceSeriesInput {
 export interface UpdateRecurrenceRuleInput {
 	readonly ruleId: string;
 	readonly expectedVersion?: number | undefined;
+	readonly title?: string | undefined;
+	readonly notes?: string | undefined;
+	readonly mode?: RecurrenceMode | undefined;
+	readonly anchorField?: RecurrenceAnchorField | undefined;
+	readonly anchorDate?: string | undefined;
+	readonly every?: number | undefined;
+	readonly unit?: RecurrenceUnit | undefined;
+	readonly areaId?: string | null | undefined;
+	readonly alertLevel?: AlertLevel | undefined;
 	readonly active?: boolean | undefined;
 }
 
@@ -2258,6 +2267,17 @@ export class GtdAppService {
 		if (!expRes.ok) {
 			return expRes;
 		}
+		const anchorDateRes =
+			input.anchorDate !== undefined
+				? parsePlainDate(input.anchorDate, "anchorDate")
+				: ok(undefined);
+		if (!anchorDateRes.ok) {
+			return anchorDateRes;
+		}
+		const areaIdRes = parseOptionalNullable(input.areaId, parseAreaId, "areaId");
+		if (!areaIdRes.ok) {
+			return areaIdRes;
+		}
 
 		return withImmediateTransaction(this.db, () => {
 			const snapshot = loadDomainSnapshot(this.db);
@@ -2284,6 +2304,15 @@ export class GtdAppService {
 				{
 					kind: "UpdateRecurrenceRule",
 					ruleId: ruleIdRes.value,
+					title: input.title,
+					notes: input.notes,
+					mode: input.mode,
+					anchorField: input.anchorField,
+					anchorDate: anchorDateRes.value,
+					every: input.every,
+					unit: input.unit,
+					areaId: areaIdRes.value,
+					alertLevel: input.alertLevel,
 					active: input.active,
 				},
 				clock,
