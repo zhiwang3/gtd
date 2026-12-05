@@ -687,4 +687,46 @@ describe("Project transitions & dispositions, INV-01..INV-10", () => {
 		expect(codes.has("INV-05")).toBe(true);
 		expect(codes.has("INV-08")).toBe(true);
 	});
+
+	it("demotes restored InProgress task to Active if upstream reopened or deferUntil is future (INV-06)", () => {
+		let snap = createEmptySnapshot();
+		const tUp = must(parseTaskId("t-restore-up"));
+		const tDown = must(parseTaskId("t-restore-down"));
+
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tUp, title: "Upstream" }, T0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tUp, targetStatus: "Active" }, T0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tUp, targetStatus: "Done" }, T0),
+		).snapshot;
+
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tDown, title: "Downstream" }, T0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tDown, targetStatus: "Active" }, T0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "AddDependency", upstreamTaskId: tUp, downstreamTaskId: tDown }, T0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tDown, targetStatus: "InProgress" }, T0),
+		).snapshot;
+
+		// Soft-delete downstream while InProgress, then reopen upstream while downstream is deleted.
+		snap = must(applyTaskCommand(snap, { kind: "SoftDeleteTask", taskId: tDown }, T1)).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tUp, targetStatus: "Active" }, T1),
+		).snapshot;
+
+		// Restoring downstream must demote InProgress -> Active (preserving firstStartedAt) so INV-06 holds.
+		snap = must(applyTaskCommand(snap, { kind: "RestoreTask", taskId: tDown }, T2)).snapshot;
+		const restoredDown = snap.tasks.find((t) => t.id === tDown)!;
+		expect(restoredDown.lifecycle.status).toBe("Active");
+		expect(restoredDown.firstStartedAt).toBe(T0.nowUtc);
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+	});
 });

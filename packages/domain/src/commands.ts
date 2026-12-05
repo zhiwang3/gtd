@@ -1701,11 +1701,23 @@ export function applyTaskCommand(
 			}
 
 			let restoredLifecycle = existing.lifecycle;
-			if (
-				restoredLifecycle.status === "InProgress" &&
-				(projCheck.ok ? projCheck.value?.status === "OnHold" : true)
-			) {
-				restoredLifecycle = { status: "Active" };
+			if (restoredLifecycle.status === "InProgress") {
+				const candidateRestored: Task = {
+					...existing,
+					projectId: effectiveProjectId,
+					areaId: effectiveAreaId,
+					deletedAt: null,
+				};
+				const upstreams = collectUpstreams({ ...snapshot, tasks: nextTasks }, existing.id);
+				const avail = evaluateActiveAvailability(
+					candidateRestored,
+					projCheck.ok ? projCheck.value : null,
+					upstreams,
+					clock.localDate,
+				);
+				if (avail !== "Ready") {
+					restoredLifecycle = { status: "Active" };
+				}
 			}
 			const restoredOpen = isOpenLifecycleStatus(restoredLifecycle.status);
 			if (restoredOpen) {
