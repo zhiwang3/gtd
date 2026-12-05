@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type http from "node:http";
 import { GtdAppService, createClockProvider } from "@gtd/app";
 import type { ClockContext } from "@gtd/domain";
@@ -11,6 +12,7 @@ import {
 	type DaemonConfig,
 	type ResolveDaemonConfigOptions,
 } from "./config.js";
+import { DaemonError } from "./errors.js";
 import {
 	createDaemonHttpServer,
 	listenDaemonHttpServer,
@@ -29,6 +31,8 @@ export interface StartDaemonOptions extends ResolveDaemonConfigOptions {
 	readonly idGenerator?: (() => string) | undefined;
 	readonly alertChannel?: AlertChannel | undefined;
 	readonly maxBodyBytes?: number | undefined;
+	readonly authToken?: string | undefined;
+	readonly allowedOrigins?: readonly string[] | undefined;
 	readonly runInitialTick?: boolean | undefined;
 	readonly onAlertEngineError?: ((error: unknown) => void) | undefined;
 	readonly onShutdownRequested?: (() => void) | undefined;
@@ -38,6 +42,7 @@ export interface GtdDaemonHandle {
 	readonly config: DaemonConfig;
 	readonly port: number;
 	readonly baseUrl: string;
+	readonly authToken: string;
 	readonly db: DatabaseSync;
 	readonly app: GtdAppService;
 	readonly alertEngine: AlertEngine;
@@ -46,8 +51,20 @@ export interface GtdDaemonHandle {
 	stop(): Promise<void>;
 }
 
+function resolveAuthToken(explicitToken: string | undefined): string {
+	if (explicitToken === undefined) {
+		return crypto.randomBytes(32).toString("hex");
+	}
+	const trimmed = explicitToken.trim();
+	if (trimmed.length === 0) {
+		throw new DaemonError("INVALID_CONFIG", "Daemon authToken cannot be empty.");
+	}
+	return trimmed;
+}
+
 export async function startDaemon(options?: StartDaemonOptions): Promise<GtdDaemonHandle> {
 	const initialConfig = resolveDaemonConfig(options);
+	const authToken = resolveAuthToken(options?.authToken);
 	const startedAt = new Date().toISOString();
 
 	acquireDaemonLock(initialConfig.dataDir, {
@@ -163,6 +180,8 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<GtdDaem
 			app,
 			alertEngine,
 			getHealthSnapshot,
+			authToken,
+			allowedOrigins: options?.allowedOrigins,
 			maxBodyBytes: options?.maxBodyBytes,
 			onSettingsUpdated: (nextSettings) => {
 				if (
@@ -190,6 +209,7 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<GtdDaem
 			port: boundPort,
 			dbPath: config.dbPath,
 			startedAt,
+			authToken,
 		};
 		writePortDiscovery(config.dataDir, portInfo);
 
@@ -206,6 +226,7 @@ export async function startDaemon(options?: StartDaemonOptions): Promise<GtdDaem
 			config,
 			port: boundPort,
 			baseUrl: `http://${config.host}:${boundPort}`,
+			authToken,
 			db,
 			app,
 			alertEngine,

@@ -31,10 +31,16 @@ async function waitFor(predicate, timeoutMs, intervalMs = 100, label = "conditio
 	);
 }
 
-async function httpJson(baseUrl, method, route, body) {
+async function httpJson(baseUrl, authToken, method, route, body) {
+	const headers = {
+		Authorization: `Bearer ${authToken}`,
+	};
+	if (body !== undefined) {
+		headers["Content-Type"] = "application/json";
+	}
 	const res = await fetch(`${baseUrl}${route}`, {
 		method,
-		headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+		headers,
 		body: body !== undefined ? JSON.stringify(body) : undefined,
 	});
 	const data = await res.json();
@@ -110,10 +116,16 @@ try {
 
 	assert.equal(portInfo1.host, "127.0.0.1");
 	assert.ok(portInfo1.port > 0);
+	assert.ok(typeof portInfo1.authToken === "string" && portInfo1.authToken.length >= 32);
 	const baseUrl1 = `http://${portInfo1.host}:${portInfo1.port}`;
+	const token1 = portInfo1.authToken;
+
+	// Verify unauthenticated request is rejected with 401
+	const unauthRes = await fetch(`${baseUrl1}/health`);
+	assert.equal(unauthRes.status, 401);
 
 	// 2. Verify GET /health
-	const health1 = await httpJson(baseUrl1, "GET", "/health");
+	const health1 = await httpJson(baseUrl1, token1, "GET", "/health");
 	assert.equal(health1.status, 200);
 	assert.equal(health1.data.ok, true);
 	assert.equal(health1.data.pid, proc1.child.pid);
@@ -121,7 +133,7 @@ try {
 	const daemonTz = health1.data.timeZone;
 
 	// 3. Set vacationMode = true via PATCH /settings
-	const settingsPatch = await httpJson(baseUrl1, "PATCH", "/settings", { vacationMode: true });
+	const settingsPatch = await httpJson(baseUrl1, token1, "PATCH", "/settings", { vacationMode: true });
 	assert.equal(settingsPatch.status, 200);
 	assert.equal(settingsPatch.data.settings.vacationMode, true);
 
@@ -130,7 +142,7 @@ try {
 	const taskTitle = '紧急报税 <A&B> "核对" \'确认\'';
 	const deadlineUtc = new Date(Date.now() + 4_000).toISOString();
 
-	const created = await httpJson(baseUrl1, "POST", "/tasks", {
+	const created = await httpJson(baseUrl1, token1, "POST", "/tasks", {
 		id: taskId,
 		title: taskTitle,
 		alertLevel: "Critical",
@@ -142,7 +154,7 @@ try {
 	});
 	assert.equal(created.status, 201);
 
-	const triaged = await httpJson(baseUrl1, "POST", `/tasks/${taskId}/triage`, {
+	const triaged = await httpJson(baseUrl1, token1, "POST", `/tasks/${taskId}/triage`, {
 		targetStatus: "Active",
 	});
 	assert.equal(triaged.status, 200);
@@ -151,7 +163,7 @@ try {
 	const tPollStart = Date.now();
 	const firstDelivery = await waitFor(
 		async () => {
-			const res = await httpJson(baseUrl1, "GET", "/alerts");
+			const res = await httpJson(baseUrl1, token1, "GET", "/alerts");
 			if (res.status !== 200) {
 				return null;
 			}
@@ -197,14 +209,17 @@ try {
 		"daemon #2 stale-lock recovery and port discovery",
 	);
 	const baseUrl2 = `http://${portInfo2.host}:${portInfo2.port}`;
+	const token2 = portInfo2.authToken;
+	assert.ok(typeof token2 === "string" && token2.length >= 32);
+	assert.notEqual(token2, token1);
 
-	const health2 = await httpJson(baseUrl2, "GET", "/health");
+	const health2 = await httpJson(baseUrl2, token2, "GET", "/health");
 	assert.equal(health2.status, 200);
 	assert.equal(health2.data.pid, proc2.child.pid);
 
 	// Wait >= 2.6 seconds (> 2 ticks) and assert step 0 was NOT re-sent
 	await sleep(2_600);
-	const alertsAfterRestart = await httpJson(baseUrl2, "GET", "/alerts");
+	const alertsAfterRestart = await httpJson(baseUrl2, token2, "GET", "/alerts");
 	assert.equal(alertsAfterRestart.status, 200);
 	const taskDeliveriesRestart = alertsAfterRestart.data.deliveries.filter((d) => d.taskId === taskId);
 	assert.equal(taskDeliveriesRestart.length, 1);
@@ -212,13 +227,13 @@ try {
 	assert.equal(taskDeliveriesRestart[0].attemptCount, 1);
 
 	// 8. Call POST /alerts/ack, wait >= 2.6 seconds, assert ackedAt !== null and no new deliveries
-	const ackRes = await httpJson(baseUrl2, "POST", "/alerts/ack", { taskId });
+	const ackRes = await httpJson(baseUrl2, token2, "POST", "/alerts/ack", { taskId });
 	assert.equal(ackRes.status, 200);
 	assert.equal(ackRes.data.ackedStates.length, 1);
 	assert.ok(ackRes.data.ackedStates[0].ackedAt !== null);
 
 	await sleep(2_600);
-	const alertsAfterAck = await httpJson(baseUrl2, "GET", "/alerts");
+	const alertsAfterAck = await httpJson(baseUrl2, token2, "GET", "/alerts");
 	assert.equal(alertsAfterAck.status, 200);
 	const ackedState = alertsAfterAck.data.states.find((s) => s.taskId === taskId);
 	assert.ok(ackedState && ackedState.ackedAt !== null);
@@ -231,7 +246,7 @@ try {
 	const exitPromise2 = new Promise((resolve) =>
 		proc2.child.once("close", (code, signal) => resolve({ code, signal })),
 	);
-	const shutdownRes = await httpJson(baseUrl2, "POST", "/shutdown", {});
+	const shutdownRes = await httpJson(baseUrl2, token2, "POST", "/shutdown", {});
 	assert.equal(shutdownRes.status, 200);
 	const exit2 = await exitPromise2;
 	activeChild = null;

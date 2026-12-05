@@ -18,6 +18,7 @@ export interface DaemonPortInfo {
 	readonly port: number;
 	readonly dbPath: string;
 	readonly startedAt: string;
+	readonly authToken: string;
 }
 
 export interface AcquireDaemonLockMeta {
@@ -106,6 +107,7 @@ function parsePortInfo(raw: string): DaemonPortInfo | null {
 	const port = parsed["port"];
 	const dbPath = parsed["dbPath"];
 	const startedAt = parsed["startedAt"];
+	const authToken = parsed["authToken"];
 	if (
 		typeof pid !== "number" ||
 		!Number.isInteger(pid) ||
@@ -116,15 +118,17 @@ function parsePortInfo(raw: string): DaemonPortInfo | null {
 		port <= 0 ||
 		port > 65535 ||
 		typeof dbPath !== "string" ||
-		typeof startedAt !== "string"
+		typeof startedAt !== "string" ||
+		typeof authToken !== "string" ||
+		authToken.trim().length === 0
 	) {
 		return null;
 	}
-	return { pid, host: "127.0.0.1", port, dbPath, startedAt };
+	return { pid, host: "127.0.0.1", port, dbPath, startedAt, authToken };
 }
 
 function writeExclusiveFile(filePath: string, content: string): void {
-	const fd = fs.openSync(filePath, "wx");
+	const fd = fs.openSync(filePath, "wx", 0o600);
 	let closed = false;
 	try {
 		fs.writeFileSync(fd, content, "utf8");

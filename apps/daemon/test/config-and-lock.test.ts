@@ -119,12 +119,14 @@ describe("@gtd/daemon config, lock, and port discovery", () => {
 				port: 47831,
 				dbPath,
 				startedAt: "2026-03-10T10:00:00.000Z",
+				authToken: "test-token-live",
 			});
 
 			const runningState = readDaemonDiscovery(dir);
 			expect(runningState.status).toBe("running");
 			expect(runningState.lockAlive).toBe(true);
 			expect(runningState.portInfo?.port).toBe(47831);
+			expect(runningState.portInfo?.authToken).toBe("test-token-live");
 
 			try {
 				acquireDaemonLock(dir, {
@@ -164,6 +166,7 @@ describe("@gtd/daemon config, lock, and port discovery", () => {
 			port: 47831,
 			dbPath,
 			startedAt: "2026-03-10T09:00:00.000Z",
+			authToken: "test-token-stale",
 		});
 		expect(readDaemonDiscovery(dir).status).toBe("stale");
 
@@ -182,6 +185,7 @@ describe("@gtd/daemon config, lock, and port discovery", () => {
 			port: 49999,
 			dbPath,
 			startedAt: "2026-03-10T10:05:00.000Z",
+			authToken: "test-token-new",
 		});
 		expect(readDaemonDiscovery(dir).status).toBe("running");
 

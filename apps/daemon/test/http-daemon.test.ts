@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -55,14 +56,61 @@ async function reqJson(
 	method: string,
 	route: string,
 	body?: unknown,
+	authToken?: string,
 ): Promise<{ status: number; data: Record<string, unknown> }> {
+	const headers: Record<string, string> = {};
+	if (authToken !== undefined) {
+		headers["Authorization"] = `Bearer ${authToken}`;
+	}
+	if (body !== undefined) {
+		headers["Content-Type"] = "application/json";
+	}
 	const res = await fetch(`${baseUrl}${route}`, {
 		method,
-		headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+		headers,
 		body: body !== undefined ? JSON.stringify(body) : undefined,
 	});
 	const data = (await res.json()) as Record<string, unknown>;
 	return { status: res.status, data };
+}
+
+function sendRawHttpRequest(options: {
+	readonly port: number;
+	readonly method: string;
+	readonly path: string;
+	readonly headers: Readonly<Record<string, string>>;
+	readonly body?: string | undefined;
+}): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+	return new Promise((resolve, reject) => {
+		const req = http.request(
+			{
+				hostname: "127.0.0.1",
+				port: options.port,
+				method: options.method,
+				path: options.path,
+				headers: { ...options.headers },
+			},
+			(res) => {
+				let raw = "";
+				res.setEncoding("utf8");
+				res.on("data", (chunk: string) => {
+					raw += chunk;
+				});
+				res.on("end", () => {
+					resolve({
+						status: res.statusCode ?? 0,
+						headers: res.headers,
+						body: raw,
+					});
+				});
+			},
+		);
+		req.on("error", reject);
+		if (options.body !== undefined) {
+			req.write(options.body);
+		}
+		req.end();
+	});
 }
 
 afterEach(async () => {
@@ -110,56 +158,62 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 
 		expect(fs.existsSync(getDaemonLockPath(dir))).toBe(true);
 		expect(fs.existsSync(getDaemonPortPath(dir))).toBe(true);
+		const auth = daemon.authToken;
+		const authed = (method: string, route: string, body?: unknown) =>
+			reqJson(daemon.baseUrl, method, route, body, auth);
 
 		// 1. Health & Settings
-		const health = await reqJson(daemon.baseUrl, "GET", "/health");
+		const health = await authed("GET", "/health");
 		expect(health.status).toBe(200);
 		expect(health.data["ok"]).toBe(true);
 		expect(health.data["host"]).toBe("127.0.0.1");
 		expect(health.data["port"]).toBe(daemon.port);
 
-		const settingsGet = await reqJson(daemon.baseUrl, "GET", "/settings");
+		const settingsGet = await authed("GET", "/settings");
 		expect(settingsGet.status).toBe(200);
 
 		// 2. Boundary errors: malformed JSON (400), non-object JSON (400), > maxBodyBytes (413), wrong method (405), unknown route (404)
 		const badJsonRes = await fetch(`${daemon.baseUrl}/tasks`, {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: {
+				Authorization: `Bearer ${auth}`,
+				"Content-Type": "application/json",
+			},
 			body: "{not valid json",
 		});
 		expect(badJsonRes.status).toBe(400);
 
-		const arrayBodyRes = await reqJson(daemon.baseUrl, "POST", "/tasks", ["not-an-object"]);
+		const arrayBodyRes = await authed("POST", "/tasks", ["not-an-object"]);
 		expect(arrayBodyRes.status).toBe(400);
 
-		const hugeRes = await reqJson(daemon.baseUrl, "POST", "/tasks", {
+		const hugeRes = await authed("POST", "/tasks", {
 			title: "x".repeat(2048),
 		});
 		expect(hugeRes.status).toBe(413);
 
-		const wrongMethod = await reqJson(daemon.baseUrl, "DELETE", "/health");
+		const wrongMethod = await authed("DELETE", "/health");
 		expect(wrongMethod.status).toBe(405);
 
-		const notFoundRoute = await reqJson(daemon.baseUrl, "GET", "/does-not-exist");
+		const notFoundRoute = await authed("GET", "/does-not-exist");
 		expect(notFoundRoute.status).toBe(404);
 
-		const notFoundTask = await reqJson(daemon.baseUrl, "PATCH", "/tasks/missing-id", {
+		const notFoundTask = await authed("PATCH", "/tasks/missing-id", {
 			title: "Nope",
 		});
 		expect(notFoundTask.status).toBe(404);
 
 		// 3. Areas, Projects, Tasks, Dependencies, Recurrence, Proposals
-		const areaRes = await reqJson(daemon.baseUrl, "POST", "/areas", {
+		const areaRes = await authed("POST", "/areas", {
 			id: "area-work",
 			name: "Work",
 		});
 		expect(areaRes.status).toBe(201);
 
-		expect((await reqJson(daemon.baseUrl, "PATCH", "/areas/area-work", { description: "Ops" })).status).toBe(
+		expect((await authed("PATCH", "/areas/area-work", { description: "Ops" })).status).toBe(
 			200,
 		);
 
-		const projRes = await reqJson(daemon.baseUrl, "POST", "/projects", {
+		const projRes = await authed("POST", "/projects", {
 			id: "proj-alpha",
 			title: "Alpha",
 			areaId: "area-work",
@@ -167,17 +221,17 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 			hardDeadline: { kind: "date", date: "2026-03-20", tz: "UTC" },
 		});
 		expect(projRes.status).toBe(201);
-		expect((await reqJson(daemon.baseUrl, "PATCH", "/projects/proj-alpha", { notes: "Updated" })).status).toBe(
+		expect((await authed("PATCH", "/projects/proj-alpha", { notes: "Updated" })).status).toBe(
 			200,
 		);
 
-		const t1Create = await reqJson(daemon.baseUrl, "POST", "/tasks", {
+		const t1Create = await authed("POST", "/tasks", {
 			id: "t-1",
 			title: "Prepare report",
 		});
 		expect(t1Create.status).toBe(201);
 
-		const t1Triage = await reqJson(daemon.baseUrl, "POST", "/tasks/t-1/triage", {
+		const t1Triage = await authed("POST", "/tasks/t-1/triage", {
 			projectId: "proj-alpha",
 			targetStatus: "Active",
 			timeboxCapMinutes: 30,
@@ -187,19 +241,19 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		expect(t1Triage.status).toBe(200);
 
 		expect(
-			(await reqJson(daemon.baseUrl, "POST", "/tasks/t-1/transition", { targetStatus: "InProgress" })).status,
+			(await authed("POST", "/tasks/t-1/transition", { targetStatus: "InProgress" })).status,
 		).toBe(200);
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "POST", "/tasks/t-1/extend-timebox", {
+				await authed("POST", "/tasks/t-1/extend-timebox", {
 					newTimeboxCapMinutes: 60,
 				})
 			).status,
 		).toBe(200);
-		expect((await reqJson(daemon.baseUrl, "POST", "/tasks/t-1/commit", {})).status).toBe(200);
+		expect((await authed("POST", "/tasks/t-1/commit", {})).status).toBe(200);
 
 		// Version conflict on PATCH /tasks/t-1 MUST return 409 with conflict copy outcome
-		const conflictPatch = await reqJson(daemon.baseUrl, "PATCH", "/tasks/t-1", {
+		const conflictPatch = await authed("PATCH", "/tasks/t-1", {
 			expectedVersion: 1,
 			title: "Stale client edit",
 		});
@@ -208,38 +262,38 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		const conflictId = conflictPatch.data["conflictId"] as string;
 		expect(typeof conflictId).toBe("string");
 
-		const resolved = await reqJson(daemon.baseUrl, "POST", "/tasks/t-1/resolve-conflict", {
+		const resolved = await authed("POST", "/tasks/t-1/resolve-conflict", {
 			conflictTaskId: conflictId,
 			resolution: "keep_original",
 		});
 		expect(resolved.status).toBe(200);
 
 		// Someday review & overdue triage
-		await reqJson(daemon.baseUrl, "POST", "/tasks", { id: "t-some", title: "Maybe later" });
-		await reqJson(daemon.baseUrl, "POST", "/tasks/t-some/triage", { targetStatus: "Someday" });
-		expect((await reqJson(daemon.baseUrl, "POST", "/tasks/t-some/review-someday", {})).status).toBe(
+		await authed("POST", "/tasks", { id: "t-some", title: "Maybe later" });
+		await authed("POST", "/tasks/t-some/triage", { targetStatus: "Someday" });
+		expect((await authed("POST", "/tasks/t-some/review-someday", {})).status).toBe(
 			200,
 		);
 
-		await reqJson(daemon.baseUrl, "POST", "/tasks", { id: "t-ov", title: "Overdue item" });
-		await reqJson(daemon.baseUrl, "POST", "/tasks/t-ov/triage", {
+		await authed("POST", "/tasks", { id: "t-ov", title: "Overdue item" });
+		await authed("POST", "/tasks/t-ov/triage", {
 			targetStatus: "Active",
 			committedForDate: "2026-03-08",
 		});
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "POST", "/tasks/overdue-triage", {
+				await authed("POST", "/tasks/overdue-triage", {
 					items: [{ taskId: "t-ov", action: { kind: "reschedule", committedForDate: "2026-03-10" } }],
 				})
 			).status,
 		).toBe(200);
 
 		// Dependencies + cycle detection (422)
-		await reqJson(daemon.baseUrl, "POST", "/tasks", { id: "t-2", title: "Review report" });
-		await reqJson(daemon.baseUrl, "POST", "/tasks/t-2/triage", { targetStatus: "Active" });
+		await authed("POST", "/tasks", { id: "t-2", title: "Review report" });
+		await authed("POST", "/tasks/t-2/triage", { targetStatus: "Active" });
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "POST", "/dependencies", {
+				await authed("POST", "/dependencies", {
 					upstreamTaskId: "t-1",
 					downstreamTaskId: "t-2",
 				})
@@ -247,7 +301,7 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		).toBe(201);
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "POST", "/dependencies", {
+				await authed("POST", "/dependencies", {
 					upstreamTaskId: "t-2",
 					downstreamTaskId: "t-1",
 				})
@@ -255,7 +309,7 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		).toBe(422);
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "DELETE", "/dependencies", {
+				await authed("DELETE", "/dependencies", {
 					upstreamTaskId: "t-1",
 					downstreamTaskId: "t-2",
 				})
@@ -263,13 +317,13 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		).toBe(200);
 
 		// Soft delete & restore task
-		expect((await reqJson(daemon.baseUrl, "DELETE", "/tasks/t-2")).status).toBe(200);
-		expect((await reqJson(daemon.baseUrl, "POST", "/tasks/t-2/restore", {})).status).toBe(200);
+		expect((await authed("DELETE", "/tasks/t-2")).status).toBe(200);
+		expect((await authed("POST", "/tasks/t-2/restore", {})).status).toBe(200);
 
 		// Recurrence & Proposal confirm (INV-09: unconfirmed -> 422, confirmed -> 200)
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "POST", "/recurrence", {
+				await authed("POST", "/recurrence", {
 					ruleId: "rule-w",
 					firstTaskId: "rec-1",
 					title: "Weekly review",
@@ -294,7 +348,7 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		});
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "POST", "/proposals/confirm", {
+				await authed("POST", "/proposals/confirm", {
 					proposal,
 					approval: { confirmedByUser: false },
 				})
@@ -302,7 +356,7 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		).toBe(422);
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "POST", "/proposals/confirm", {
+				await authed("POST", "/proposals/confirm", {
 					proposal,
 					approval: { confirmedByUser: true },
 				})
@@ -310,17 +364,17 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		).toBe(200);
 
 		// Windows, Snapshot, Events, Settings PATCH
-		expect((await reqJson(daemon.baseUrl, "GET", "/windows/today")).status).toBe(200);
-		expect((await reqJson(daemon.baseUrl, "GET", "/windows/lookahead")).status).toBe(200);
-		expect((await reqJson(daemon.baseUrl, "GET", "/windows/review")).status).toBe(200);
-		expect((await reqJson(daemon.baseUrl, "GET", "/snapshot")).status).toBe(200);
-		const evRes = await reqJson(daemon.baseUrl, "GET", "/events?limit=5");
+		expect((await authed("GET", "/windows/today")).status).toBe(200);
+		expect((await authed("GET", "/windows/lookahead")).status).toBe(200);
+		expect((await authed("GET", "/windows/review")).status).toBe(200);
+		expect((await authed("GET", "/snapshot")).status).toBe(200);
+		const evRes = await authed("GET", "/events?limit=5");
 		expect(evRes.status).toBe(200);
 		expect(Array.isArray(evRes.data["events"])).toBe(true);
 
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "PATCH", "/settings", {
+				await authed("PATCH", "/settings", {
 					vacationMode: true,
 					alertTickIntervalMs: 2500,
 				})
@@ -328,18 +382,18 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		).toBe(200);
 
 		// Alerts tick, snooze, ack
-		const tickRes = await reqJson(daemon.baseUrl, "POST", "/alerts/tick?drain=true", {});
+		const tickRes = await authed("POST", "/alerts/tick?drain=true", {});
 		expect(tickRes.status).toBe(200);
 		expect(tickRes.data["queuedCount"]).toBe(1);
 		expect(mockChannel.dispatches).toHaveLength(1);
 
-		const alertsGet = await reqJson(daemon.baseUrl, "GET", "/alerts");
+		const alertsGet = await authed("GET", "/alerts");
 		expect(alertsGet.status).toBe(200);
 		const deliveries = alertsGet.data["deliveries"] as Array<Record<string, unknown>>;
 		expect(deliveries).toHaveLength(1);
 		expect(deliveries[0]!["deliveryStatus"]).toBe("sent");
 
-		const snoozeRes = await reqJson(daemon.baseUrl, "POST", "/alerts/snooze", {
+		const snoozeRes = await authed("POST", "/alerts/snooze", {
 			taskId: "t-1",
 			triggerKind: "HardDeadline",
 			alertEpoch: deliveries[0]!["alertEpoch"],
@@ -348,29 +402,29 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		});
 		expect(snoozeRes.status).toBe(200);
 
-		const ackRes = await reqJson(daemon.baseUrl, "POST", "/alerts/ack", { taskId: "t-1" });
+		const ackRes = await authed("POST", "/alerts/ack", { taskId: "t-1" });
 		expect(ackRes.status).toBe(200);
 
 		// Project transition/delete & Area delete
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "POST", "/projects/proj-alpha/transition", {
+				await authed("POST", "/projects/proj-alpha/transition", {
 					targetStatus: "OnHold",
 				})
 			).status,
 		).toBe(200);
 		expect(
 			(
-				await reqJson(daemon.baseUrl, "DELETE", "/projects/proj-alpha", {
+				await authed("DELETE", "/projects/proj-alpha", {
 					childDisposition: "detach",
 				})
 			).status,
 		).toBe(200);
-		expect((await reqJson(daemon.baseUrl, "DELETE", "/areas/area-work")).status).toBe(200);
+		expect((await authed("DELETE", "/areas/area-work")).status).toBe(200);
 
 		// Export JSONL
 		const exportPath = path.join(dir, "http-export.jsonl");
-		const exportRes = await reqJson(daemon.baseUrl, "POST", "/export", { targetPath: exportPath });
+		const exportRes = await authed("POST", "/export", { targetPath: exportPath });
 		expect(exportRes.status).toBe(200);
 		expect(fs.existsSync(exportPath)).toBe(true);
 
@@ -379,5 +433,159 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		runningDaemons.pop();
 		expect(fs.existsSync(getDaemonLockPath(dir))).toBe(false);
 		expect(fs.existsSync(getDaemonPortPath(dir))).toBe(false);
+	});
+
+	it("blocks DNS rebinding (Host), cross-site Origins, unauthenticated requests, and non-JSON CSRF Content-Types", async () => {
+		const dir = makeTempDir();
+		const daemon = await startDaemon({
+			dataDir: dir,
+			port: 0,
+			alertTickIntervalMs: 60_000,
+			env: { GTD_TZ: "UTC" },
+			runInitialTick: false,
+		});
+		runningDaemons.push(daemon);
+
+		// 1. Auth token required (401) + X-Gtd-Token supported
+		const unauthHealth = await fetch(`${daemon.baseUrl}/health`);
+		expect(unauthHealth.status).toBe(401);
+		expect(unauthHealth.headers.get("www-authenticate")).toContain("Bearer");
+
+		const unauthShutdown = await fetch(`${daemon.baseUrl}/shutdown`, { method: "POST" });
+		expect(unauthShutdown.status).toBe(401);
+
+		const badToken = await fetch(`${daemon.baseUrl}/health`, {
+			headers: { Authorization: "Bearer wrong-token" },
+		});
+		expect(badToken.status).toBe(401);
+
+		const customHeaderToken = await fetch(`${daemon.baseUrl}/health`, {
+			headers: { "X-Gtd-Token": daemon.authToken },
+		});
+		expect(customHeaderToken.status).toBe(200);
+
+		// 2. Host header allowlist (DNS rebinding defense -> 403 INVALID_HOST)
+		const rebindRes = await sendRawHttpRequest({
+			port: daemon.port,
+			method: "GET",
+			path: "/health",
+			headers: {
+				Host: `evil.com:${daemon.port}`,
+				Authorization: `Bearer ${daemon.authToken}`,
+			},
+		});
+		expect(rebindRes.status).toBe(403);
+		expect(JSON.parse(rebindRes.body).error.code).toBe("INVALID_HOST");
+
+		const localhostHostRes = await sendRawHttpRequest({
+			port: daemon.port,
+			method: "GET",
+			path: "/health",
+			headers: {
+				Host: `localhost:${daemon.port}`,
+				Authorization: `Bearer ${daemon.authToken}`,
+			},
+		});
+		expect(localhostHostRes.status).toBe(200);
+
+		// 3. Origin & Sec-Fetch-Site checks (403)
+		const evilOrigin = await sendRawHttpRequest({
+			port: daemon.port,
+			method: "GET",
+			path: "/health",
+			headers: {
+				Host: `127.0.0.1:${daemon.port}`,
+				Origin: "https://evil.example",
+				Authorization: `Bearer ${daemon.authToken}`,
+			},
+		});
+		expect(evilOrigin.status).toBe(403);
+		expect(JSON.parse(evilOrigin.body).error.code).toBe("ORIGIN_NOT_ALLOWED");
+
+		const nullOrigin = await sendRawHttpRequest({
+			port: daemon.port,
+			method: "GET",
+			path: "/health",
+			headers: {
+				Host: `127.0.0.1:${daemon.port}`,
+				Origin: "null",
+				Authorization: `Bearer ${daemon.authToken}`,
+			},
+		});
+		expect(nullOrigin.status).toBe(403);
+
+		const crossSiteNoOrigin = await sendRawHttpRequest({
+			port: daemon.port,
+			method: "POST",
+			path: "/shutdown",
+			headers: {
+				Host: `127.0.0.1:${daemon.port}`,
+				"Sec-Fetch-Site": "cross-site",
+				Authorization: `Bearer ${daemon.authToken}`,
+			},
+		});
+		expect(crossSiteNoOrigin.status).toBe(403);
+		expect(JSON.parse(crossSiteNoOrigin.body).error.code).toBe("CROSS_SITE_REQUEST_FORBIDDEN");
+
+		// 4. Non-JSON Content-Type CSRF vectors blocked (415)
+		const textPlainCsrf = await fetch(`${daemon.baseUrl}/tasks`, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${daemon.authToken}`,
+				"Content-Type": "text/plain",
+			},
+			body: JSON.stringify({ title: "CSRF" }),
+		});
+		expect(textPlainCsrf.status).toBe(415);
+
+		const textPlainShutdown = await fetch(`${daemon.baseUrl}/shutdown`, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${daemon.authToken}`,
+				"Content-Type": "text/plain",
+			},
+			body: "",
+		});
+		expect(textPlainShutdown.status).toBe(415);
+
+		const missingCtWithBody = await sendRawHttpRequest({
+			port: daemon.port,
+			method: "POST",
+			path: "/tasks",
+			headers: {
+				Host: `127.0.0.1:${daemon.port}`,
+				Authorization: `Bearer ${daemon.authToken}`,
+			},
+			body: JSON.stringify({ title: "Missing CT" }),
+		});
+		expect(missingCtWithBody.status).toBe(415);
+
+		// 5. Allowed loopback Origin OPTIONS preflight (204) & CORS response headers
+		const preflight = await sendRawHttpRequest({
+			port: daemon.port,
+			method: "OPTIONS",
+			path: "/tasks",
+			headers: {
+				Host: `127.0.0.1:${daemon.port}`,
+				Origin: "http://localhost:5173",
+			},
+		});
+		expect(preflight.status).toBe(204);
+		expect(preflight.headers["access-control-allow-origin"]).toBe("http://localhost:5173");
+		expect(preflight.headers["vary"]).toBe("Origin");
+
+		const corsAuthed = await sendRawHttpRequest({
+			port: daemon.port,
+			method: "GET",
+			path: "/health",
+			headers: {
+				Host: `127.0.0.1:${daemon.port}`,
+				Origin: "http://localhost:5173",
+				"Sec-Fetch-Site": "cross-site",
+				Authorization: `Bearer ${daemon.authToken}`,
+			},
+		});
+		expect(corsAuthed.status).toBe(200);
+		expect(corsAuthed.headers["access-control-allow-origin"]).toBe("http://localhost:5173");
 	});
 });

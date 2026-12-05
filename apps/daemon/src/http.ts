@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import type { GtdAppService, TaskMutationOutcome } from "@gtd/app";
 import type { DomainError, DomainErrorCode, Result, UserSettings } from "@gtd/domain";
@@ -57,9 +58,90 @@ export interface DaemonHttpServerOptions {
 	readonly app: GtdAppService;
 	readonly alertEngine: AlertEngine;
 	readonly getHealthSnapshot: (port: number) => DaemonHealthSnapshot;
+	readonly authToken: string;
+	readonly allowedOrigins?: readonly string[] | undefined;
 	readonly maxBodyBytes?: number | undefined;
 	readonly onSettingsUpdated?: ((settings: UserSettings) => void) | undefined;
 	readonly onShutdown?: (() => void) | undefined;
+}
+
+const LOOPBACK_ORIGIN_RE = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i;
+const MUTATION_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
+
+function isAllowedHostHeader(hostHeader: string | undefined, boundPort: number): boolean {
+	if (hostHeader === undefined) {
+		return false;
+	}
+	const lower = hostHeader.trim().toLowerCase();
+	if (boundPort <= 0) {
+		return lower === "127.0.0.1" || lower === "localhost";
+	}
+	return lower === `127.0.0.1:${boundPort}` || lower === `localhost:${boundPort}`;
+}
+
+function isAllowedOrigin(origin: string, extraAllowedOrigins: ReadonlySet<string>): boolean {
+	if (LOOPBACK_ORIGIN_RE.test(origin)) {
+		return true;
+	}
+	return extraAllowedOrigins.has(origin);
+}
+
+function isJsonContentType(headerValue: string | undefined): boolean {
+	if (headerValue === undefined) {
+		return false;
+	}
+	const mediaType = headerValue.split(";")[0]?.trim().toLowerCase();
+	return mediaType === "application/json";
+}
+
+function extractRequestToken(req: http.IncomingMessage): string | null {
+	const authHeader = req.headers["authorization"];
+	if (typeof authHeader === "string") {
+		const trimmed = authHeader.trim();
+		if (trimmed.slice(0, 7).toLowerCase() === "bearer ") {
+			const bearer = trimmed.slice(7).trim();
+			if (bearer.length > 0) {
+				return bearer;
+			}
+		}
+	}
+	const customHeader = req.headers["x-gtd-token"];
+	if (typeof customHeader === "string") {
+		const trimmed = customHeader.trim();
+		if (trimmed.length > 0) {
+			return trimmed;
+		}
+	}
+	return null;
+}
+
+function constantTimeTokenMatch(provided: string | null, expected: string): boolean {
+	if (provided === null) {
+		return false;
+	}
+	const providedBuf = Buffer.from(provided, "utf8");
+	const expectedBuf = Buffer.from(expected, "utf8");
+	if (providedBuf.length !== expectedBuf.length) {
+		return false;
+	}
+	return crypto.timingSafeEqual(providedBuf, expectedBuf);
+}
+
+function assertMutationContentType(req: http.IncomingMessage, method: string): void {
+	if (!MUTATION_METHODS.has(method)) {
+		return;
+	}
+	const contentType = req.headers["content-type"];
+	if (contentType !== undefined) {
+		const raw = Array.isArray(contentType) ? contentType[0] : contentType;
+		if (!isJsonContentType(raw)) {
+			throw new HttpBoundaryError(
+				415,
+				"UNSUPPORTED_MEDIA_TYPE",
+				"Mutation requests must use Content-Type: application/json.",
+			);
+		}
+	}
 }
 
 interface HttpResult {
@@ -211,6 +293,18 @@ function readJsonBody(
 				reject(new HttpBoundaryError(400, "INVALID_JSON", "Request body cannot be empty."));
 				return;
 			}
+			const contentTypeHeader = req.headers["content-type"];
+			const rawContentType = Array.isArray(contentTypeHeader) ? contentTypeHeader[0] : contentTypeHeader;
+			if (!isJsonContentType(rawContentType)) {
+				reject(
+					new HttpBoundaryError(
+						415,
+						"UNSUPPORTED_MEDIA_TYPE",
+						"Request bodies must declare Content-Type: application/json.",
+					),
+				);
+				return;
+			}
 
 			let parsed: unknown;
 			try {
@@ -290,16 +384,114 @@ function mapErrorToHttpResult(error: unknown): HttpResult {
 
 export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.Server {
 	const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-	const { app, alertEngine, getHealthSnapshot, onSettingsUpdated, onShutdown } = options;
+	const { app, alertEngine, getHealthSnapshot, authToken, onSettingsUpdated, onShutdown } = options;
+	if (authToken.trim().length === 0) {
+		throw new DaemonError("INVALID_CONFIG", "Daemon HTTP server requires a non-empty authToken.");
+	}
+	const extraAllowedOrigins = new Set(options.allowedOrigins ?? []);
 
 	const server = http.createServer((req, res) => {
 		void handleRequest(req, res);
 	});
 
+	function buildCorsHeaders(origin: string | undefined): Record<string, string> {
+		if (origin === undefined) {
+			return {};
+		}
+		return {
+			"Access-Control-Allow-Origin": origin,
+			Vary: "Origin",
+		};
+	}
+
+	function validateRequestSecurity(
+		req: http.IncomingMessage,
+		boundPort: number,
+	): { readonly corsHeaders: Record<string, string>; readonly isPreflight: boolean } {
+		const rawHost = Array.isArray(req.headers["host"]) ? undefined : req.headers["host"];
+		if (!isAllowedHostHeader(rawHost, boundPort)) {
+			throw new HttpBoundaryError(
+				403,
+				"INVALID_HOST",
+				"Request Host header does not match loopback daemon binding.",
+			);
+		}
+
+		const rawOriginHeader = req.headers["origin"];
+		if (Array.isArray(rawOriginHeader)) {
+			throw new HttpBoundaryError(403, "ORIGIN_NOT_ALLOWED", "Multiple Origin headers are not allowed.");
+		}
+		const verifiedOrigin =
+			rawOriginHeader !== undefined
+				? (() => {
+						if (!isAllowedOrigin(rawOriginHeader, extraAllowedOrigins)) {
+							throw new HttpBoundaryError(
+								403,
+								"ORIGIN_NOT_ALLOWED",
+								`Origin "${rawOriginHeader}" is not allowed.`,
+							);
+						}
+						return rawOriginHeader;
+					})()
+				: undefined;
+
+		const corsHeaders = buildCorsHeaders(verifiedOrigin);
+		const fetchSite = req.headers["sec-fetch-site"];
+		if (fetchSite === "cross-site" && verifiedOrigin === undefined) {
+			throw new HttpBoundaryError(
+				403,
+				"CROSS_SITE_REQUEST_FORBIDDEN",
+				"Cross-site browser requests without an allowed loopback Origin are forbidden.",
+			);
+		}
+
+		const method = (req.method ?? "GET").toUpperCase();
+		if (method === "OPTIONS") {
+			if (verifiedOrigin === undefined) {
+				throw new HttpBoundaryError(
+					403,
+					"ORIGIN_NOT_ALLOWED",
+					"CORS preflight requires an allowed loopback Origin header.",
+				);
+			}
+			return { corsHeaders, isPreflight: true };
+		}
+
+		const token = extractRequestToken(req);
+		if (!constantTimeTokenMatch(token, authToken)) {
+			throw new HttpBoundaryError(
+				401,
+				"UNAUTHORIZED",
+				"Missing or invalid daemon auth token.",
+			);
+		}
+
+		assertMutationContentType(req, method);
+		return { corsHeaders, isPreflight: false };
+	}
+
 	async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
 		let shouldTriggerShutdown = false;
+		let corsHeaders: Record<string, string> = {};
 		try {
-			const result = await routeRequest(req);
+			const address = server.address();
+			const boundPort = typeof address === "object" && address !== null ? address.port : 0;
+			const security = validateRequestSecurity(req, boundPort);
+			corsHeaders = security.corsHeaders;
+
+			if (security.isPreflight) {
+				res.writeHead(204, {
+					...corsHeaders,
+					"Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+					"Access-Control-Allow-Headers": "Content-Type, Authorization, X-Gtd-Token",
+					"Access-Control-Max-Age": "600",
+					"Cache-Control": "no-store",
+				});
+				res.end();
+				return;
+			}
+
+			const result = await routeRequest(req, boundPort);
 			shouldTriggerShutdown =
 				onShutdown !== undefined &&
 				result.statusCode === 200 &&
@@ -309,6 +501,7 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 			res.writeHead(result.statusCode, {
 				"Content-Type": "application/json; charset=utf-8",
 				"Cache-Control": "no-store",
+				...corsHeaders,
 				...result.headers,
 			});
 			res.end(json, () => {
@@ -318,18 +511,21 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 			});
 		} catch (error) {
 			const mapped = mapErrorToHttpResult(error);
-			sendJson(res, mapped.statusCode, mapped.body, mapped.headers);
+			const authHeader =
+				mapped.statusCode === 401 ? { "WWW-Authenticate": 'Bearer realm="gtd-daemon"' } : undefined;
+			sendJson(res, mapped.statusCode, mapped.body, {
+				...corsHeaders,
+				...authHeader,
+				...mapped.headers,
+			});
 		}
 	}
 
-	async function routeRequest(req: http.IncomingMessage): Promise<HttpResult> {
+	async function routeRequest(req: http.IncomingMessage, boundPort: number): Promise<HttpResult> {
 		const method = (req.method ?? "GET").toUpperCase();
 		const url = new URL(req.url ?? "/", `http://${DAEMON_HOST}`);
 		const rawSegments = url.pathname.split("/").filter((s) => s.length > 0);
 		const segments = rawSegments.map(decodeSegment);
-
-		const address = server.address();
-		const boundPort = typeof address === "object" && address !== null ? address.port : 0;
 
 		if (segments.length === 1 && segments[0] === "health") {
 			if (method !== "GET") {
