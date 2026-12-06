@@ -49,7 +49,7 @@ import {
 import { DatePicker } from "../src/components/DatePicker.js";
 import { DateTimePicker } from "../src/components/DateTimePicker.js";
 import { DeadlineEditor } from "../src/components/DeadlineEditor.js";
-import { QuickCaptureModal } from "../src/components/QuickCaptureModal.js";
+import { resolveGlobalShortcut } from "../src/keyboard.js";
 import {
 	I18nProvider,
 	LANG_STORAGE_KEY,
@@ -288,8 +288,41 @@ describe("Fixed Areas & ensureFixedAreas", () => {
 	});
 });
 
-describe("Quick Capture hotkeys, defaults, & simplified metadata", () => {
-	it("defaults areaId to area-other and alertLevel to Silent, hides project/priority/tags/deferUntil/today/tz", async () => {
+describe("Quick Capture removal, shortcut guard, & inline creation defaults", () => {
+	it("removes c and Ctrl+K/Cmd+K shortcuts while keeping 1..6 and Escape", () => {
+		expect(
+			resolveGlobalShortcut(
+				{ key: "c", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null },
+				false,
+			),
+		).toBeNull();
+		expect(
+			resolveGlobalShortcut(
+				{ key: "k", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, target: null },
+				false,
+			),
+		).toBeNull();
+		expect(
+			resolveGlobalShortcut(
+				{ key: "k", ctrlKey: false, metaKey: true, altKey: false, shiftKey: false, target: null },
+				false,
+			),
+		).toBeNull();
+		expect(
+			resolveGlobalShortcut(
+				{ key: "Escape", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null },
+				true,
+			),
+		).toEqual({ kind: "close_modal" });
+		expect(
+			resolveGlobalShortcut(
+				{ key: "2", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null },
+				false,
+			),
+		).toEqual({ kind: "switch_tab", tab: "today" });
+	});
+
+	it("does not open QuickCaptureModal on c or Ctrl+K and defaults inline creation to area-other with hidden alert dot until dated", async () => {
 		const capturedPayloads: CaptureTaskPayload[] = [];
 		const inboxSearchSnapshot: DomainSnapshot = {
 			...createEmptySnapshot(TEST_SETTINGS),
@@ -320,57 +353,26 @@ describe("Quick Capture hotkeys, defaults, & simplified metadata", () => {
 		const searchInput = screen.getByLabelText(zh.inbox.searchLabel);
 		searchInput.focus();
 
-		// Pressing 'c' inside an input must NOT open Quick Capture
 		fireEvent.keyDown(searchInput, { key: "c" });
-		expect(screen.queryByTestId("quick-capture-modal")).not.toBeInTheDocument();
-
-		// Pressing Ctrl+K inside an input MUST open Quick Capture
 		fireEvent.keyDown(searchInput, { key: "k", ctrlKey: true });
-		const modal = await screen.findByTestId("quick-capture-modal");
-		expect(modal).toBeInTheDocument();
-
-		// Expand optional details: verify defaults and removed controls
-		fireEvent.click(within(modal).getByTestId("qc-toggle-details"));
-		expect((within(modal).getByLabelText(zh.quickCapture.alertLevel) as HTMLSelectElement).value).toBe("Silent");
-		expect((within(modal).getByTestId("qc-area-area-other") as HTMLInputElement).checked).toBe(true);
-		expect(within(modal).getByTestId("qc-area-area-life")).toBeInTheDocument();
-		expect(within(modal).getByTestId("qc-area-area-work")).toBeInTheDocument();
-		expect(within(modal).getByTestId("qc-area-area-study")).toBeInTheDocument();
-		expect(modal.querySelector('input[type="date"]')).toBeNull();
-		expect(within(modal).queryByLabelText(zh.quickCapture.project)).toBeNull();
-		expect(within(modal).queryByLabelText(zh.quickCapture.priority)).toBeNull();
-		expect(within(modal).queryByLabelText(zh.quickCapture.tags)).toBeNull();
-		expect(within(modal).queryByLabelText(zh.quickCapture.deferUntil)).toBeNull();
-		expect(within(modal).queryByTestId("qc-today-toggle")).toBeNull();
-
-		// Esc closes the modal
-		fireEvent.keyDown(window, { key: "Escape" });
-		expect(screen.queryByTestId("quick-capture-modal")).not.toBeInTheDocument();
-
-		// Pressing 'c' outside editable elements opens Quick Capture and submits title with default area-other
 		fireEvent.keyDown(document.body, { key: "c" });
-		const titleInput = await screen.findByTestId("quick-capture-title");
-		fireEvent.change(titleInput, { target: { value: "Buy printer paper" } });
-		fireEvent.submit(titleInput.closest("form")!);
+		fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+		expect(screen.queryByTestId("quick-capture-modal")).toBeNull();
+
+		expect((screen.getByTestId("inline-qc-area-area-other") as HTMLInputElement).checked).toBe(true);
+		expect(screen.queryByTestId("inline-qc-alert")).toBeNull();
+
+		fireEvent.change(screen.getByTestId("inline-qc-title"), { target: { value: "Buy printer paper" } });
+		fireEvent.submit(screen.getByTestId("inline-quick-create-form"));
 
 		await waitFor(() => {
 			expect(capturedPayloads).toHaveLength(1);
 		});
-		expect(capturedPayloads[0]).toEqual({ title: "Buy printer paper", areaId: "area-other" });
-		await waitFor(() => {
-			expect(screen.queryByTestId("quick-capture-modal")).not.toBeInTheDocument();
+		expect(capturedPayloads[0]).toEqual({
+			title: "Buy printer paper",
+			areaId: "area-other",
+			alertLevel: "Silent",
 		});
-	});
-
-	it("QuickCaptureModal standalone defaults alertLevel to Silent and areaId to area-other", () => {
-		render(
-			<I18nProvider initialLanguage="zh">
-				<QuickCaptureModal open={true} onClose={() => {}} onSubmit={async () => {}} />
-			</I18nProvider>,
-		);
-		fireEvent.click(screen.getByTestId("qc-toggle-details"));
-		expect((screen.getByLabelText(zh.quickCapture.alertLevel) as HTMLSelectElement).value).toBe("Silent");
-		expect((screen.getByTestId("qc-area-area-other") as HTMLInputElement).checked).toBe(true);
 	});
 });
 
@@ -477,9 +479,9 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		render(<App api={api} initialTab="inbox" pollAlertsMs={0} />);
 		await screen.findByTestId("inline-quick-create-form");
 
-		// 1) Inline quick-create defaults to area-other and Silent alert, hides warningLeadDays until deadline set
+		// 1) Inline quick-create defaults to area-other and hides popup dot & warningLeadDays until date/deadline set
 		expect((screen.getByTestId("inline-qc-area-area-other") as HTMLInputElement).checked).toBe(true);
-		expect((screen.getByTestId("inline-qc-alert") as HTMLSelectElement).value).toBe("Silent");
+		expect(screen.queryByTestId("inline-qc-alert")).toBeNull();
 		expect(screen.queryByTestId("inline-qc-lead")).toBeNull();
 		fireEvent.click(screen.getByTestId("inline-qc-area-area-life"));
 		fireEvent.change(screen.getByTestId("inline-qc-title"), { target: { value: "Buy groceries" } });
@@ -487,11 +489,11 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		await waitFor(() => expect(captureCalls).toHaveLength(1));
 		expect(captureCalls[0]).toEqual({ title: "Buy groceries", areaId: "area-life", alertLevel: "Silent" });
 
-		// 2) Switch to New Project mode (default Silent, conditional warningLeadDays)
+		// 2) Switch to New Project mode (hides popup dot & warningLeadDays until deadline set)
 		fireEvent.click(screen.getByTestId("new-task-mode-project"));
 		const projForm = await screen.findByTestId("create-project-form");
 		expect((within(projForm).getByTestId("proj-create-area-area-other") as HTMLInputElement).checked).toBe(true);
-		expect((within(projForm).getByTestId("proj-create-alert") as HTMLSelectElement).value).toBe("Silent");
+		expect(within(projForm).queryByTestId("proj-create-alert")).toBeNull();
 		expect(within(projForm).queryByTestId("proj-create-lead")).toBeNull();
 		fireEvent.change(within(projForm).getByLabelText(zh.projects.projectTitle), {
 			target: { value: "Launch V4" },
@@ -503,10 +505,12 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 			expect.objectContaining({ title: "Launch V4", areaId: "area-work", status: "Active", alertLevel: "Silent" }),
 		);
 
-		// 3) Switch to New Recurrence mode (hides mode selector -> StrictCalendar, supports Start Date / Date Type)
+		// 3) Switch to New Recurrence mode (always dated -> shows PopupAlertDotToggle defaulting OFF -> Nudge)
 		fireEvent.click(screen.getByTestId("new-task-mode-recurrence"));
 		const recForm = await screen.findByTestId("create-recurrence-form");
 		expect(within(recForm).queryByLabelText(zh.projects.mode)).toBeNull();
+		const recAlertBtn = within(recForm).getByTestId("rec-create-alert");
+		expect(recAlertBtn).toHaveAttribute("aria-checked", "false");
 		const anchorFieldSelect = within(recForm).getByLabelText(zh.projects.anchorField) as HTMLSelectElement;
 		expect([...anchorFieldSelect.options].map((o) => o.textContent)).toContain("开始日期");
 		fireEvent.change(within(recForm).getByLabelText(zh.projects.seriesTitle), {
@@ -524,7 +528,7 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 				mode: "StrictCalendar",
 				anchorField: "scheduled",
 				areaId: "area-other",
-				alertLevel: "Silent",
+				alertLevel: "Nudge",
 			}),
 		);
 	});
@@ -1194,15 +1198,14 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(within(editor).queryByLabelText(zh.taskEditor.scheduledLabel)).toBeNull();
 		expect(within(editor).queryByLabelText(zh.deadline.label)).toBeNull();
 
-		// Switch back to Active and edit title -> single updateTask (area & alertLevel inherited/disabled)
+		// Switch back to Active and edit title -> single updateTask (area & popup alert dot inherited/disabled)
 		fireEvent.change(statusSelect, { target: { value: "Active" } });
 		const workRadio = within(editor).getByTestId("te-area-area-work") as HTMLInputElement;
 		expect(workRadio.checked).toBe(true);
 		expect(workRadio.disabled).toBe(true);
-		const alertSelect = within(editor).getByLabelText(zh.taskEditor.alertLevelLabel, {
-			exact: false,
-		}) as HTMLSelectElement;
-		expect(alertSelect.disabled).toBe(true);
+		const alertSwitch = within(editor).getByTestId("task-editor-alert") as HTMLButtonElement;
+		expect(alertSwitch.disabled).toBe(true);
+		expect(alertSwitch).toHaveAttribute("aria-checked", "false");
 		expect(editor).toHaveTextContent(zh.taskEditor.derivedFromProject("Alpha Project"));
 
 		fireEvent.change(within(editor).getByLabelText(zh.taskEditor.titleLabel), {
@@ -1434,13 +1437,22 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(screen.queryByTestId("review-blocked-someday-section")).toBeNull();
 		expect(screen.queryByTestId("review-aging-inprogress-section")).toBeNull();
 
-		fireEvent.click(within(waitingCard).getByText("Vendor callback"));
+		// First click expands waiting project's inline child list; clicking child opens TaskEditor
+		expect(within(waitingCard).queryByTestId("review-project-children-proj-act")).toBeNull();
+		fireEvent.click(waitingCard);
+		const waitingChildren = within(waitingCard).getByTestId("review-project-children-proj-act");
+		fireEvent.click(within(waitingChildren).getByText("Vendor callback"));
 		expect(await screen.findByTestId("task-editor-modal")).toBeInTheDocument();
 		expect(screen.queryByTestId("project-editor-modal")).toBeNull();
 		fireEvent.keyDown(window, { key: "Escape" });
 
-		// Clicking Stalled (Completed) project opens ProjectEditor in read-only mode until Status switched to Active & saved
-		fireEvent.click(screen.getByTestId("stalled-project-proj-closed"));
+		// Two-click on Stalled (Completed) project: 1st click expands children, 2nd click opens ProjectEditor in read-only mode
+		const stalledClosedCard = screen.getByTestId("stalled-project-proj-closed");
+		fireEvent.click(stalledClosedCard);
+		expect(screen.queryByTestId("project-editor-modal")).toBeNull();
+		expect(within(stalledClosedCard).getByTestId("review-project-children-proj-closed")).toBeInTheDocument();
+		expect(within(stalledClosedCard).getByTestId("review-project-edit-hint-proj-closed")).toBeInTheDocument();
+		fireEvent.click(stalledClosedCard);
 		const closedModal = await screen.findByTestId("project-editor-modal");
 		expect(within(closedModal).getByTestId("project-editor-entity-badge")).toHaveTextContent("项目");
 		expect(within(closedModal).getByTestId("project-editor-readonly-notice")).toBeInTheDocument();
@@ -2101,8 +2113,12 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		});
 		expect(commitCalls[2]).toEqual({ id: "in-task", expectedVersion: 7 });
 
-		// Clicking inactive project opens ProjectEditor
-		fireEvent.click(within(inactiveExpanded).getByTestId("inactive-pool-project-in-proj"));
+		// Two-click on inactive project: 1st click expands, 2nd click opens ProjectEditor
+		const inactiveProjCard = within(inactiveExpanded).getByTestId("inactive-pool-project-in-proj");
+		fireEvent.click(inactiveProjCard);
+		expect(screen.queryByTestId("project-editor-modal")).toBeNull();
+		expect(within(inactiveProjCard).getByTestId("review-project-children-in-proj")).toBeInTheDocument();
+		fireEvent.click(inactiveProjCard);
 		expect(await screen.findByTestId("project-editor-modal")).toBeInTheDocument();
 		fireEvent.keyDown(window, { key: "Escape" });
 
@@ -2660,15 +2676,16 @@ describe("Round 6 Unification: Exceptions auto-hide, 5-item Paging, Transition G
 		expect([...inbStatus.options].map((o) => o.value)).toEqual(["Inbox", "Active", "Waiting", "Someday", "Dropped"]);
 		fireEvent.keyDown(window, { key: "Escape" });
 
-		// 2) Inbox New Recurrence binds to project -> disables & inherits area + alertLevel; Status=Inactive chains updateRecurrence
+		// 2) Inbox New Recurrence binds to project -> disables & inherits area + popup alert dot; Status=Inactive chains updateRecurrence
 		fireEvent.click(screen.getByTestId("new-task-mode-recurrence"));
 		const recForm = await screen.findByTestId("create-recurrence-form");
 		fireEvent.change(within(recForm).getByTestId("rec-create-title"), { target: { value: "Paused Project Routine" } });
 		fireEvent.change(within(recForm).getByTestId("rec-create-project"), { target: { value: "p-inherit" } });
 		expect((within(recForm).getByTestId("rec-create-area-area-work") as HTMLInputElement).checked).toBe(true);
 		expect((within(recForm).getByTestId("rec-create-area-area-work") as HTMLInputElement).disabled).toBe(true);
-		expect((within(recForm).getByTestId("rec-create-alert") as HTMLSelectElement).value).toBe("Nudge");
-		expect((within(recForm).getByTestId("rec-create-alert") as HTMLSelectElement).disabled).toBe(true);
+		const recCreateAlert = within(recForm).getByTestId("rec-create-alert") as HTMLButtonElement;
+		expect(recCreateAlert).toHaveAttribute("aria-checked", "false");
+		expect(recCreateAlert.disabled).toBe(true);
 		fireEvent.change(within(recForm).getByTestId("rec-create-active"), { target: { value: "false" } });
 		fireEvent.submit(recForm);
 
@@ -2695,8 +2712,9 @@ describe("Round 6 Unification: Exceptions auto-hide, 5-item Paging, Transition G
 		fireEvent.change(within(reModal).getByTestId("recurrence-editor-project"), { target: { value: "p-inherit" } });
 		expect((within(reModal).getByTestId("re-area-area-work") as HTMLInputElement).checked).toBe(true);
 		expect((within(reModal).getByTestId("re-area-area-work") as HTMLInputElement).disabled).toBe(true);
-		expect((within(reModal).getByTestId("recurrence-editor-alert") as HTMLSelectElement).value).toBe("Nudge");
-		expect((within(reModal).getByTestId("recurrence-editor-alert") as HTMLSelectElement).disabled).toBe(true);
+		const reAlert = within(reModal).getByTestId("recurrence-editor-alert") as HTMLButtonElement;
+		expect(reAlert).toHaveAttribute("aria-checked", "false");
+		expect(reAlert.disabled).toBe(true);
 		fireEvent.keyDown(window, { key: "Escape" });
 
 		// Open rule already bound to closed parent in Browse Closed tab -> closedProjectHint & active=true disabled
@@ -2704,8 +2722,9 @@ describe("Round 6 Unification: Exceptions auto-hide, 5-item Paging, Transition G
 		fireEvent.click(await screen.findByTestId("closed-rule-rec-closed-bound"));
 		const reClosedModal = await screen.findByTestId("recurrence-editor-modal");
 		expect((within(reClosedModal).getByTestId("re-area-area-study") as HTMLInputElement).disabled).toBe(true);
-		expect((within(reClosedModal).getByTestId("recurrence-editor-alert") as HTMLSelectElement).value).toBe("Critical");
-		expect((within(reClosedModal).getByTestId("recurrence-editor-alert") as HTMLSelectElement).disabled).toBe(true);
+		const reClosedAlert = within(reClosedModal).getByTestId("recurrence-editor-alert") as HTMLButtonElement;
+		expect(reClosedAlert).toHaveAttribute("aria-checked", "true");
+		expect(reClosedAlert.disabled).toBe(true);
 		expect(within(reClosedModal).getByTestId("recurrence-editor-closed-project-hint")).toBeInTheDocument();
 		const activeOpt = within(reClosedModal)
 			.getByTestId("recurrence-editor-active")
@@ -2752,5 +2771,348 @@ describe("Round 6 Unification: Exceptions auto-hide, 5-item Paging, Transition G
 				childDisposition: "complete_remaining",
 			},
 		});
+	});
+});
+
+describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, and Browse Trash Project/Recurrence Restore", () => {
+	it("shows AlertColorBar only when dated and wires PopupAlertDotToggle across Create and Edit forms", async () => {
+		const captureCalls: CaptureTaskPayload[] = [];
+		const createProjCalls: Array<Record<string, unknown>> = [];
+		const updateTaskCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
+		const updateProjCalls: Array<{ id: string; payload: UpdateProjectPayload }> = [];
+
+		const undatedTask = makeTask({
+			id: tid("r7-undated"),
+			title: "Undated Standalone",
+			lifecycle: { status: "Active" },
+			alertLevel: "Critical",
+			version: 1,
+		});
+		const datedViewTask = makeTask({
+			id: tid("r7-view"),
+			title: "Dated View Task",
+			lifecycle: { status: "Active" },
+			scheduled: TEST_DATE,
+			alertLevel: "Nudge",
+			version: 1,
+		});
+		const datedPopupTask = makeTask({
+			id: tid("r7-popup"),
+			title: "Dated Popup Task",
+			lifecycle: { status: "Active" },
+			hardDeadline: { kind: "date", date: TEST_DATE, tz: DEFAULT_BEIJING_TZ },
+			alertLevel: "Critical",
+			version: 2,
+		});
+		const popupProj = makeProject({
+			id: pid("r7-proj-popup"),
+			title: "Popup Project",
+			status: "Active",
+			hardDeadline: { kind: "date", date: TEST_DATE, tz: DEFAULT_BEIJING_TZ },
+			alertLevel: "Critical",
+			version: 1,
+		});
+		const boundDatedTask = makeTask({
+			id: tid("r7-bound"),
+			title: "Bound Dated Task",
+			projectId: popupProj.id,
+			lifecycle: { status: "Active" },
+			scheduled: TEST_DATE,
+			alertLevel: "Critical",
+			version: 1,
+		});
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				projects: [popupProj],
+				tasks: [undatedTask, datedViewTask, datedPopupTask, boundDatedTask],
+			}),
+			getTodayWindow: async () => ({
+				localDate: TEST_DATE,
+				activeAreaId: null,
+				items: [
+					{
+						task: datedViewTask,
+						availability: "Ready",
+						effectiveAreaId: aid("area-other"),
+						matchesActiveArea: true,
+						isAdvanceCommitment: false,
+					},
+					{
+						task: datedPopupTask,
+						availability: "Ready",
+						effectiveAreaId: aid("area-other"),
+						matchesActiveArea: true,
+						isAdvanceCommitment: false,
+					},
+				],
+				scheduledDueItems: [],
+				overdueTriageItems: [],
+				wipCount: 2,
+				wipCap: 5,
+				wipExceeded: false,
+			}),
+			captureTask: async (payload) => {
+				captureCalls.push(payload);
+				return { task: undatedTask };
+			},
+			createProject: async (payload) => {
+				createProjCalls.push(payload as unknown as Record<string, unknown>);
+				return { project: popupProj };
+			},
+			updateTask: async (id, payload) => {
+				updateTaskCalls.push({ id, payload });
+				return { status: "applied", task: { ...datedViewTask, id: tid(id), version: 9 }, changedTasks: [datedViewTask] };
+			},
+			updateProject: async (id, payload) => {
+				updateProjCalls.push({ id, payload });
+				return { project: { ...popupProj, id: pid(id), version: 2 } };
+			},
+		});
+
+		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
+
+		// Today rows render view color bar for dated Nudge task and popup color bar for dated Critical task
+		const viewRow = await screen.findByTestId("today-item-r7-view");
+		expect(within(viewRow).getByTestId("alert-color-bar-view")).toBeInTheDocument();
+		const popupRow = screen.getByTestId("today-item-r7-popup");
+		expect(within(popupRow).getByTestId("alert-color-bar-popup")).toBeInTheDocument();
+
+		// TaskEditor on standalone datedViewTask toggles PopupAlertDotToggle ON -> sends Critical
+		fireEvent.click(viewRow);
+		const te = await screen.findByTestId("task-editor-modal");
+		const teDot = within(te).getByTestId("task-editor-alert");
+		expect(teDot).toHaveAttribute("aria-checked", "false");
+		fireEvent.click(teDot);
+		expect(teDot).toHaveAttribute("aria-checked", "true");
+		fireEvent.submit(within(te).getByTestId("task-editor-form"));
+		await waitFor(() => expect(updateTaskCalls).toHaveLength(1));
+		expect(updateTaskCalls[0]?.payload.alertLevel).toBe("Critical");
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// Undated task in Browse -> Standalone Tasks has NO AlertColorBar & hides TaskEditor dot toggle (saves Silent)
+		fireEvent.keyDown(document.body, { key: "5" });
+		fireEvent.click(await screen.findByTestId("browse-subtab-tasks"));
+		const undatedCard = await screen.findByTestId("browse-task-r7-undated");
+		expect(within(undatedCard).queryByTestId("alert-color-bar-view")).toBeNull();
+		expect(within(undatedCard).queryByTestId("alert-color-bar-popup")).toBeNull();
+		fireEvent.click(undatedCard);
+		const teUndated = await screen.findByTestId("task-editor-modal");
+		expect(within(teUndated).queryByTestId("task-editor-alert")).toBeNull();
+		fireEvent.submit(within(teUndated).getByTestId("task-editor-form"));
+		await waitFor(() => expect(updateTaskCalls).toHaveLength(2));
+		expect(updateTaskCalls[1]?.payload.alertLevel).toBe("Silent");
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// Dated bound task shows disabled inherited dot in TaskEditor
+		fireEvent.click(screen.getByTestId("browse-subtab-projects"));
+		const projCard = await screen.findByTestId("project-card-r7-proj-popup");
+		expect(within(projCard).getByTestId("alert-color-bar-popup")).toBeInTheDocument();
+		fireEvent.click(projCard);
+		fireEvent.click(await screen.findByTestId("project-task-r7-bound"));
+		const teBound = await screen.findByTestId("task-editor-modal");
+		const boundDot = within(teBound).getByTestId("task-editor-alert") as HTMLButtonElement;
+		expect(boundDot.disabled).toBe(true);
+		expect(boundDot).toHaveAttribute("aria-checked", "true");
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// ProjectEditor toggles dot OFF -> saves Nudge; clearing deadline hides dot -> saves Silent
+		fireEvent.click(await screen.findByTestId("open-project-editor-r7-proj-popup"));
+		const pe = await screen.findByTestId("project-editor-modal");
+		const peDot = within(pe).getByTestId("project-editor-alert");
+		expect(peDot).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(peDot);
+		expect(peDot).toHaveAttribute("aria-checked", "false");
+		fireEvent.submit(within(pe).getByTestId("project-editor-form"));
+		await waitFor(() => expect(updateProjCalls).toHaveLength(1));
+		expect(updateProjCalls[0]?.payload.alertLevel).toBe("Nudge");
+		fireEvent.change(within(pe).getByLabelText(zh.deadline.label), { target: { value: "none" } });
+		expect(within(pe).queryByTestId("project-editor-alert")).toBeNull();
+		fireEvent.submit(within(pe).getByTestId("project-editor-form"));
+		await waitFor(() => expect(updateProjCalls).toHaveLength(2));
+		expect(updateProjCalls[1]?.payload.alertLevel).toBe("Silent");
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// Create tab: picking Start Date reveals inline-qc-alert; picking Deadline on Project reveals proj-create-alert
+		fireEvent.keyDown(document.body, { key: "1" });
+		const taskForm = await screen.findByTestId("inline-quick-create-form");
+		expect(within(taskForm).queryByTestId("inline-qc-alert")).toBeNull();
+		fireEvent.click(within(taskForm).getByRole("button", { name: zh.taskEditor.scheduledLabel }));
+		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.today }));
+		const inlineDot = await within(taskForm).findByTestId("inline-qc-alert");
+		expect(inlineDot).toHaveAttribute("aria-checked", "false");
+		fireEvent.click(inlineDot);
+		fireEvent.change(within(taskForm).getByTestId("inline-qc-title"), { target: { value: "Dated Popup Capture" } });
+		fireEvent.submit(taskForm);
+		await waitFor(() => expect(captureCalls).toHaveLength(1));
+		expect(captureCalls[0]?.alertLevel).toBe("Critical");
+
+		fireEvent.click(screen.getByTestId("new-task-mode-project"));
+		const projForm = await screen.findByTestId("create-project-form");
+		expect(within(projForm).queryByTestId("proj-create-alert")).toBeNull();
+		fireEvent.change(within(projForm).getByLabelText(zh.deadline.label), { target: { value: "date" } });
+		const projDot = await within(projForm).findByTestId("proj-create-alert");
+		expect(projDot).toHaveAttribute("aria-checked", "false");
+		fireEvent.click(within(projForm).getByRole("button", { name: zh.deadline.dateAria }));
+		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.today }));
+		fireEvent.change(within(projForm).getByLabelText(zh.projects.projectTitle), {
+			target: { value: "Dated Nudge Project" },
+		});
+		fireEvent.submit(projForm);
+		await waitFor(() => expect(createProjCalls).toHaveLength(1));
+		expect(createProjCalls[0]?.alertLevel).toBe("Nudge");
+	});
+
+	it("expands child tasks on 1st click in Review across active/stalled projects and opens ProjectEditor on 2nd click", async () => {
+		const activeProj = makeProject({
+			id: pid("r7-ap"),
+			title: "Active Expand Project",
+			status: "Active",
+			hardDeadline: { kind: "date", date: TEST_DATE, tz: DEFAULT_BEIJING_TZ },
+			alertLevel: "Critical",
+			version: 1,
+		});
+		const stalledProj = makeProject({
+			id: pid("r7-stalled"),
+			title: "Stalled Expand Project",
+			status: "Active",
+			alertLevel: "Silent",
+			version: 1,
+		});
+		const activeChild = makeTask({
+			id: tid("r7-ap-child"),
+			title: "Active Project Child Task",
+			projectId: activeProj.id,
+			lifecycle: { status: "Active" },
+			scheduled: TEST_DATE,
+			alertLevel: "Critical",
+		});
+		const doneChild = makeTask({
+			id: tid("r7-stalled-child"),
+			title: "Stalled Historical Child",
+			projectId: stalledProj.id,
+			lifecycle: { status: "Done", completedAt: TEST_NOW_UTC },
+		});
+
+		const review: ReviewWindow = {
+			localDate: TEST_DATE,
+			stalledProjects: [stalledProj],
+			waitingOnlyProjects: [],
+			dependencyBrokenTasks: [],
+			blockedBySomedayTasks: [],
+			agingInProgressTasks: [],
+			agingWaitingTasks: [],
+			dueSomedayTasks: [],
+			unresolvedConflicts: [],
+			inboxCount: 0,
+			activePoolTasks: [],
+			activePoolProjects: [
+				{
+					project: activeProj,
+					latestActivityAt: TEST_NOW_UTC,
+					ageDays: 1,
+					thresholdDays: 7,
+					isAging: false,
+				},
+			],
+			waitingPoolTasks: [],
+			inactivePoolTasks: [],
+			inactivePoolProjects: [],
+			inactivePoolRecurrences: [],
+		};
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				projects: [activeProj, stalledProj],
+				tasks: [activeChild, doneChild],
+			}),
+			getReviewWindow: async () => review,
+		});
+
+		render(<App api={api} initialTab="review" pollAlertsMs={0} />);
+
+		// Active pool project: 1st click expands children + shows edit hint, child click opens TaskEditor, 2nd header click opens ProjectEditor
+		const apCard = await screen.findByTestId("active-pool-project-r7-ap");
+		expect(within(apCard).getByTestId("alert-color-bar-popup")).toBeInTheDocument();
+		expect(within(apCard).queryByTestId("review-project-children-r7-ap")).toBeNull();
+
+		fireEvent.click(apCard);
+		expect(screen.queryByTestId("project-editor-modal")).toBeNull();
+		const apDrawer = within(apCard).getByTestId("review-project-children-r7-ap");
+		expect(within(apCard).getByTestId("review-project-edit-hint-r7-ap")).toBeInTheDocument();
+		expect(within(apDrawer).getByTestId("review-project-child-r7-ap-child")).toHaveTextContent(
+			"Active Project Child Task",
+		);
+
+		fireEvent.click(within(apDrawer).getByText("Active Project Child Task"));
+		expect(await screen.findByTestId("task-editor-modal")).toBeInTheDocument();
+		expect(screen.queryByTestId("project-editor-modal")).toBeNull();
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		fireEvent.click(apCard);
+		expect(await screen.findByTestId("project-editor-modal")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// Clicking Stalled project collapses Active project drawer and opens Stalled children on 1st click
+		const stalledCard = screen.getByTestId("stalled-project-r7-stalled");
+		fireEvent.click(stalledCard);
+		expect(screen.queryByTestId("project-editor-modal")).toBeNull();
+		expect(screen.queryByTestId("review-project-children-r7-ap")).toBeNull();
+		expect(within(stalledCard).getByTestId("review-project-children-r7-stalled")).toHaveTextContent(
+			"Stalled Historical Child",
+		);
+	});
+
+	it("restores soft-deleted Projects and Recurrence Rules with one click in Browse Trash", async () => {
+		const restoreProjCalls: Array<{ id: string; expectedVersion: number | undefined }> = [];
+		const restoreRecCalls: Array<{ id: string; expectedVersion: number | undefined }> = [];
+
+		let deletedProj = makeProject({
+			id: pid("trash-p1"),
+			title: "Deleted Demo Project",
+			deletedAt: TEST_NOW_UTC,
+			version: 4,
+		});
+		let deletedRule = makeRecurrenceRule({
+			id: rid("trash-r1"),
+			title: "Deleted Demo Rule",
+			deletedAt: TEST_NOW_UTC,
+			version: 3,
+		});
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				projects: [deletedProj],
+				recurrenceRules: [deletedRule],
+			}),
+			restoreProject: async (id, expectedVersion) => {
+				restoreProjCalls.push({ id, expectedVersion });
+				deletedProj = { ...deletedProj, deletedAt: null, version: deletedProj.version + 1 };
+				return { project: deletedProj };
+			},
+			restoreRecurrence: async (id, expectedVersion) => {
+				restoreRecCalls.push({ id, expectedVersion });
+				deletedRule = { ...deletedRule, deletedAt: null, version: deletedRule.version + 1 };
+				return { rule: deletedRule };
+			},
+		});
+
+		render(<App api={api} initialTab="projects" pollAlertsMs={0} />);
+		fireEvent.click(await screen.findByTestId("browse-subtab-trash"));
+		const trashPanel = await screen.findByTestId("browse-trash-panel");
+
+		fireEvent.click(within(trashPanel).getByTestId("restore-project-trash-p1"));
+		await waitFor(() => expect(restoreProjCalls).toHaveLength(1));
+		expect(restoreProjCalls[0]).toEqual({ id: "trash-p1", expectedVersion: 4 });
+
+		fireEvent.click(within(trashPanel).getByTestId("restore-rule-trash-r1"));
+		await waitFor(() => expect(restoreRecCalls).toHaveLength(1));
+		expect(restoreRecCalls[0]).toEqual({ id: "trash-r1", expectedVersion: 3 });
 	});
 });

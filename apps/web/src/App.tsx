@@ -45,7 +45,6 @@ import { InboxView } from "./components/InboxView.js";
 import { LookaheadView } from "./components/LookaheadView.js";
 import { ProjectEditor } from "./components/ProjectEditor.js";
 import { ProjectsDagView } from "./components/ProjectsDagView.js";
-import { QuickCaptureModal } from "./components/QuickCaptureModal.js";
 import { RecurrenceEditor } from "./components/RecurrenceEditor.js";
 import { ReviewView } from "./components/ReviewView.js";
 import { SettingsView } from "./components/SettingsView.js";
@@ -86,12 +85,9 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 	const { lang, setLang, t } = useI18n();
 
 	const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
-	const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
 	const [selectedTaskId, setSelectedTaskId] = useState<TaskId | null>(null);
 	const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
 	const [selectedRecurrenceId, setSelectedRecurrenceId] = useState<RecurrenceRuleId | null>(null);
-	const quickCaptureOpenRef = useRef(quickCaptureOpen);
-	quickCaptureOpenRef.current = quickCaptureOpen;
 	const selectedTaskIdRef = useRef(selectedTaskId);
 	selectedTaskIdRef.current = selectedTaskId;
 	const selectedProjectIdRef = useRef(selectedProjectId);
@@ -208,7 +204,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 	useLayoutEffect(() => {
 		const onKeyDown = (e: KeyboardEvent): void => {
 			const hasModal =
-				quickCaptureOpenRef.current ||
 				selectedTaskIdRef.current !== null ||
 				selectedProjectIdRef.current !== null ||
 				selectedRecurrenceIdRef.current !== null;
@@ -228,13 +223,8 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 			}
 			e.preventDefault();
 			switch (action.kind) {
-				case "open_quick_capture":
-					setQuickCaptureOpen(true);
-					break;
 				case "close_modal":
-					if (quickCaptureOpenRef.current) {
-						setQuickCaptureOpen(false);
-					} else if (selectedTaskIdRef.current !== null) {
+					if (selectedTaskIdRef.current !== null) {
 						setSelectedTaskId(null);
 					} else if (selectedProjectIdRef.current !== null) {
 						setSelectedProjectId(null);
@@ -759,6 +749,16 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 								() => undefined,
 							)
 						}
+						onRestoreProject={(projectId: ProjectId, expectedVersion?: number) =>
+							runMutation(() => api.restoreProject(projectId, expectedVersion)).then(
+								() => undefined,
+							)
+						}
+						onRestoreRecurrence={(ruleId: RecurrenceRuleId, expectedVersion?: number) =>
+							runMutation(() => api.restoreRecurrence(ruleId, expectedVersion)).then(
+								() => undefined,
+							)
+						}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
@@ -777,16 +777,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 					</div>
 				)}
 			</main>
-
-			<QuickCaptureModal
-				open={quickCaptureOpen}
-				todayDate={clock.localDate}
-				defaultAlertLevel={snapshot?.settings.defaultAlertLevel ?? "Silent"}
-				onClose={() => setQuickCaptureOpen(false)}
-				onSubmit={(payload: CaptureTaskPayload) =>
-					runMutation(() => api.captureTask(payload)).then(() => undefined)
-				}
-			/>
 
 			<TaskEditor
 				task={selectedTask}

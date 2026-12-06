@@ -11,13 +11,13 @@ import type {
 import type { TransitionTaskPayload } from "../api.js";
 import { DEFAULT_BEIJING_TZ } from "../areas.js";
 import {
-	formatAlertLevelLabel,
 	formatDeadline,
 	formatLocalDate,
 	formatProjectBuffer,
 	formatUtcLocalized,
 	useI18n,
 } from "../i18n.js";
+import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
 
@@ -100,6 +100,10 @@ export function LookaheadView({
 								<div className="task-row">
 									<div className="task-title-block">
 										<div className="task-title-line">
+											<AlertColorBar
+												alertLevel={proj?.alertLevel ?? "Silent"}
+												hasDate={proj !== undefined ? projectHasDate(proj) : true}
+											/>
 											<span className="task-title">{proj?.title ?? buffer.projectId}</span>
 											{buffer.isOverdue ? (
 												<span className="badge badge-danger">{t.lookahead.overdue}</span>
@@ -162,15 +166,16 @@ export function LookaheadView({
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
+										<AlertColorBar
+											alertLevel={item.task.alertLevel}
+											hasDate={taskHasDate(item.task)}
+										/>
 										<span className="task-title">{item.task.title}</span>
 										{item.isActiveNow ? (
 											<span className="badge badge-warn">{t.lookahead.warningActive}</span>
 										) : (
 											<span className="badge badge-neutral">{t.lookahead.upcomingLead}</span>
 										)}
-										<span className={`badge badge-alert-${item.task.alertLevel.toLowerCase()}`}>
-											{formatAlertLevelLabel(item.task.alertLevel, lang)}
-										</span>
 									</div>
 									<div className="task-meta-line">
 										<span>
@@ -215,11 +220,12 @@ export function LookaheadView({
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
+										<AlertColorBar
+											alertLevel={item.task.alertLevel}
+											hasDate={taskHasDate(item.task)}
+										/>
 										<span className="task-title">{item.task.title}</span>
 										{item.isOverdue ? <span className="badge badge-danger">{t.lookahead.overdue}</span> : null}
-										<span className={`badge badge-alert-${item.task.alertLevel.toLowerCase()}`}>
-											{formatAlertLevelLabel(item.task.alertLevel, lang)}
-										</span>
 									</div>
 									<div className="task-meta-line">
 										<span>
@@ -264,6 +270,10 @@ export function LookaheadView({
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
+										<AlertColorBar
+											alertLevel={item.task.alertLevel}
+											hasDate={taskHasDate(item.task)}
+										/>
 										<span className="task-title">{item.task.title}</span>
 										{item.isPastDue ? <span className="badge badge-warn">{t.today.pastScheduled}</span> : null}
 										<span className="badge badge-neutral">{t.taskStatus[item.task.lifecycle.status]}</span>
@@ -317,6 +327,10 @@ export function LookaheadView({
 							<div className="task-row">
 								<div className="task-title-block">
 									<div className="task-title-line">
+										<AlertColorBar
+											alertLevel={item.task.alertLevel}
+											hasDate={taskHasDate(item.task)}
+										/>
 										<span className="task-title">{item.task.title}</span>
 										{item.isDueNow ? <span className="badge badge-warn">{t.lookahead.followUpDue}</span> : null}
 									</div>

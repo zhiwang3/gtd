@@ -19,15 +19,17 @@ import type {
 	UpdateProjectPayload,
 } from "../api.js";
 import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ } from "../areas.js";
-import { formatAlertLevelLabel, useI18n } from "../i18n.js";
+import { useI18n } from "../i18n.js";
 import {
 	deadlineToDraft,
 	parseDeadlineDraft,
 	parseOptionalPositiveIntField,
 	type DeadlineDraft,
 } from "../validation.js";
+import { AlertColorBar, projectHasDate } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
+import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 import type { MutationOptions } from "./TaskEditor.js";
 
 const ALLOWED_PROJECT_TRANSITIONS: Readonly<Record<ProjectStatus, readonly ProjectStatus[]>> = {
@@ -102,7 +104,7 @@ export function ProjectEditor({
 	const [notes, setNotes] = useState("");
 	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
 	const [selectedStatus, setSelectedStatus] = useState<ProjectStatus>("Active");
-	const [alertLevel, setAlertLevel] = useState<AlertLevel>("Silent");
+	const [popupAlert, setPopupAlert] = useState(false);
 	const [deadline, setDeadline] = useState<DeadlineDraft>(() =>
 		deadlineToDraft(null, DEFAULT_BEIJING_TZ),
 	);
@@ -133,7 +135,7 @@ export function ProjectEditor({
 		setNotes(project.notes);
 		setAreaId(project.areaId ?? DEFAULT_AREA_ID);
 		setSelectedStatus(project.status);
-		setAlertLevel(project.alertLevel);
+		setPopupAlert(project.alertLevel === "Critical");
 		setDeadline(deadlineToDraft(project.hardDeadline, DEFAULT_BEIJING_TZ));
 		setWarningLeadDays(project.warningLeadDays !== null ? String(project.warningLeadDays) : "");
 		setChildDisp("complete_remaining");
@@ -223,11 +225,13 @@ export function ProjectEditor({
 			parsedLead = leadRes.value;
 		}
 
+		const nextAlertLevel: AlertLevel =
+			deadline.kind !== "none" ? (popupAlert ? "Critical" : "Nudge") : "Silent";
 		const statusChanged = selectedStatus !== project.status;
 		const titleChanged = trimmedTitle !== project.title;
 		const notesChanged = notes !== project.notes;
 		const areaChanged = areaId !== (project.areaId ?? DEFAULT_AREA_ID);
-		const alertChanged = alertLevel !== project.alertLevel;
+		const alertChanged = nextAlertLevel !== project.alertLevel;
 		const deadlineChanged = !deadlinesEqual(dlRes.value, project.hardDeadline);
 		const leadChanged = parsedLead !== project.warningLeadDays;
 		const hasFieldChanges =
@@ -264,7 +268,7 @@ export function ProjectEditor({
 					title: trimmedTitle,
 					notes,
 					areaId,
-					alertLevel,
+					alertLevel: nextAlertLevel,
 					hardDeadline: dlRes.value,
 					warningLeadDays: parsedLead,
 				});
@@ -345,12 +349,21 @@ export function ProjectEditor({
 
 				<div className="task-summary-box">
 					<div className="task-title-line">
+						<AlertColorBar alertLevel={project.alertLevel} hasDate={projectHasDate(project)} />
 						<span className={`badge badge-proj-${project.status.toLowerCase()}`}>
 							{t.projectEditor.statusLabel}: {t.projectStatus[project.status]}
 						</span>
-						<span className={`badge badge-alert-${project.alertLevel.toLowerCase()}`}>
-							{formatAlertLevelLabel(project.alertLevel, lang)}
-						</span>
+						{projectHasDate(project) ? (
+							<span
+								className={`badge ${
+									project.alertLevel === "Critical" ? "badge-alert-critical" : "badge-alert-nudge"
+								}`}
+							>
+								{project.alertLevel === "Critical"
+									? t.alerts.popupAlertLabel
+									: t.alerts.viewAlertLabel}
+							</span>
+						) : null}
 					</div>
 				</div>
 
@@ -402,7 +415,7 @@ export function ProjectEditor({
 						/>
 					</div>
 
-					<div>
+					<div className="span-2">
 						<label htmlFor="pe-status" className="field-label">
 							{t.projectEditor.statusFieldLabel}
 						</label>
@@ -431,23 +444,6 @@ export function ProjectEditor({
 						</select>
 					</div>
 
-					<div>
-						<label htmlFor="pe-alert" className="field-label">
-							{t.projectEditor.alertLevelLabel}
-						</label>
-						<select
-							id="pe-alert"
-							data-testid="project-editor-alert"
-							disabled={isFormReadOnly || busy}
-							value={alertLevel}
-							onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
-						>
-							<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-							<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-							<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
-						</select>
-					</div>
-
 					<div className="span-2">
 						<span className="field-label">{t.projectEditor.areaLabel}</span>
 						<AreaRadioGroup
@@ -462,7 +458,7 @@ export function ProjectEditor({
 						/>
 					</div>
 
-					<div className={showWarningLeadField ? "" : "span-2"}>
+					<div className="span-2">
 						<DeadlineEditor
 							idPrefix="pe-dl"
 							value={deadline}
@@ -473,20 +469,31 @@ export function ProjectEditor({
 					</div>
 
 					{showWarningLeadField ? (
-						<div>
-							<label htmlFor="pe-lead" className="field-label">
-								{t.projectEditor.warningLeadLabel}
-							</label>
-							<input
-								id="pe-lead"
-								data-testid="project-editor-lead"
-								type="number"
-								min={0}
-								disabled={isFormReadOnly || busy}
-								value={warningLeadDays}
-								onChange={(e) => setWarningLeadDays(e.target.value)}
-							/>
-						</div>
+						<>
+							<div>
+								<label htmlFor="pe-lead" className="field-label">
+									{t.projectEditor.warningLeadLabel}
+								</label>
+								<input
+									id="pe-lead"
+									data-testid="project-editor-lead"
+									type="number"
+									min={0}
+									disabled={isFormReadOnly || busy}
+									value={warningLeadDays}
+									onChange={(e) => setWarningLeadDays(e.target.value)}
+								/>
+							</div>
+							<div>
+								<PopupAlertDotToggle
+									id="pe-alert"
+									testId="project-editor-alert"
+									enabled={popupAlert}
+									disabled={isFormReadOnly || busy}
+									onChange={setPopupAlert}
+								/>
+							</div>
+						</>
 					) : null}
 
 					{showClosureDispositions ? (

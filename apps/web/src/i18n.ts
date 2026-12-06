@@ -173,6 +173,10 @@ export interface Translations {
 		readonly dismiss: string;
 		readonly ack: string;
 		readonly snooze15m: string;
+		readonly viewAlertLabel: string;
+		readonly popupAlertLabel: string;
+		readonly popupEnabled: string;
+		readonly popupDisabled: string;
 		readonly triggerKinds: Readonly<Record<AlertTriggerKind, string>>;
 	};
 	readonly priority: Readonly<Record<Priority, string>>;
@@ -519,6 +523,8 @@ export interface Translations {
 		readonly dropSeriesPrompt: string;
 		readonly activateBtn: string;
 		readonly dropBtn: string;
+		readonly clickAgainToEdit: string;
+		readonly projectNoChildren: string;
 	};
 	readonly projects: {
 		readonly browseTitle: string;
@@ -627,6 +633,9 @@ export interface Translations {
 		readonly recallSupersede: string;
 		readonly recallFailed: string;
 		readonly recallSuccessorHint: string;
+		readonly restoreBtn: string;
+		readonly restoreProjectFailed: string;
+		readonly restoreRuleFailed: string;
 	};
 	readonly settings: {
 		readonly areasHeading: string;
@@ -826,6 +835,10 @@ export const zh: Translations = {
 		dismiss: "忽略",
 		ack: "确认收到",
 		snooze15m: "延后 15 分钟",
+		viewAlertLabel: "视图提醒",
+		popupAlertLabel: "弹窗提醒",
+		popupEnabled: "已开启",
+		popupDisabled: "未开启",
 		triggerKinds: {
 			HardDeadline: "截止日期",
 			WarningLead: "提前预警",
@@ -840,9 +853,9 @@ export const zh: Translations = {
 		P3: "不急",
 	},
 	alertLevel: {
-		Silent: "仅视图显示",
-		Nudge: "常规提醒",
-		Critical: "重要弹窗",
+		Silent: "不提醒",
+		Nudge: "视图提醒",
+		Critical: "弹窗提醒",
 	},
 	taskStatus: {
 		Inbox: "收集箱",
@@ -1237,6 +1250,8 @@ export const zh: Translations = {
 		dropSeriesPrompt: "选择重复系列处理方式：",
 		activateBtn: "转为活跃",
 		dropBtn: "放弃",
+		clickAgainToEdit: "再次点击进入编辑",
+		projectNoChildren: "该项目下暂无任务",
 	},
 	projects: {
 		browseTitle: "浏览",
@@ -1331,7 +1346,7 @@ export const zh: Translations = {
 		newTaskAdding: "正在创建...",
 		newTaskTitleError: "请输入新任务标题。",
 		projectClosedNewTaskHint: "项目已结束（已完成或已放弃），需先点击上方项目卡片重新激活后才能新建或修改任务。",
-		trashSubtitle: "轻量级软删除回收站，可手动将已删除任务召回至新建。",
+		trashSubtitle: "轻量级软删除回收站，可一键恢复已删除项目与重复规则，或将任务召回至新建。",
 		trashEmpty: "回收站暂无已删除项目。",
 		trashTasksCount: (count) => `已删除任务 ${count}`,
 		trashProjectsCount: (count) => `已删除项目 ${count}`,
@@ -1345,6 +1360,9 @@ export const zh: Translations = {
 		recallSupersede: "召回并替代当前后续任务",
 		recallFailed: "召回任务失败。",
 		recallSuccessorHint: "该重复系列已有未完成的后续任务，可点击「召回并替代当前后续任务」替换后召回。",
+		restoreBtn: "恢复",
+		restoreProjectFailed: "恢复项目失败。",
+		restoreRuleFailed: "恢复重复规则失败。",
 	},
 	settings: {
 		areasHeading: "领域（责任范围）",
@@ -1544,6 +1562,10 @@ export const en: Translations = {
 		dismiss: "Dismiss",
 		ack: "Ack",
 		snooze15m: "Snooze 15m",
+		viewAlertLabel: "View alert",
+		popupAlertLabel: "Popup alert",
+		popupEnabled: "On",
+		popupDisabled: "Off",
 		triggerKinds: {
 			HardDeadline: "Deadline",
 			WarningLead: "WarningLead",
@@ -1558,9 +1580,9 @@ export const en: Translations = {
 		P3: "Low",
 	},
 	alertLevel: {
-		Silent: "View only",
-		Nudge: "Nudge",
-		Critical: "Critical",
+		Silent: "No alert",
+		Nudge: "View alert",
+		Critical: "Popup alert",
 	},
 	taskStatus: {
 		Inbox: "Inbox",
@@ -1955,6 +1977,8 @@ export const en: Translations = {
 		dropSeriesPrompt: "Choose recurrence series action:",
 		activateBtn: "Set Active",
 		dropBtn: "Abandon",
+		clickAgainToEdit: "Click again to edit",
+		projectNoChildren: "No tasks in this project",
 	},
 	projects: {
 		browseTitle: "Browse",
@@ -2049,7 +2073,7 @@ export const en: Translations = {
 		newTaskAdding: "Adding...",
 		newTaskTitleError: "New task title cannot be empty.",
 		projectClosedNewTaskHint: "Project is closed (Completed or Abandoned). Reopen it above before adding or editing tasks.",
-		trashSubtitle: "Lightweight soft-delete Trash. Manually recall deleted tasks back to Create.",
+		trashSubtitle: "Lightweight soft-delete Trash. Restore projects and recurrence rules, or recall deleted tasks back to Create.",
 		trashEmpty: "Trash is empty.",
 		trashTasksCount: (count) => `Deleted tasks: ${count}`,
 		trashProjectsCount: (count) => `Deleted projects: ${count}`,
@@ -2063,6 +2087,9 @@ export const en: Translations = {
 		recallSupersede: "Recall & Supersede Successor",
 		recallFailed: "Failed to recall task.",
 		recallSuccessorHint: "An open successor exists for this recurrence series. Click 'Recall & Supersede Successor' to replace it and recall this task.",
+		restoreBtn: "Restore",
+		restoreProjectFailed: "Failed to restore project.",
+		restoreRuleFailed: "Failed to restore recurrence rule.",
 	},
 	settings: {
 		areasHeading: "Areas (Responsibility Domains)",

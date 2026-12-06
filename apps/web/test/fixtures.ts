@@ -202,6 +202,7 @@ export function createStubApi(overrides?: Partial<GtdApiClient>): GtdApiClient {
 		updateProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
 		transitionProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
 		softDeleteProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
+		restoreProject: async () => ({ project: makeProject({ id: pid("stub-p1"), title: "P" }) }),
 		createRecurrence: async () => {
 			throw new Error("not stubbed");
 		},
@@ -209,6 +210,9 @@ export function createStubApi(overrides?: Partial<GtdApiClient>): GtdApiClient {
 			throw new Error("not stubbed");
 		},
 		softDeleteRecurrence: async () => {
+			throw new Error("not stubbed");
+		},
+		restoreRecurrence: async () => {
 			throw new Error("not stubbed");
 		},
 		createArea: async () => {

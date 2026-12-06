@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -204,18 +204,23 @@ try {
 	const seededAreaIds = initialSnap.data.areas.filter((a) => a.deletedAt === null).map((a) => a.id).sort();
 	assert.deepEqual(seededAreaIds, ["area-life", "area-other", "area-study", "area-work"]);
 
-	// 1. Keyboard quick-capture 2 tasks ('c' and 'Ctrl+K') + Inbox isolation check
+	// 1. Verify QuickCapture hotkeys ('c' / 'Ctrl+K') are removed; create Live Alpha & Live Beta via Create ('1') + Inbox isolation check
 	await page.keyboard.press("c");
-	await page.waitForSelector('[data-testid="quick-capture-modal"]');
-	await page.keyboard.type("Live Alpha");
-	await page.keyboard.press("Enter");
-	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
-
+	assert.equal(await page.locator('[data-testid="quick-capture-modal"]').count(), 0);
 	await page.keyboard.press("Control+k");
-	await page.waitForSelector('[data-testid="quick-capture-modal"]');
-	await page.keyboard.type("Live Beta");
-	await page.keyboard.press("Enter");
-	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
+	assert.equal(await page.locator('[data-testid="quick-capture-modal"]').count(), 0);
+
+	await page.keyboard.press("1");
+	await page.waitForSelector('main[data-ready="inbox"]');
+	await page.waitForSelector('[data-testid="inline-quick-create-form"]');
+	assert.equal(await page.locator('[data-testid="inline-qc-alert"]').count(), 0);
+	await page.fill("#inline-qc-title", "Live Alpha");
+	await page.click('[data-testid="inline-qc-submit"]');
+	await page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Alpha" }).waitFor({ state: "visible" });
+
+	await page.fill("#inline-qc-title", "Live Beta");
+	await page.click('[data-testid="inline-qc-submit"]');
+	await page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Beta" }).waitFor({ state: "visible" });
 
 	// Create an Inbox task with today's scheduled & committed dates -> verify Inbox isolation in Today & Lookahead!
 	const isoProbeRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
@@ -328,20 +333,23 @@ try {
 	await taskEditor.waitFor({ state: "detached" });
 	await betaCard.waitFor({ state: "detached" });
 
-	// Capture Live Gamma via 'c', expand details -> pick area-work, set scheduled = todayLocal
-	await page.keyboard.press("c");
-	await page.waitForSelector('[data-testid="quick-capture-modal"]');
-	await page.keyboard.type("Live Gamma");
-	await page.click('[data-testid="qc-toggle-details"]');
-	assert.equal(await page.locator('#quick-capture-modal input[type="date"]').count(), 0);
-	assert.equal(await page.locator('[data-testid="qc-area-area-other"]').isChecked(), true);
-	await page.click('[data-testid="qc-area-area-work"]');
-	await pickCalendarDate(page, "#qc-scheduled", todayLocal);
-	await page.click('[data-testid="quick-capture-modal"] button[type="submit"]');
-	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
+	// Capture Live Gamma inline in Create ('1'): default area-other, pick area-work, set scheduled = todayLocal -> reveals PopupAlertDotToggle (Nudge view alert bar)
+	const inlineForm = page.locator('[data-testid="inline-quick-create-form"]');
+	assert.equal(await inlineForm.locator('input[type="date"]').count(), 0);
+	assert.equal(await inlineForm.locator('[data-testid="inline-qc-area-area-other"]').isChecked(), true);
+	assert.equal(await inlineForm.locator('[data-testid="inline-qc-alert"]').count(), 0);
+	await page.click('[data-testid="inline-qc-area-area-work"]');
+	await pickCalendarDate(page, "#inline-qc-scheduled", todayLocal);
+	const inlineDot = inlineForm.locator('[data-testid="inline-qc-alert"]');
+	await inlineDot.waitFor({ state: "visible" });
+	assert.equal(await inlineDot.getAttribute("aria-checked"), "false");
+	await page.fill("#inline-qc-title", "Live Gamma");
+	await page.click('[data-testid="inline-qc-submit"]');
 
-	// Toggle star on Live Gamma in Inbox, then 转为活跃
+	// Verify view alert color bar and toggle star on Live Gamma in Inbox, then 转为活跃
 	const gammaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Gamma" });
+	await gammaCard.waitFor({ state: "visible" });
+	await gammaCard.locator('[data-testid="alert-color-bar-view"]').waitFor({ state: "visible" });
 	const gammaStar = gammaCard.locator('[data-testid^="priority-star-"]');
 	assert.equal(await gammaStar.textContent(), "☆");
 	await gammaStar.click();
@@ -501,7 +509,8 @@ try {
 	await page.click('[data-testid="new-task-mode-recurrence"]');
 	await page.waitForSelector('[data-testid="create-recurrence-form"]');
 	assert.equal(await page.locator("#rec-mode").count(), 0);
-	assert.equal(await page.locator("#rec-alert").inputValue(), "Silent");
+	assert.equal(await page.locator('[data-testid="rec-create-alert"]').getAttribute("role"), "switch");
+	assert.equal(await page.locator('[data-testid="rec-create-alert"]').getAttribute("aria-checked"), "false");
 	assert.equal(await page.locator('#rec-anchor-field option[value="deferUntil"]').count(), 0);
 
 	await page.fill("#rec-title", "Daily Filter Check");
@@ -516,15 +525,17 @@ try {
 	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
 	await page.locator('text="周期任务已创建。"').waitFor({ state: "visible" });
 
-	// 6b) Create Projects in Create ('1') -> Project tab (verify alert selector + conditional warningLeadDays)
+	// 6b) Create Projects in Create ('1') -> Project tab (verify PopupAlertDotToggle hidden until deadline set + conditional warningLeadDays)
 	await page.click('[data-testid="new-task-mode-project"]');
 	await page.waitForSelector('[data-testid="create-project-form"]');
 	assert.equal(await page.locator("#proj-lead").count(), 0);
+	assert.equal(await page.locator('[data-testid="proj-create-alert"]').count(), 0);
 	await page.fill("#proj-title", "Buffer Launch");
 	await page.click('[data-testid="proj-create-area-area-work"]');
-	await page.selectOption("#proj-alert", "Nudge");
 	await page.selectOption("#proj-dl-kind", "date");
 	await page.locator("#proj-lead").waitFor({ state: "visible" });
+	await page.locator('[data-testid="proj-create-alert"]').waitFor({ state: "visible" });
+	assert.equal(await page.locator('[data-testid="proj-create-alert"]').getAttribute("aria-checked"), "false");
 	await page.fill("#proj-lead", "3");
 	await pickCalendarDate(page, "#proj-dl-date", deadlineDate);
 	await page.click('[data-testid="create-project-form"] button[type="submit"]');
@@ -798,10 +809,14 @@ try {
 	// Now only 5 tasks remain -> pagination bar disappears cleanly
 	assert.equal(await activeTasksPanel.locator('[data-testid="review-active-tasks-pagination"]').count(), 0);
 
-	// Waiting Pool: verify Waiting-Only Project moved here, and Reset Aging sends PATCH /tasks/:id { resetWaitingSince: true }
-	await page.locator('[data-testid="review-waiting-pool-section"] [data-testid^="waiting-project-"]', {
+	// Waiting Pool: verify Waiting-Only Project moved here, and first click expands its waiting child; Reset Aging sends PATCH /tasks/:id
+	const waitingProjCard = page.locator('[data-testid="review-waiting-pool-section"] [data-testid^="waiting-project-"]', {
 		hasText: "Waiting Only Review Project",
-	}).waitFor({ state: "visible" });
+	});
+	await waitingProjCard.waitFor({ state: "visible" });
+	assert.equal(await waitingProjCard.locator('[data-testid^="review-project-children-"]').count(), 0);
+	await waitingProjCard.click();
+	await waitingProjCard.locator('[data-testid^="review-project-children-"]', { hasText: "Waiting Only Child" }).waitFor({ state: "visible" });
 	const wpCard = page.locator('[data-testid="review-waiting-tasks-list"] [data-testid^="waiting-pool-task-"]', {
 		hasText: "Waiting Pool Standalone",
 	});
@@ -832,10 +847,14 @@ try {
 	await inactiveTaskCard.waitFor({ state: "visible" });
 	assert.equal(await inactiveTaskCard.locator('[data-testid^="aging-"]').count(), 0);
 
-	// Click inactive OnHold project -> opens ProjectEditor
-	await inactiveExpanded.locator('[data-testid^="inactive-pool-project-"]', {
+	// Two-click inactive OnHold project: 1st click expands children (no editor), 2nd click opens ProjectEditor
+	const inactiveProjCard = inactiveExpanded.locator('[data-testid^="inactive-pool-project-"]', {
 		hasText: "Inactive Held Project",
-	}).click();
+	});
+	await inactiveProjCard.click();
+	assert.equal(await projectEditor.count(), 0);
+	await inactiveProjCard.locator('[data-testid^="review-project-children-"]').waitFor({ state: "visible" });
+	await inactiveProjCard.click();
 	await projectEditor.waitFor({ state: "visible" });
 	await page.keyboard.press("Escape");
 	await projectEditor.waitFor({ state: "detached" });
@@ -843,15 +862,20 @@ try {
 	// Inactive Pool excludes inactive recurrence rules
 	assert.equal(await inactiveExpanded.locator('[data-testid="review-inactive-recurrences-list"]').count(), 0);
 
-	// Click Stalled Project card ("Buffer Launch v2") in Exceptions -> opens ProjectEditor -> close via Status + Save -> reopen via Status + Save
+	// Two-click Stalled Project card ("Buffer Launch v2") in Exceptions: 1st click expands children + hint, 2nd click opens ProjectEditor -> close via Status + Save -> reopen via Status + Save
 	const stalledProjCard = page.locator('[data-testid="review-exceptions-section"] [data-testid^="stalled-project-"]', {
 		hasText: "Buffer Launch v2",
 	});
 	await stalledProjCard.waitFor({ state: "visible" });
+	await stalledProjCard.locator('[data-testid="alert-color-bar-view"]').waitFor({ state: "visible" });
+	await stalledProjCard.click();
+	assert.equal(await projectEditor.count(), 0);
+	await stalledProjCard.locator('[data-testid^="review-project-edit-hint-"]').waitFor({ state: "visible" });
+	await stalledProjCard.locator('[data-testid^="review-project-children-"]').waitFor({ state: "visible" });
 	await stalledProjCard.click();
 	await projectEditor.waitFor({ state: "visible" });
 	assert.equal(await projectEditor.locator('[data-testid="project-editor-entity-badge"]').textContent(), "项目");
-	assert.equal(await projectEditor.locator("#pe-alert").inputValue(), "Nudge");
+	assert.equal(await projectEditor.locator('[data-testid="project-editor-alert"]').getAttribute("aria-checked"), "false");
 	assert.equal(await projectEditor.locator("#pe-lead").inputValue(), "3");
 	await projectEditor.locator("#pe-status").selectOption("Completed");
 	await projectEditor.locator('[data-testid="project-editor-save"]').click();
@@ -864,20 +888,42 @@ try {
 	await page.keyboard.press("Escape");
 	await projectEditor.waitFor({ state: "detached" });
 
-	// 9. Critical alert using DateTimePicker (hidden Beijing tz) -> Ack in UI
-	await page.keyboard.press("c");
-	await page.waitForSelector('[data-testid="quick-capture-modal"]');
-	await page.keyboard.type("Critical Wire Deadline");
-	await page.click('[data-testid="qc-toggle-details"]');
-	await page.selectOption("#qc-alert", "Critical");
-	await page.selectOption("#qc-dl-kind", "instant");
-	await pickCalendarDate(page, "#qc-dl-dt", yesterdayLocal);
-	await page.click('[data-testid="quick-capture-modal"] button[type="submit"]');
-	await page.waitForSelector('[data-testid="quick-capture-modal"]', { state: "detached" });
+	// 8b. Browse Trash one-click restore for soft-deleted Project ("Disposable Project") & Recurrence Rule ("Disposable Rule")
+	await page.keyboard.press("5");
+	await page.waitForSelector('main[data-ready="projects"]');
+	await page.click('[data-testid="browse-subtab-trash"]');
+	const trashPanel = page.locator('[data-testid="browse-trash-panel"]');
+	await trashPanel.waitFor({ state: "visible" });
+	const trashProjRow = trashPanel.locator('[data-testid^="trash-project-"]', { hasText: "Disposable Project" });
+	await trashProjRow.waitFor({ state: "visible" });
+	await trashProjRow.locator('[data-testid^="restore-project-"]').click();
+	await trashProjRow.waitFor({ state: "detached" });
+	const trashRuleRow = trashPanel.locator('[data-testid^="trash-rule-"]', { hasText: "Disposable Rule" });
+	await trashRuleRow.waitFor({ state: "visible" });
+	await trashRuleRow.locator('[data-testid^="restore-rule-"]').click();
+	await trashRuleRow.waitFor({ state: "detached" });
 
+	// Confirm restored project and recurrence appear back in active Browse sub-tabs
+	await page.click('[data-testid="browse-subtab-projects"]');
+	await page.locator('[data-testid^="project-card-"]', { hasText: "Disposable Project" }).waitFor({ state: "visible" });
+	await page.click('[data-testid="browse-subtab-recurrences"]');
+	await page.locator('[data-testid^="recurrence-rule-"]', { hasText: "Disposable Rule" }).waitFor({ state: "visible" });
+
+	// 9. Critical alert using DateTimePicker + PopupAlertDotToggle in Create ('1') -> Ack in UI
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
+	await page.fill("#inline-qc-title", "Critical Wire Deadline");
+	await page.selectOption("#inline-qc-dl-kind", "instant");
+	await pickCalendarDate(page, "#inline-qc-dl-dt", yesterdayLocal);
+	const critInlineDot = page.locator('[data-testid="inline-qc-alert"]');
+	await critInlineDot.waitFor({ state: "visible" });
+	await critInlineDot.click();
+	assert.equal(await critInlineDot.getAttribute("aria-checked"), "true");
+	await page.click('[data-testid="inline-qc-submit"]');
+
 	const critInb = page.locator('[data-testid^="inbox-item-"]', { hasText: "Critical Wire Deadline" });
+	await critInb.waitFor({ state: "visible" });
+	await critInb.locator('[data-testid="alert-color-bar-popup"]').waitFor({ state: "visible" });
 	await critInb.locator('button:has-text("转为活跃")').click();
 	await critInb.waitFor({ state: "detached" });
 
@@ -951,6 +997,41 @@ try {
 	assert.equal(pageErrors.length, 0, `Page errors detected: ${pageErrors.join(" | ")}`);
 	assert.equal(http4xx5xx.length, 0, `Unexpected HTTP >= 400 responses: ${http4xx5xx.join(" | ")}`);
 
+	// 12. Smoke-test seed-demo-data.mjs against an isolated temp DB (and verify daemon.lock guard)
+	const seedSmokeDb = path.join(tempDir, "seed-smoke", "smoke.db");
+	const seedRaw = execFileSync(
+		process.execPath,
+		[path.resolve(SCRIPT_DIR, "seed-demo-data.mjs"), "--db", seedSmokeDb],
+		{ encoding: "utf8" },
+	);
+	const seedSummary = JSON.parse(seedRaw.trim());
+	assert.equal(seedSummary.status, "SEEDED");
+	assert.equal(seedSummary.counts.areas, 4);
+	assert.equal(seedSummary.counts.inbox, 3);
+	assert.equal(seedSummary.counts.todayCommitted, 3);
+	assert.equal(seedSummary.counts.todayDue, 3);
+	assert.equal(seedSummary.counts.todayOverdue, 3);
+	assert.equal(seedSummary.counts.lookaheadTasks, 4);
+	assert.equal(seedSummary.counts.lookaheadProjectBuffers, 1);
+	assert.equal(seedSummary.counts.reviewStalledProjects, 1);
+	assert.equal(seedSummary.counts.reviewActivePoolTasks, 7);
+	assert.equal(seedSummary.counts.reviewActivePoolProjects, 2);
+	assert.equal(seedSummary.counts.reviewWaitingPoolTasks, 6);
+	assert.equal(seedSummary.counts.reviewWaitingOnlyProjects, 1);
+	assert.equal(seedSummary.counts.reviewInactivePoolTasks, 3);
+	assert.equal(seedSummary.counts.reviewInactivePoolProjects, 1);
+	assert.equal(seedSummary.counts.trashProjects, 1);
+	assert.equal(seedSummary.counts.trashRecurrences, 1);
+	assert.throws(
+		() =>
+			execFileSync(
+				process.execPath,
+				[path.resolve(SCRIPT_DIR, "seed-demo-data.mjs"), "--db", path.join(tempDir, "gtd.db")],
+				{ encoding: "utf8", stdio: "pipe" },
+			),
+		/Daemon lock detected/,
+	);
+
 	console.log(
 		JSON.stringify(
 			{
@@ -963,6 +1044,7 @@ try {
 				bufferVerifiedZh: bufferTextZh.trim(),
 				bufferVerifiedEn: bufferTextEn.trim(),
 				ackedAt: ackedRow.ackedAt,
+				seedCounts: seedSummary.counts,
 				consoleErrors: consoleErrors.length,
 				pageErrors: pageErrors.length,
 			},

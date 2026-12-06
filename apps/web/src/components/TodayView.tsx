@@ -20,13 +20,13 @@ import {
 import type { BatchOverdueTriagePayloadItem, TransitionTaskPayload } from "../api.js";
 import { DEFAULT_BEIJING_TZ, DEFAULT_WAITING_ON, FIXED_AREAS, getAreaLabel } from "../areas.js";
 import {
-	formatAlertLevelLabel,
 	formatDateTime,
 	formatDeadline,
 	formatLocalDate,
 	useI18n,
 } from "../i18n.js";
 import { parseDeadlineDraft, type DeadlineDraft } from "../validation.js";
+import { AlertColorBar, taskHasDate } from "./AlertColorBar.js";
 import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
@@ -387,9 +387,6 @@ export function TodayView({
 						{getAreaLabel(effectiveAreaId, lang, area?.name)}
 					</span>
 				) : null}
-				<span className={`badge badge-alert-${task.alertLevel.toLowerCase()}`}>
-					{formatAlertLevelLabel(task.alertLevel, lang)}
-				</span>
 				{task.recurrenceRuleId !== null ? (
 					<span className="badge badge-info">{t.today.recurringBadge}</span>
 				) : null}
@@ -657,6 +654,7 @@ export function TodayView({
 								<div className="task-row">
 									<div className="task-title-block">
 										<div className="task-title-line">
+											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 											<span className="task-title">{task.title}</span>
 											{isWaiting ? (
 												<span className="badge badge-warn">{t.taskStatus.Waiting}</span>
@@ -809,6 +807,7 @@ export function TodayView({
 								<div className="task-row">
 									<div className="task-title-block">
 										<div className="task-title-line">
+											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 											<span className="task-title">{task.title}</span>
 											<span
 												className={`badge ${dueKindBadgeClass(dueKind)}`}
@@ -1062,6 +1061,7 @@ export function TodayView({
 										/>
 										<div className="task-title-block">
 											<div className="task-title-line">
+												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 												<span className="task-title">{task.title}</span>
 												<span
 													className={`badge ${overdueKindBadgeClass(overdueKind)}`}

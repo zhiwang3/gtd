@@ -34,10 +34,12 @@ import {
 	parseOptionalPositiveIntField,
 	type DeadlineDraft,
 } from "../validation.js";
+import { AlertColorBar, taskHasDate } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PaginatedList } from "./PaginatedList.js";
+import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
 
 type CreationMode = "quick" | "project" | "recurrence";
@@ -81,7 +83,7 @@ export function InboxView({
 	const [inlineTitle, setInlineTitle] = useState("");
 	const [inlineNotes, setInlineNotes] = useState("");
 	const [inlineAreaId, setInlineAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
-	const [inlineAlertLevel, setInlineAlertLevel] = useState<AlertLevel>(defaultAlertLevel);
+	const [inlinePopupAlert, setInlinePopupAlert] = useState(defaultAlertLevel === "Critical");
 	const [inlineScheduled, setInlineScheduled] = useState<PlainDate | "">("");
 	const [inlineDeadline, setInlineDeadline] = useState<DeadlineDraft>(() =>
 		createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ),
@@ -96,7 +98,7 @@ export function InboxView({
 	const [projNotes, setProjNotes] = useState("");
 	const [projAreaId, setProjAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
 	const [projStatus, setProjStatus] = useState<"Active" | "OnHold">("Active");
-	const [projAlertLevel, setProjAlertLevel] = useState<AlertLevel>(defaultAlertLevel);
+	const [projPopupAlert, setProjPopupAlert] = useState(defaultAlertLevel === "Critical");
 	const [projDeadline, setProjDeadline] = useState<DeadlineDraft>(() =>
 		createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ),
 	);
@@ -114,17 +116,21 @@ export function InboxView({
 	const [recUnit, setRecUnit] = useState<RecurrenceUnit>("week");
 	const [recProjectId, setRecProjectId] = useState("");
 	const [recAreaId, setRecAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
-	const [recAlertLevel, setRecAlertLevel] = useState<AlertLevel>(defaultAlertLevel);
+	const [recPopupAlert, setRecPopupAlert] = useState(defaultAlertLevel === "Critical");
 	const [recActive, setRecActive] = useState(true);
 	const [recError, setRecError] = useState<string | null>(null);
 	const [recSuccess, setRecSuccess] = useState<string | null>(null);
 	const [recSubmitting, setRecSubmitting] = useState(false);
 
 	useEffect(() => {
-		setInlineAlertLevel(defaultAlertLevel);
-		setProjAlertLevel(defaultAlertLevel);
-		setRecAlertLevel(defaultAlertLevel);
+		const isCritical = defaultAlertLevel === "Critical";
+		setInlinePopupAlert(isCritical);
+		setProjPopupAlert(isCritical);
+		setRecPopupAlert(isCritical);
 	}, [defaultAlertLevel]);
+
+	const inlineHasDate = inlineScheduled !== "" || inlineDeadline.kind !== "none";
+	const projHasDate = projDeadline.kind !== "none";
 
 	// Unprocessed inbox list state
 	const [search, setSearch] = useState("");
@@ -192,7 +198,7 @@ export function InboxView({
 				title: trimmedTitle,
 				...(inlineNotes.trim().length > 0 ? { notes: inlineNotes.trim() } : {}),
 				areaId: inlineAreaId,
-				alertLevel: inlineAlertLevel,
+				alertLevel: inlineHasDate ? (inlinePopupAlert ? "Critical" : "Nudge") : "Silent",
 				...(inlineScheduled !== "" ? { scheduled: inlineScheduled } : {}),
 				...(dlRes.value !== null ? { hardDeadline: dlRes.value } : {}),
 				...(inlineDeadline.kind !== "none" && leadRes.value !== null
@@ -202,7 +208,7 @@ export function InboxView({
 			setInlineTitle("");
 			setInlineNotes("");
 			setInlineAreaId(DEFAULT_AREA_ID);
-			setInlineAlertLevel(defaultAlertLevel);
+			setInlinePopupAlert(defaultAlertLevel === "Critical");
 			setInlineScheduled("");
 			setInlineDeadline(createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ));
 			setInlineWarningLeadDays("");
@@ -252,7 +258,7 @@ export function InboxView({
 				...(projNotes.trim().length > 0 ? { notes: projNotes.trim() } : {}),
 				status: projStatus,
 				areaId: projAreaId,
-				alertLevel: projAlertLevel,
+				alertLevel: projHasDate ? (projPopupAlert ? "Critical" : "Nudge") : "Silent",
 				hardDeadline: dlRes.value,
 				...(projDeadline.kind !== "none" && leadRes.value !== null
 					? { warningLeadDays: leadRes.value }
@@ -262,7 +268,7 @@ export function InboxView({
 			setProjNotes("");
 			setProjAreaId(DEFAULT_AREA_ID);
 			setProjStatus("Active");
-			setProjAlertLevel(defaultAlertLevel);
+			setProjPopupAlert(defaultAlertLevel === "Critical");
 			setProjDeadline(createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ));
 			setProjWarningLeadDays("");
 			setProjSuccess(t.inbox.projectCreated);
@@ -304,7 +310,9 @@ export function InboxView({
 				every: Number(recEvery.trim()),
 				unit: recUnit,
 				projectId: recProjectId ? (recProjectId as ProjectId) : null,
-				...(recProjectId ? { areaId: null } : { areaId: recAreaId, alertLevel: recAlertLevel }),
+				...(recProjectId
+					? { areaId: null }
+					: { areaId: recAreaId, alertLevel: recPopupAlert ? "Critical" : "Nudge" }),
 			});
 			if (!recActive && createdRule !== undefined) {
 				await onUpdateRecurrence(createdRule.id, {
@@ -316,7 +324,7 @@ export function InboxView({
 			setRecNotes("");
 			setRecProjectId("");
 			setRecAreaId(DEFAULT_AREA_ID);
-			setRecAlertLevel(defaultAlertLevel);
+			setRecPopupAlert(defaultAlertLevel === "Critical");
 			setRecActive(true);
 			setRecAnchorDate(clock.localDate);
 			setRecAnchorField("scheduled");
@@ -444,22 +452,6 @@ export function InboxView({
 							</div>
 
 							<div>
-								<label htmlFor="inline-qc-alert" className="field-label">
-									{t.inbox.alertLevel}
-								</label>
-								<select
-									id="inline-qc-alert"
-									data-testid="inline-qc-alert"
-									value={inlineAlertLevel}
-									onChange={(e) => setInlineAlertLevel(e.target.value as AlertLevel)}
-								>
-									<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-									<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
-								</select>
-							</div>
-
-							<div>
 								<label htmlFor="inline-qc-scheduled" className="field-label">
 									{t.inbox.scheduled}
 								</label>
@@ -472,7 +464,7 @@ export function InboxView({
 								/>
 							</div>
 
-							<div className={inlineDeadline.kind === "none" ? "span-2" : ""}>
+							<div>
 								<DeadlineEditor
 									idPrefix="inline-qc-dl"
 									value={inlineDeadline}
@@ -493,6 +485,17 @@ export function InboxView({
 										min={0}
 										value={inlineWarningLeadDays}
 										onChange={(e) => setInlineWarningLeadDays(e.target.value)}
+									/>
+								</div>
+							) : null}
+
+							{inlineHasDate ? (
+								<div>
+									<PopupAlertDotToggle
+										id="inline-qc-alert"
+										testId="inline-qc-alert"
+										enabled={inlinePopupAlert}
+										onChange={setInlinePopupAlert}
 									/>
 								</div>
 							) : null}
@@ -585,22 +588,6 @@ export function InboxView({
 							</div>
 
 							<div>
-								<label htmlFor="proj-alert" className="field-label">
-									{t.projects.alertLevel}
-								</label>
-								<select
-									id="proj-alert"
-									data-testid="proj-create-alert"
-									value={projAlertLevel}
-									onChange={(e) => setProjAlertLevel(e.target.value as AlertLevel)}
-								>
-									<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-									<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
-								</select>
-							</div>
-
-							<div className={projDeadline.kind === "none" ? "span-2" : ""}>
 								<DeadlineEditor
 									idPrefix="proj-dl"
 									value={projDeadline}
@@ -610,19 +597,29 @@ export function InboxView({
 							</div>
 
 							{projDeadline.kind !== "none" ? (
-								<div>
-									<label htmlFor="proj-lead" className="field-label">
-										{t.inbox.warningLeadDays}
-									</label>
-									<input
-										id="proj-lead"
-										data-testid="proj-create-lead"
-										type="number"
-										min={0}
-										value={projWarningLeadDays}
-										onChange={(e) => setProjWarningLeadDays(e.target.value)}
-									/>
-								</div>
+								<>
+									<div>
+										<label htmlFor="proj-lead" className="field-label">
+											{t.inbox.warningLeadDays}
+										</label>
+										<input
+											id="proj-lead"
+											data-testid="proj-create-lead"
+											type="number"
+											min={0}
+											value={projWarningLeadDays}
+											onChange={(e) => setProjWarningLeadDays(e.target.value)}
+										/>
+									</div>
+									<div>
+										<PopupAlertDotToggle
+											id="proj-alert"
+											testId="proj-create-alert"
+											enabled={projPopupAlert}
+											onChange={setProjPopupAlert}
+										/>
+									</div>
+								</>
 							) : null}
 						</div>
 
@@ -750,26 +747,22 @@ export function InboxView({
 							</div>
 
 							<div>
-								<label htmlFor="rec-alert" className="field-label">
-									{t.projects.alertLevel}
-									{selectedRecProject !== null ? (
-										<span className="muted-text">
-											{" "}
-											({t.taskEditor.derivedFromProject(selectedRecProject.title)})
-										</span>
-									) : null}
-								</label>
-								<select
+								<PopupAlertDotToggle
 									id="rec-alert"
-									data-testid="rec-create-alert"
+									testId="rec-create-alert"
+									enabled={
+										selectedRecProject !== null
+											? selectedRecProject.alertLevel === "Critical"
+											: recPopupAlert
+									}
 									disabled={selectedRecProject !== null}
-									value={selectedRecProject !== null ? selectedRecProject.alertLevel : recAlertLevel}
-									onChange={(e) => setRecAlertLevel(e.target.value as AlertLevel)}
-								>
-									<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-									<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
-								</select>
+									inheritedHint={
+										selectedRecProject !== null
+											? t.taskEditor.derivedFromProject(selectedRecProject.title)
+											: undefined
+									}
+									onChange={setRecPopupAlert}
+								/>
 							</div>
 
 							<div>
@@ -899,10 +892,8 @@ export function InboxView({
 										<div className="task-main">
 											<div className="task-title-block">
 												<div className="task-title-line">
+													<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 													<span className="task-title">{task.title}</span>
-													<span className={`badge badge-alert-${task.alertLevel.toLowerCase()}`}>
-														{formatAlertLevelLabel(task.alertLevel, lang)}
-													</span>
 													{proj !== undefined ? (
 														<span className="badge badge-neutral">{proj.title}</span>
 													) : null}

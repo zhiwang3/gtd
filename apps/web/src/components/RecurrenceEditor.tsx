@@ -13,9 +13,11 @@ import type {
 } from "@gtd/domain";
 import type { UpdateRecurrencePayload } from "../api.js";
 import { DEFAULT_AREA_ID } from "../areas.js";
-import { formatAlertLevelLabel, useI18n } from "../i18n.js";
+import { useI18n } from "../i18n.js";
+import { AlertColorBar } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
+import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 
 export interface RecurrenceEditorProps {
 	readonly rule: RecurrenceRule | null;
@@ -50,7 +52,7 @@ export function RecurrenceEditor({
 	const [anchorDate, setAnchorDate] = useState<PlainDate | "">(clock.localDate);
 	const [every, setEvery] = useState("1");
 	const [unit, setUnit] = useState<RecurrenceUnit>("week");
-	const [alertLevel, setAlertLevel] = useState<AlertLevel>("Silent");
+	const [popupAlert, setPopupAlert] = useState(false);
 	const [active, setActive] = useState(true);
 
 	const [confirmDelete, setConfirmDelete] = useState(false);
@@ -77,7 +79,7 @@ export function RecurrenceEditor({
 		setAnchorDate(rule.anchorDate);
 		setEvery(String(rule.every));
 		setUnit(rule.unit);
-		setAlertLevel(rule.alertLevel);
+		setPopupAlert(rule.alertLevel === "Critical");
 		setActive(rule.active);
 		setConfirmDelete(false);
 		setError(null);
@@ -114,9 +116,9 @@ export function RecurrenceEditor({
 	const displayedAreaId: AreaId = isProjectBound
 		? (selectedProject?.areaId ?? DEFAULT_AREA_ID)
 		: areaId;
-	const displayedAlertLevel: AlertLevel = isProjectBound
-		? (selectedProject?.alertLevel ?? rule.alertLevel)
-		: alertLevel;
+	const displayedPopupAlert = isProjectBound
+		? selectedProject?.alertLevel === "Critical"
+		: popupAlert;
 
 	async function handleSave(e: FormEvent): Promise<void> {
 		e.preventDefault();
@@ -153,7 +155,7 @@ export function RecurrenceEditor({
 				every: Number(every.trim()),
 				unit,
 				...(projectChanged ? { projectId: nextProjectId } : {}),
-				...(!isProjectBound ? { areaId, alertLevel } : {}),
+				...(!isProjectBound ? { areaId, alertLevel: popupAlert ? "Critical" : "Nudge" } : {}),
 				active,
 			});
 			setSavedMessage(t.recurrenceEditor.savedNotice);
@@ -218,6 +220,7 @@ export function RecurrenceEditor({
 
 				<div className="task-summary-box">
 					<div className="task-title-line">
+						<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
 						<span className={`badge ${rule.active ? "badge-avail-ready" : "badge-neutral"}`}>
 							{t.recurrenceEditor.statusLabel}:{" "}
 							{rule.active ? t.recurrenceStatus.active : t.recurrenceStatus.inactive}
@@ -346,26 +349,18 @@ export function RecurrenceEditor({
 					</div>
 
 					<div>
-						<label htmlFor="re-alert" className="field-label">
-							{t.recurrenceEditor.alertLevelLabel}
-							{selectedProject !== null ? (
-								<span className="muted-text">
-									{" "}
-									({t.taskEditor.derivedFromProject(selectedProject.title)})
-								</span>
-							) : null}
-						</label>
-						<select
+						<PopupAlertDotToggle
 							id="re-alert"
-							data-testid="recurrence-editor-alert"
+							testId="recurrence-editor-alert"
+							enabled={displayedPopupAlert}
 							disabled={isDeleted || busy || isProjectBound}
-							value={displayedAlertLevel}
-							onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
-						>
-							<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-							<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-							<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
-						</select>
+							inheritedHint={
+								selectedProject !== null
+									? t.taskEditor.derivedFromProject(selectedProject.title)
+									: undefined
+							}
+							onChange={setPopupAlert}
+						/>
 					</div>
 
 					<div>

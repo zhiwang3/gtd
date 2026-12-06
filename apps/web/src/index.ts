@@ -1,4 +1,14 @@
 export { App, type AppProps } from "./App.js";
+export {
+	AlertColorBar,
+	projectHasDate,
+	taskHasDate,
+	type AlertColorBarProps,
+} from "./components/AlertColorBar.js";
+export {
+	PopupAlertDotToggle,
+	type PopupAlertDotToggleProps,
+} from "./components/PopupAlertDotToggle.js";
 export { RecurrenceEditor, type RecurrenceEditorProps } from "./components/RecurrenceEditor.js";
 export { buildActiveAlertEntries, type ActiveAlertEntry } from "./alerts-view.js";
 export {

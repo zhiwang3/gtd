@@ -331,12 +331,20 @@ export interface GtdApiClient {
 		projectId: ProjectId,
 		payload?: SoftDeleteProjectPayload,
 	): Promise<{ readonly project: Project }>;
+	restoreProject(
+		projectId: ProjectId,
+		expectedVersion?: number,
+	): Promise<{ readonly project: Project }>;
 	createRecurrence(payload: CreateRecurrencePayload): Promise<{ readonly rule: RecurrenceRule; readonly firstTask: Task }>;
 	updateRecurrence(
 		ruleId: RecurrenceRuleId,
 		payload: UpdateRecurrencePayload,
 	): Promise<{ readonly rule: RecurrenceRule }>;
 	softDeleteRecurrence(
+		ruleId: RecurrenceRuleId,
+		expectedVersion?: number,
+	): Promise<{ readonly rule: RecurrenceRule }>;
+	restoreRecurrence(
 		ruleId: RecurrenceRuleId,
 		expectedVersion?: number,
 	): Promise<{ readonly rule: RecurrenceRule }>;
@@ -455,6 +463,12 @@ export function createGtdApiClient(
 			request("POST", `/projects/${encodeURIComponent(projectId)}/transition`, payload),
 		softDeleteProject: (projectId, payload) =>
 			request("DELETE", `/projects/${encodeURIComponent(projectId)}`, payload ?? {}),
+		restoreProject: (projectId, expectedVersion) =>
+			request(
+				"POST",
+				`/projects/${encodeURIComponent(projectId)}/restore`,
+				expectedVersion !== undefined ? { expectedVersion } : {},
+			),
 		createRecurrence: (payload) => request("POST", "/recurrence", payload),
 		updateRecurrence: (ruleId, payload) =>
 			request("PATCH", `/recurrence/${encodeURIComponent(ruleId)}`, payload),
@@ -462,6 +476,12 @@ export function createGtdApiClient(
 			request(
 				"DELETE",
 				`/recurrence/${encodeURIComponent(ruleId)}`,
+				expectedVersion !== undefined ? { expectedVersion } : {},
+			),
+		restoreRecurrence: (ruleId, expectedVersion) =>
+			request(
+				"POST",
+				`/recurrence/${encodeURIComponent(ruleId)}/restore`,
 				expectedVersion !== undefined ? { expectedVersion } : {},
 			),
 		createArea: (payload) => request("POST", "/areas", payload),

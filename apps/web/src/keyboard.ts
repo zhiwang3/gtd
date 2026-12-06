@@ -20,7 +20,6 @@ export const WORKSPACE_TABS: readonly {
 ];
 
 export type GlobalShortcutAction =
-	| { readonly kind: "open_quick_capture" }
 	| { readonly kind: "close_modal" }
 	| { readonly kind: "switch_tab"; readonly tab: WorkspaceTab };
 
@@ -78,10 +77,6 @@ export function resolveGlobalShortcut(
 		return { kind: "close_modal" };
 	}
 
-	if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
-		return { kind: "open_quick_capture" };
-	}
-
 	if (hasOpenModal) {
 		return null;
 	}
@@ -92,10 +87,6 @@ export function resolveGlobalShortcut(
 
 	if (isEditableEventTarget(event.target)) {
 		return null;
-	}
-
-	if (event.key.toLowerCase() === "c") {
-		return { kind: "open_quick_capture" };
 	}
 
 	const tab = TAB_BY_KEY[event.key];

@@ -17,7 +17,7 @@ import {
 } from "@gtd/domain";
 import { TaskConflictError, type TransitionTaskPayload, type TriageTaskPayload } from "../api.js";
 import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ, DEFAULT_WAITING_ON } from "../areas.js";
-import { formatAlertLevelLabel, formatDateTime, useI18n } from "../i18n.js";
+import { formatDateTime, useI18n } from "../i18n.js";
 import {
 	deadlineToDraft,
 	isRecurringSeriesEndingCheckNeeded,
@@ -25,10 +25,12 @@ import {
 	parseOptionalPositiveIntField,
 	type DeadlineDraft,
 } from "../validation.js";
+import { AlertColorBar, taskHasDate } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
+import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 
 const ALLOWED_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
 	Inbox: ["Active", "Waiting", "Someday", "Dropped"],
@@ -124,7 +126,7 @@ export function TaskEditor({
 	const [notes, setNotes] = useState("");
 	const [selectedStatus, setSelectedStatus] = useState<TaskStatus>("Active");
 	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
-	const [alertLevel, setAlertLevel] = useState<AlertLevel>("Silent");
+	const [popupAlert, setPopupAlert] = useState(false);
 	const [scheduled, setScheduled] = useState<PlainDate | "">("");
 	const [warningLeadDays, setWarningLeadDays] = useState("");
 	const [deadline, setDeadline] = useState<DeadlineDraft>(() =>
@@ -171,7 +173,7 @@ export function TaskEditor({
 		setNotes(task.notes);
 		setSelectedStatus(toDisplayStatus(task.lifecycle.status));
 		setAreaId(task.areaId ?? DEFAULT_AREA_ID);
-		setAlertLevel(task.alertLevel);
+		setPopupAlert(task.alertLevel === "Critical");
 		setScheduled(task.scheduled ?? "");
 		setWarningLeadDays(task.warningLeadDays !== null ? String(task.warningLeadDays) : "");
 		setDeadline(deadlineToDraft(task.hardDeadline, DEFAULT_BEIJING_TZ));
@@ -208,13 +210,31 @@ export function TaskEditor({
 	const displayedAreaId: AreaId = isProjectBound
 		? (currentProject?.areaId ?? DEFAULT_AREA_ID)
 		: areaId;
-	const displayedAlertLevel: AlertLevel = isProjectBound
-		? (currentProject?.alertLevel ?? task.alertLevel)
-		: alertLevel;
 	const needsSeriesAction = isRecurringSeriesEndingCheckNeeded(task);
 	const showSchedulingFields = selectedStatus === "Active" || selectedStatus === "Someday";
 	const showWarningLeadField = showSchedulingFields && deadline.kind !== "none";
 	const showWaitingFollowUpField = selectedStatus === "Waiting";
+	const editorHasDate =
+		(showSchedulingFields && (scheduled !== "" || deadline.kind !== "none")) ||
+		(showWaitingFollowUpField && followUpAt !== "");
+	const showPopupAlertToggle =
+		editorHasDate ||
+		(isProjectBound && taskHasDate(task) && (showSchedulingFields || showWaitingFollowUpField));
+	const displayedPopupAlert = isProjectBound
+		? currentProject?.alertLevel === "Critical"
+		: popupAlert;
+	const nextAlertLevel: AlertLevel =
+		selectedStatus === "Done" || selectedStatus === "Dropped"
+			? task.alertLevel
+			: selectedStatus === "Inbox"
+				? taskHasDate(task)
+					? task.alertLevel
+					: "Silent"
+				: editorHasDate
+					? popupAlert
+						? "Critical"
+						: "Nudge"
+					: "Silent";
 
 	async function handleSave(e: FormEvent): Promise<void> {
 		e.preventDefault();
@@ -269,7 +289,7 @@ export function TaskEditor({
 		const titleChanged = trimmedTitle !== task.title;
 		const notesChanged = notes !== task.notes;
 		const areaChanged = !isProjectBound && areaId !== (task.areaId ?? DEFAULT_AREA_ID);
-		const alertChanged = !isProjectBound && alertLevel !== task.alertLevel;
+		const alertChanged = !isProjectBound && nextAlertLevel !== task.alertLevel;
 		const scheduledChanged = showSchedulingFields && nextScheduled !== task.scheduled;
 		const deadlineChanged = showSchedulingFields && !deadlinesEqual(parsedDeadline, task.hardDeadline);
 		const leadChanged = showSchedulingFields && parsedLead !== task.warningLeadDays;
@@ -343,7 +363,7 @@ export function TaskEditor({
 					expectedVersion: currentTask.version,
 					title: trimmedTitle,
 					notes,
-					...(!isProjectBound ? { areaId, alertLevel } : {}),
+					...(!isProjectBound ? { areaId, alertLevel: nextAlertLevel } : {}),
 					...(showSchedulingFields
 						? {
 								scheduled: nextScheduled,
@@ -442,6 +462,7 @@ export function TaskEditor({
 				{/* Read-only metadata summary */}
 				<div className="task-summary-box">
 					<div className="task-title-line">
+						<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 						<span className="badge badge-neutral">
 							{t.taskEditor.statusLabel}: {t.taskStatus[task.lifecycle.status]}
 						</span>
@@ -450,9 +471,17 @@ export function TaskEditor({
 								{t.taskEditor.availabilityLabel}: {t.availability[availability]}
 							</span>
 						) : null}
-						<span className={`badge badge-alert-${task.alertLevel.toLowerCase()}`}>
-							{formatAlertLevelLabel(task.alertLevel, lang)}
-						</span>
+						{taskHasDate(task) ? (
+							<span
+								className={`badge ${
+									task.alertLevel === "Critical" ? "badge-alert-critical" : "badge-alert-nudge"
+								}`}
+							>
+								{task.alertLevel === "Critical"
+									? t.alerts.popupAlertLabel
+									: t.alerts.viewAlertLabel}
+							</span>
+						) : null}
 						{currentProject !== null ? (
 							<span className="badge badge-neutral">{currentProject.title}</span>
 						) : null}
@@ -540,7 +569,7 @@ export function TaskEditor({
 								/>
 							</div>
 
-							<div>
+							<div className="span-2">
 								<label htmlFor="te-status" className="field-label">
 									{t.taskEditor.statusFieldLabel}
 								</label>
@@ -556,28 +585,6 @@ export function TaskEditor({
 											{t.taskStatus[st]}
 										</option>
 									))}
-								</select>
-							</div>
-
-							<div>
-								<label htmlFor="te-alert" className="field-label">
-									{t.taskEditor.alertLevelLabel}
-									{currentProject !== null ? (
-										<span className="muted-text">
-											{" "}
-											({t.taskEditor.derivedFromProject(currentProject.title)})
-										</span>
-									) : null}
-								</label>
-								<select
-									id="te-alert"
-									disabled={isFormReadOnly || busy || isProjectBound}
-									value={displayedAlertLevel}
-									onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
-								>
-									<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-									<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-									<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
 								</select>
 							</div>
 
@@ -660,6 +667,23 @@ export function TaskEditor({
 										ariaLabel={t.taskEditor.followUpAtLabel}
 										disabled={isFormReadOnly || busy}
 										onChange={setFollowUpAt}
+									/>
+								</div>
+							) : null}
+
+							{showPopupAlertToggle ? (
+								<div className="span-2">
+									<PopupAlertDotToggle
+										id="te-alert"
+										testId="task-editor-alert"
+										enabled={displayedPopupAlert}
+										disabled={isFormReadOnly || busy || isProjectBound}
+										inheritedHint={
+											currentProject !== null
+												? t.taskEditor.derivedFromProject(currentProject.title)
+												: undefined
+										}
+										onChange={setPopupAlert}
 									/>
 								</div>
 							) : null}

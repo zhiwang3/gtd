@@ -24,6 +24,7 @@ import {
 } from "../i18n.js";
 import type { WorkspaceTab } from "../keyboard.js";
 import { parseTagsInput } from "../validation.js";
+import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
 import { DatePicker } from "./DatePicker.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
@@ -91,10 +92,26 @@ export function ReviewView({
 	const [inactiveExpanded, setInactiveExpanded] = useState(false);
 	const [dropPromptTask, setDropPromptTask] = useState<Task | null>(null);
 	const [dropSeriesAction, setDropSeriesAction] = useState<SeriesEndAction>("advance_next");
+	const [expandedProjectId, setExpandedProjectId] = useState<ProjectId | null>(null);
 
 	const taskById = useMemo(() => new Map(tasks.map((tItem) => [tItem.id, tItem])), [tasks]);
 	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 	const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
+	const tasksByProjectId = useMemo(() => {
+		const map = new Map<ProjectId, Task[]>();
+		for (const tItem of tasks) {
+			if (tItem.deletedAt !== null || tItem.conflictOf !== null || tItem.projectId === null) {
+				continue;
+			}
+			let list = map.get(tItem.projectId);
+			if (list === undefined) {
+				list = [];
+				map.set(tItem.projectId, list);
+			}
+			list.push(tItem);
+		}
+		return map;
+	}, [tasks]);
 
 	const hasConflicts = review.unresolvedConflicts.length > 0;
 	const hasStalled = review.stalledProjects.length > 0;
@@ -239,6 +256,62 @@ export function ReviewView({
 		});
 	}
 
+	function handleReviewProjectClick(projectId: ProjectId): void {
+		if (expandedProjectId === projectId) {
+			onOpenProject(projectId);
+		} else {
+			setExpandedProjectId(projectId);
+		}
+	}
+
+	function renderExpandedProjectChildren(projectId: ProjectId) {
+		if (expandedProjectId !== projectId) {
+			return null;
+		}
+		const children = tasksByProjectId.get(projectId) ?? [];
+		return (
+			<div
+				className="review-project-children"
+				data-testid={`review-project-children-${projectId}`}
+				onClick={(e) => e.stopPropagation()}
+			>
+				{children.length === 0 ? (
+					<span className="muted-text">{t.review.projectNoChildren}</span>
+				) : (
+					children.map((child) => (
+						<div
+							key={child.id}
+							className="review-child-task-row"
+							role="button"
+							tabIndex={0}
+							data-testid={`review-project-child-${child.id}`}
+							onClick={(e) => {
+								e.stopPropagation();
+								onOpenTask(child.id);
+							}}
+							onKeyDown={(e) => {
+								if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+									e.preventDefault();
+									e.stopPropagation();
+									onOpenTask(child.id);
+								}
+							}}
+						>
+							<div className="task-title-line">
+								<AlertColorBar alertLevel={child.alertLevel} hasDate={taskHasDate(child)} />
+								<span className="task-title">{child.title}</span>
+								<span className="badge badge-neutral">
+									{t.taskStatus[child.lifecycle.status]}
+								</span>
+							</div>
+							<PriorityStarButton task={child} onTogglePriority={onTogglePriority} />
+						</div>
+					))
+				)}
+			</div>
+		);
+	}
+
 	function renderTaskContextBadges(task: Task) {
 		const proj = task.projectId !== null ? projectById.get(task.projectId) : undefined;
 		const effectiveAreaId = task.projectId !== null ? (proj?.areaId ?? null) : task.areaId;
@@ -249,11 +322,6 @@ export function ReviewView({
 				{effectiveAreaId !== null ? (
 					<span className="badge badge-neutral">
 						{getAreaLabel(effectiveAreaId, lang, area?.name)}
-					</span>
-				) : null}
-				{task.alertLevel !== "Silent" ? (
-					<span className={`badge badge-alert-${task.alertLevel.toLowerCase()}`}>
-						{formatAlertLevelLabel(task.alertLevel, lang)}
 					</span>
 				) : null}
 				{task.recurrenceRuleId !== null ? (
@@ -611,21 +679,35 @@ export function ReviewView({
 								getKey={(p) => p.id}
 								renderItem={(proj) => {
 									const area = proj.areaId !== null ? areaById.get(proj.areaId) : undefined;
+									const isExpanded = expandedProjectId === proj.id;
 									return (
 										<div
-											className="task-card task-card-clickable"
+											className={`task-card task-card-clickable ${isExpanded ? "review-project-expanded" : ""}`}
 											role="button"
 											tabIndex={0}
+											aria-expanded={isExpanded}
 											data-testid={`stalled-project-${proj.id}`}
-											onClick={() => onOpenProject(proj.id)}
-											onKeyDown={makeCardKeyHandler(() => onOpenProject(proj.id))}
+											onClick={() => handleReviewProjectClick(proj.id)}
+											onKeyDown={makeCardKeyHandler(() => handleReviewProjectClick(proj.id))}
 										>
 											<div className="task-title-line">
+												<AlertColorBar
+													alertLevel={proj.alertLevel}
+													hasDate={projectHasDate(proj)}
+												/>
 												<span className="task-title">{proj.title}</span>
 												<span className="badge badge-danger">{t.review.stalledBadge}</span>
 												{proj.areaId !== null ? (
 													<span className="badge badge-neutral">
 														{getAreaLabel(proj.areaId, lang, area?.name)}
+													</span>
+												) : null}
+												{isExpanded ? (
+													<span
+														className="badge badge-info"
+														data-testid={`review-project-edit-hint-${proj.id}`}
+													>
+														{t.review.clickAgainToEdit}
 													</span>
 												) : null}
 											</div>
@@ -636,6 +718,7 @@ export function ReviewView({
 													</span>
 												</div>
 											) : null}
+											{renderExpandedProjectChildren(proj.id)}
 										</div>
 									);
 								}}
@@ -681,6 +764,7 @@ export function ReviewView({
 									<div className="task-row">
 										<div className="task-title-block">
 											<div className="task-title-line">
+												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 												<span className="task-title">{task.title}</span>
 												{entry.isAging ? (
 													<span
@@ -767,16 +851,22 @@ export function ReviewView({
 						renderItem={(entry) => {
 							const { project } = entry;
 							const area = project.areaId !== null ? areaById.get(project.areaId) : undefined;
+							const isExpanded = expandedProjectId === project.id;
 							return (
 								<div
-									className="task-card task-card-clickable"
+									className={`task-card task-card-clickable ${isExpanded ? "review-project-expanded" : ""}`}
 									role="button"
 									tabIndex={0}
+									aria-expanded={isExpanded}
 									data-testid={`active-pool-project-${project.id}`}
-									onClick={() => onOpenProject(project.id)}
-									onKeyDown={makeCardKeyHandler(() => onOpenProject(project.id))}
+									onClick={() => handleReviewProjectClick(project.id)}
+									onKeyDown={makeCardKeyHandler(() => handleReviewProjectClick(project.id))}
 								>
 									<div className="task-title-line">
+										<AlertColorBar
+											alertLevel={project.alertLevel}
+											hasDate={projectHasDate(project)}
+										/>
 										<span className="task-title">{project.title}</span>
 										{entry.isAging ? (
 											<span
@@ -791,6 +881,14 @@ export function ReviewView({
 												{getAreaLabel(project.areaId, lang, area?.name)}
 											</span>
 										) : null}
+										{isExpanded ? (
+											<span
+												className="badge badge-info"
+												data-testid={`review-project-edit-hint-${project.id}`}
+											>
+												{t.review.clickAgainToEdit}
+											</span>
+										) : null}
 									</div>
 									<div className="task-meta-line">
 										<span>
@@ -803,6 +901,7 @@ export function ReviewView({
 											</span>
 										) : null}
 									</div>
+									{renderExpandedProjectChildren(project.id)}
 								</div>
 							);
 						}}
@@ -847,6 +946,7 @@ export function ReviewView({
 									<div className="task-row">
 										<div className="task-title-block">
 											<div className="task-title-line">
+												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 												<span className="task-title">{task.title}</span>
 												{entry.isAging ? (
 													<span
@@ -943,16 +1043,22 @@ export function ReviewView({
 						renderItem={(entry) => {
 							const area =
 								entry.project.areaId !== null ? areaById.get(entry.project.areaId) : undefined;
+							const isExpanded = expandedProjectId === entry.project.id;
 							return (
 								<div
-									className="task-card task-card-clickable"
+									className={`task-card task-card-clickable ${isExpanded ? "review-project-expanded" : ""}`}
 									role="button"
 									tabIndex={0}
+									aria-expanded={isExpanded}
 									data-testid={`waiting-project-${entry.project.id}`}
-									onClick={() => onOpenProject(entry.project.id)}
-									onKeyDown={makeCardKeyHandler(() => onOpenProject(entry.project.id))}
+									onClick={() => handleReviewProjectClick(entry.project.id)}
+									onKeyDown={makeCardKeyHandler(() => handleReviewProjectClick(entry.project.id))}
 								>
 									<div className="task-title-line">
+										<AlertColorBar
+											alertLevel={entry.project.alertLevel}
+											hasDate={projectHasDate(entry.project)}
+										/>
 										<span className="task-title">{entry.project.title}</span>
 										<span className="badge badge-neutral">
 											{t.review.waitingOnlyBadge(entry.waitingTasks.length)}
@@ -970,6 +1076,14 @@ export function ReviewView({
 												{getAreaLabel(entry.project.areaId, lang, area?.name)}
 											</span>
 										) : null}
+										{isExpanded ? (
+											<span
+												className="badge badge-info"
+												data-testid={`review-project-edit-hint-${entry.project.id}`}
+											>
+												{t.review.clickAgainToEdit}
+											</span>
+										) : null}
 									</div>
 									<div className="task-meta-line">
 										<span>
@@ -979,25 +1093,7 @@ export function ReviewView({
 												: t.review.noneSet}
 										</span>
 									</div>
-									<ul className="compact-list" onClick={(e) => e.stopPropagation()}>
-										{entry.waitingTasks.map((wt) => (
-											<li key={wt.id}>
-												<button
-													type="button"
-													className="task-title-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														onOpenTask(wt.id);
-													}}
-												>
-													{wt.title}
-													{wt.lifecycle.status === "Waiting" && wt.lifecycle.followUpAt !== null
-														? ` · ${formatDateTime(wt.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}`
-														: ""}
-												</button>
-											</li>
-										))}
-									</ul>
+									{renderExpandedProjectChildren(entry.project.id)}
 								</div>
 							);
 						}}
@@ -1052,6 +1148,7 @@ export function ReviewView({
 											<div className="task-row">
 												<div className="task-title-block">
 													<div className="task-title-line">
+														<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 														<span className="task-title">{task.title}</span>
 														<span className="badge badge-neutral">
 															{t.taskStatus[task.lifecycle.status]}
@@ -1122,16 +1219,22 @@ export function ReviewView({
 								getKey={(proj) => proj.id}
 								renderItem={(proj) => {
 									const area = proj.areaId !== null ? areaById.get(proj.areaId) : undefined;
+									const isExpanded = expandedProjectId === proj.id;
 									return (
 										<div
-											className="task-card task-card-clickable"
+											className={`task-card task-card-clickable ${isExpanded ? "review-project-expanded" : ""}`}
 											role="button"
 											tabIndex={0}
+											aria-expanded={isExpanded}
 											data-testid={`inactive-pool-project-${proj.id}`}
-											onClick={() => onOpenProject(proj.id)}
-											onKeyDown={makeCardKeyHandler(() => onOpenProject(proj.id))}
+											onClick={() => handleReviewProjectClick(proj.id)}
+											onKeyDown={makeCardKeyHandler(() => handleReviewProjectClick(proj.id))}
 										>
 											<div className="task-title-line">
+												<AlertColorBar
+													alertLevel={proj.alertLevel}
+													hasDate={projectHasDate(proj)}
+												/>
 												<span className="task-title">{proj.title}</span>
 												<span className={`badge badge-proj-${proj.status.toLowerCase()}`}>
 													{t.projectStatus[proj.status]}
@@ -1139,6 +1242,14 @@ export function ReviewView({
 												{proj.areaId !== null ? (
 													<span className="badge badge-neutral">
 														{getAreaLabel(proj.areaId, lang, area?.name)}
+													</span>
+												) : null}
+												{isExpanded ? (
+													<span
+														className="badge badge-info"
+														data-testid={`review-project-edit-hint-${proj.id}`}
+													>
+														{t.review.clickAgainToEdit}
 													</span>
 												) : null}
 											</div>
@@ -1149,6 +1260,7 @@ export function ReviewView({
 													</span>
 												</div>
 											) : null}
+											{renderExpandedProjectChildren(proj.id)}
 										</div>
 									);
 								}}

@@ -15,12 +15,12 @@ import {
 import { ApiError, type RestoreTaskPayload } from "../api.js";
 import { DEFAULT_BEIJING_TZ, getAreaLabel } from "../areas.js";
 import {
-	formatAlertLevelLabel,
 	formatDateTime,
 	formatDeadline,
 	formatLocalDate,
 	useI18n,
 } from "../i18n.js";
+import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
 
@@ -42,6 +42,8 @@ export interface ProjectsDagViewProps {
 	readonly clock: ClockContext;
 	readonly onCreateProjectTask: (projectId: ProjectId, title: string) => Promise<void>;
 	readonly onRestoreTask?: ((taskId: TaskId, payload: RestoreTaskPayload) => Promise<void>) | undefined;
+	readonly onRestoreProject?: ((projectId: ProjectId, expectedVersion?: number) => Promise<void>) | undefined;
+	readonly onRestoreRecurrence?: ((ruleId: RecurrenceRuleId, expectedVersion?: number) => Promise<void>) | undefined;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
 	readonly onOpenProject: (projectId: ProjectId) => void;
@@ -56,6 +58,8 @@ export function ProjectsDagView({
 	clock,
 	onCreateProjectTask,
 	onRestoreTask,
+	onRestoreProject,
+	onRestoreRecurrence,
 	onTogglePriority,
 	onOpenTask,
 	onOpenProject,
@@ -75,7 +79,7 @@ export function ProjectsDagView({
 
 	// Trash state
 	const [trashError, setTrashError] = useState<string | null>(null);
-	const [busyTrashIds, setBusyTrashIds] = useState<ReadonlySet<TaskId>>(() => new Set());
+	const [busyTrashIds, setBusyTrashIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [successorConflictTaskId, setSuccessorConflictTaskId] = useState<TaskId | null>(null);
 
 	const liveAreas = useMemo(
@@ -314,6 +318,40 @@ export function ProjectsDagView({
 		}
 	}
 
+	async function handleRestoreProject(proj: Project): Promise<void> {
+		if (onRestoreProject === undefined) return;
+		setTrashError(null);
+		setBusyTrashIds((prev) => new Set(prev).add(proj.id));
+		try {
+			await onRestoreProject(proj.id, proj.version);
+		} catch (err) {
+			setTrashError(err instanceof Error ? err.message : t.projects.restoreProjectFailed);
+		} finally {
+			setBusyTrashIds((prev) => {
+				const next = new Set(prev);
+				next.delete(proj.id);
+				return next;
+			});
+		}
+	}
+
+	async function handleRestoreRule(rule: RecurrenceRule): Promise<void> {
+		if (onRestoreRecurrence === undefined) return;
+		setTrashError(null);
+		setBusyTrashIds((prev) => new Set(prev).add(rule.id));
+		try {
+			await onRestoreRecurrence(rule.id, rule.version);
+		} catch (err) {
+			setTrashError(err instanceof Error ? err.message : t.projects.restoreRuleFailed);
+		} finally {
+			setBusyTrashIds((prev) => {
+				const next = new Set(prev);
+				next.delete(rule.id);
+				return next;
+			});
+		}
+	}
+
 	return (
 		<section className="stack-lg" data-testid="projects-view">
 			{/* Top Browse Toolbar & 5 Sub-tabs */}
@@ -432,6 +470,7 @@ export function ProjectsDagView({
 										}}
 									>
 										<div className="task-title-line">
+											<AlertColorBar alertLevel={proj.alertLevel} hasDate={projectHasDate(proj)} />
 											<span className="task-title">{proj.title}</span>
 											<span className={`badge badge-proj-${proj.status.toLowerCase()}`}>
 												{t.projectStatus[proj.status]}
@@ -480,6 +519,10 @@ export function ProjectsDagView({
 									<div className="task-row">
 										<div className="task-title-block">
 											<div className="task-title-line">
+												<AlertColorBar
+													alertLevel={selectedProject.alertLevel}
+													hasDate={projectHasDate(selectedProject)}
+												/>
 												<span className="task-title">{selectedProject.title}</span>
 												<span className={`badge badge-proj-${selectedProject.status.toLowerCase()}`}>
 													{t.projectStatus[selectedProject.status]}
@@ -573,6 +616,7 @@ export function ProjectsDagView({
 													<div className="task-row">
 														<div className="task-title-block">
 															<div className="task-title-line">
+																<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 																<span className="task-title">{task.title}</span>
 																<span className="badge badge-neutral">
 																	{t.taskStatus[task.lifecycle.status]}
@@ -651,6 +695,7 @@ export function ProjectsDagView({
 									<div className="task-row">
 										<div className="task-title-block">
 											<div className="task-title-line">
+												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 												<span className="task-title">{task.title}</span>
 												<span className="badge badge-neutral">
 													{t.taskStatus[task.lifecycle.status]}
@@ -665,9 +710,6 @@ export function ProjectsDagView({
 														{getAreaLabel(task.areaId, lang, area?.name)}
 													</span>
 												) : null}
-												<span className={`badge badge-alert-${task.alertLevel.toLowerCase()}`}>
-													{formatAlertLevelLabel(task.alertLevel, lang)}
-												</span>
 												{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
 													<span className="badge badge-info mono">
 														{t.projects.occBadge(task.occurrenceIndex)}
@@ -732,6 +774,7 @@ export function ProjectsDagView({
 									<div className="task-row">
 										<div className="task-title-block">
 											<div className="task-title-line">
+												<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
 												<span className="task-title">{rule.title}</span>
 												<span
 													className={`badge ${rule.active ? "badge-avail-ready" : "badge-neutral"}`}
@@ -758,9 +801,6 @@ export function ProjectsDagView({
 												<span>
 													{t.recurrenceAnchorField[rule.anchorField]}:{" "}
 													{formatLocalDate(rule.anchorDate, lang)}
-												</span>
-												<span className={`badge badge-alert-${rule.alertLevel.toLowerCase()}`}>
-													{formatAlertLevelLabel(rule.alertLevel, lang)}
 												</span>
 												<span className="muted-text">{t.projects.clickToEditRule}</span>
 											</div>
@@ -807,6 +847,7 @@ export function ProjectsDagView({
 										}}
 									>
 										<div className="task-title-line">
+											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 											<span className="task-title">{task.title}</span>
 											<span className="badge badge-info">{t.projects.typeTask}</span>
 											<span className="badge badge-neutral">
@@ -843,6 +884,7 @@ export function ProjectsDagView({
 										}}
 									>
 										<div className="task-title-line">
+											<AlertColorBar alertLevel={proj.alertLevel} hasDate={projectHasDate(proj)} />
 											<span className="task-title">{proj.title}</span>
 											<span className="badge badge-info">{t.projects.typeProject}</span>
 											<span className={`badge badge-proj-${proj.status.toLowerCase()}`}>
@@ -878,6 +920,7 @@ export function ProjectsDagView({
 									}}
 								>
 									<div className="task-title-line">
+										<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
 										<span className="task-title">{rule.title}</span>
 										<span className="badge badge-info">{t.projects.typeRecurrence}</span>
 										<span className="badge badge-neutral">{t.recurrenceStatus.inactive}</span>
@@ -949,6 +992,7 @@ export function ProjectsDagView({
 												<div className="task-row">
 													<div className="task-title-block">
 														<div className="task-title-line">
+															<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 															<span className="task-title">{task.title}</span>
 															<span className="badge badge-neutral">
 																{t.projects.trashPreviousStatus}:{" "}
@@ -1000,24 +1044,50 @@ export function ProjectsDagView({
 								<div className="stack-md divider-top">
 									<span className="field-label">{t.projects.trashDeletedProjectsLabel}</span>
 									<div className="item-list">
-										{deletedProjects.map((proj) => (
-											<div
-												key={proj.id}
-												className="task-card"
-												data-testid={`trash-project-${proj.id}`}
-											>
-												<div className="task-title-line">
-													<span className="task-title">{proj.title}</span>
-													<span className="badge badge-neutral">{t.projectStatus[proj.status]}</span>
-													{proj.deletedAt !== null ? (
-														<span className="muted-text">
-															{t.projects.trashDeletedAt}:{" "}
-															{formatDateTime(proj.deletedAt, DEFAULT_BEIJING_TZ, lang)}
-														</span>
-													) : null}
+										{deletedProjects.map((proj) => {
+											const isBusy = busyTrashIds.has(proj.id);
+											return (
+												<div
+													key={proj.id}
+													className="task-card"
+													data-testid={`trash-project-${proj.id}`}
+												>
+													<div className="task-row">
+														<div className="task-title-block">
+															<div className="task-title-line">
+																<AlertColorBar
+																	alertLevel={proj.alertLevel}
+																	hasDate={projectHasDate(proj)}
+																/>
+																<span className="task-title">{proj.title}</span>
+																<span className="badge badge-neutral">
+																	{t.projectStatus[proj.status]}
+																</span>
+															</div>
+															{proj.deletedAt !== null ? (
+																<div className="task-meta-line">
+																	<span>
+																		{t.projects.trashDeletedAt}:{" "}
+																		{formatDateTime(proj.deletedAt, DEFAULT_BEIJING_TZ, lang)}
+																	</span>
+																</div>
+															) : null}
+														</div>
+														<div className="btn-row">
+															<button
+																type="button"
+																className="btn btn-ghost btn-sm"
+																data-testid={`restore-project-${proj.id}`}
+																disabled={isBusy || onRestoreProject === undefined}
+																onClick={() => void handleRestoreProject(proj)}
+															>
+																{t.projects.restoreBtn}
+															</button>
+														</div>
+													</div>
 												</div>
-											</div>
-										))}
+											);
+										})}
 									</div>
 								</div>
 							) : null}
@@ -1026,20 +1096,43 @@ export function ProjectsDagView({
 								<div className="stack-md divider-top">
 									<span className="field-label">{t.projects.trashDeletedRulesLabel}</span>
 									<div className="item-list">
-										{deletedRules.map((rule) => (
-											<div key={rule.id} className="task-card" data-testid={`trash-rule-${rule.id}`}>
-												<div className="task-title-line">
-													<span className="task-title">{rule.title}</span>
-													<span className="badge badge-neutral">{t.recurrenceStatus.inactive}</span>
-													{rule.deletedAt !== null ? (
-														<span className="muted-text">
-															{t.projects.trashDeletedAt}:{" "}
-															{formatDateTime(rule.deletedAt, DEFAULT_BEIJING_TZ, lang)}
-														</span>
-													) : null}
+										{deletedRules.map((rule) => {
+											const isBusy = busyTrashIds.has(rule.id);
+											return (
+												<div key={rule.id} className="task-card" data-testid={`trash-rule-${rule.id}`}>
+													<div className="task-row">
+														<div className="task-title-block">
+															<div className="task-title-line">
+																<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
+																<span className="task-title">{rule.title}</span>
+																<span className="badge badge-neutral">
+																	{t.recurrenceStatus.inactive}
+																</span>
+															</div>
+															{rule.deletedAt !== null ? (
+																<div className="task-meta-line">
+																	<span>
+																		{t.projects.trashDeletedAt}:{" "}
+																		{formatDateTime(rule.deletedAt, DEFAULT_BEIJING_TZ, lang)}
+																	</span>
+																</div>
+															) : null}
+														</div>
+														<div className="btn-row">
+															<button
+																type="button"
+																className="btn btn-ghost btn-sm"
+																data-testid={`restore-rule-${rule.id}`}
+																disabled={isBusy || onRestoreRecurrence === undefined}
+																onClick={() => void handleRestoreRule(rule)}
+															>
+																{t.projects.restoreBtn}
+															</button>
+														</div>
+													</div>
 												</div>
-											</div>
-										))}
+											);
+										})}
 									</div>
 								</div>
 							) : null}
