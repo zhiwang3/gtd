@@ -9,6 +9,7 @@
 	],
 	"hiddenBadgeCategories": [
 		"area",
+		"buffer",
 		"status",
 		"warning"
 	]

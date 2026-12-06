@@ -22,7 +22,6 @@ import {
 	formatUtcLocalized,
 	useI18n,
 } from "../i18n.js";
-import type { WorkspaceTab } from "../keyboard.js";
 import { parseTagsInput } from "../validation.js";
 import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
 import { DatePicker } from "./DatePicker.js";
@@ -37,7 +36,6 @@ export interface ReviewViewProps {
 	readonly projects: readonly Project[];
 	readonly areas: readonly Area[];
 	readonly clock: ClockContext;
-	readonly onSwitchTab: (tab: WorkspaceTab) => void;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
 	readonly onAddToToday: (task: Task) => Promise<void>;
 	readonly onMoveToInactive: (task: Task) => Promise<void>;
@@ -77,7 +75,6 @@ export function ReviewView({
 	projects,
 	areas,
 	clock,
-	onSwitchTab,
 	onTransitionTask,
 	onAddToToday,
 	onMoveToInactive,
@@ -360,24 +357,9 @@ export function ReviewView({
 		<section className="stack-lg" data-testid="review-view">
 			{/* Top Summary Header */}
 			<div className="panel">
-				<div className="panel-header">
-					<div>
-						<UiHint id="review.reviewDate" as="p" className="muted-text">
-							{t.review.reviewDateLine(formatLocalDate(review.localDate, lang))}
-						</UiHint>
-					</div>
-					<div className="btn-row">
-						<button
-							type="button"
-							className="badge-btn"
-							data-testid="review-inbox-badge"
-							data-i18n-key={import.meta.env.DEV ? "review.inboxCountBtn" : undefined}
-							onClick={() => onSwitchTab("inbox")}
-						>
-							{t.review.inboxCountBtn} <strong className="mono">{review.inboxCount}</strong>
-						</button>
-					</div>
-				</div>
+				<UiHint id="review.reviewDate" as="p" className="muted-text">
+					{t.review.reviewDateLine(formatLocalDate(review.localDate, lang))}
+				</UiHint>
 
 				<div className="summary-grid mono">
 					<div className="stat-box" data-testid="review-stat-exceptions">
@@ -731,14 +713,6 @@ export function ReviewView({
 										{t.review.stalledSubtitle}
 									</UiHint>
 								</div>
-								<button
-									type="button"
-									className="btn btn-ghost btn-sm"
-									data-i18n-key={import.meta.env.DEV ? "review.openProjects" : undefined}
-									onClick={() => onSwitchTab("projects")}
-								>
-									{t.review.openProjects}
-								</button>
 							</div>
 							<PaginatedList
 								items={review.stalledProjects}

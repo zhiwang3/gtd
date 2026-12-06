@@ -17,7 +17,7 @@
 		"setActive": "转为活跃",
 		"setInactive": "转为非活跃",
 		"restore": "恢复",
-		"recallToInbox": "召回至新建",
+		"recallToInbox": "恢复",
 		"resetAging": "重置老化天数",
 		"wait": "等待",
 		"reopen": "转为活跃",

@@ -109,8 +109,12 @@ const ORIGINAL_ZH_JSON = fs.readFileSync(LOCALE_ZH_PATH, "utf8");
 const ORIGINAL_EN_JSON = fs.readFileSync(LOCALE_EN_PATH, "utf8");
 const ORIGINAL_UI_CONFIG_JSON = fs.readFileSync(UI_CONFIG_PATH, "utf8");
 
+const ORIGINAL_ENABLE_UI_CALIBRATOR = process.env.VITE_ENABLE_UI_CALIBRATOR;
+delete process.env.VITE_ENABLE_UI_CALIBRATOR;
+
 let daemonChild = null;
 let viteServer = null;
+let calibratorViteServer = null;
 let browser = null;
 
 try {
@@ -208,6 +212,8 @@ try {
 	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "新建");
 	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "全部");
 	assert.equal(await page.locator('[data-testid="open-quick-capture-btn"]').count(), 0);
+	assert.equal(await page.locator('[data-testid="dev-calibrator-toggle"]').count(), 0);
+	assert.equal(await page.locator('[data-testid="wip-meter"]').count(), 0);
 	const headerText = await page.locator("header").textContent();
 	assert.ok(headerText && !headerText.includes(daemonTz) && !headerText.includes("Asia/Shanghai"), `Header must hide timezone, got: ${headerText}`);
 
@@ -225,6 +231,29 @@ try {
 	await page.waitForSelector('main[data-ready="inbox"]');
 	await page.waitForSelector('[data-testid="inline-quick-create-form"]');
 	assert.equal(await page.locator('[data-testid="inline-qc-alert"]').count(), 0);
+
+	const taskDateRowRects = await page.evaluate(() => {
+		const grid = document.querySelector('[data-testid="inline-quick-create-form"] .detail-grid');
+		const schedLabel = grid?.querySelector('label[for="inline-qc-scheduled"]')?.getBoundingClientRect();
+		const schedCtrl = document.getElementById("inline-qc-scheduled")?.getBoundingClientRect();
+		const dlLabel = grid?.querySelector('label[for="inline-qc-dl-kind"]')?.getBoundingClientRect();
+		const dlCtrl = document.getElementById("inline-qc-dl-kind")?.getBoundingClientRect();
+		return { schedLabel, schedCtrl, dlLabel, dlCtrl };
+	});
+	assert.ok(taskDateRowRects.schedCtrl && taskDateRowRects.dlCtrl && taskDateRowRects.schedLabel && taskDateRowRects.dlLabel);
+	assert.ok(taskDateRowRects.dlCtrl.left > taskDateRowRects.schedCtrl.right, "Deadline must sit beside Start Date on the same row");
+	assert.ok(
+		Math.abs(taskDateRowRects.schedLabel.top - taskDateRowRects.dlLabel.top) <= 1,
+		`Task date labels misaligned: ${taskDateRowRects.schedLabel.top} vs ${taskDateRowRects.dlLabel.top}`,
+	);
+	assert.ok(
+		Math.abs(taskDateRowRects.schedCtrl.top - taskDateRowRects.dlCtrl.top) <= 1,
+		`Task date controls misaligned: ${taskDateRowRects.schedCtrl.top} vs ${taskDateRowRects.dlCtrl.top}`,
+	);
+	assert.ok(
+		Math.abs(taskDateRowRects.schedCtrl.height - taskDateRowRects.dlCtrl.height) <= 1,
+		`Task date control heights differ: ${taskDateRowRects.schedCtrl.height} vs ${taskDateRowRects.dlCtrl.height}`,
+	);
 	await page.fill("#inline-qc-title", "Live Alpha");
 	await page.click('[data-testid="inline-qc-submit"]');
 	await page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Alpha" }).waitFor({ state: "visible" });
@@ -307,6 +336,30 @@ try {
 	await taskEditor.waitFor({ state: "detached" });
 	await probeCard.waitFor({ state: "detached" });
 
+	// Also seed an Active task with scheduled=targetDate, soft-delete it, and verify Trash Restore returns it to Active (not Inbox)
+	const activeRestoreCreateRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		title: "Restore Original Active Probe",
+		scheduled: targetDate,
+	});
+	assert.equal(activeRestoreCreateRes.status, 201);
+	const activeRestoreTriageRes = await daemonHttpJson(
+		portInfo,
+		"POST",
+		`/tasks/${activeRestoreCreateRes.data.task.id}/triage`,
+		{
+			expectedVersion: activeRestoreCreateRes.data.task.version,
+			targetStatus: "Active",
+		},
+	);
+	assert.equal(activeRestoreTriageRes.status, 200);
+	const activeRestoreDelRes = await daemonHttpJson(
+		portInfo,
+		"DELETE",
+		`/tasks/${activeRestoreCreateRes.data.task.id}`,
+		{ expectedVersion: activeRestoreTriageRes.data.task.version },
+	);
+	assert.equal(activeRestoreDelRes.status, 200);
+
 	await page.keyboard.press("5");
 	await page.waitForSelector('main[data-ready="projects"]');
 	await page.click('[data-testid="browse-subtab-trash"]');
@@ -314,8 +367,38 @@ try {
 	await trashBody.waitFor({ state: "visible" });
 	const trashProbeRow = trashBody.locator('[data-testid^="trash-task-"]', { hasText: "Inbox Isolation Probe" });
 	await trashProbeRow.waitFor({ state: "visible" });
+	assert.equal(await trashProbeRow.locator('[data-testid^="recall-task-"]').textContent(), "恢复");
 	await trashProbeRow.locator('[data-testid^="recall-task-"]').click();
 	await trashProbeRow.waitFor({ state: "detached" });
+
+	const trashActiveRow = trashBody.locator('[data-testid^="trash-task-"]', {
+		hasText: "Restore Original Active Probe",
+	});
+	await trashActiveRow.waitFor({ state: "visible" });
+	assert.equal(await trashActiveRow.locator('[data-testid^="recall-task-"]').textContent(), "恢复");
+	await trashActiveRow.locator('[data-testid^="recall-task-"]').click();
+	await trashActiveRow.waitFor({ state: "detached" });
+
+	const snapAfterActiveRestore = await daemonHttpJson(portInfo, "GET", "/snapshot");
+	const restoredActiveTask = snapAfterActiveRestore.data.tasks.find(
+		(t) => t.id === activeRestoreCreateRes.data.task.id,
+	);
+	assert.ok(restoredActiveTask, "Restored Active probe missing");
+	assert.equal(restoredActiveTask.deletedAt, null);
+	assert.equal(restoredActiveTask.lifecycle.status, "Active");
+	assert.equal(restoredActiveTask.scheduled, targetDate);
+
+	await page.click('[data-testid="browse-subtab-tasks"]');
+	await page
+		.locator('[data-testid="browse-tasks-panel"] [data-testid^="browse-task-"]', {
+			hasText: "Restore Original Active Probe",
+		})
+		.waitFor({ state: "visible" });
+	// Clean up restored Active probe so Lookahead/other checks remain unaffected
+	await daemonHttpJson(portInfo, "POST", `/tasks/${restoredActiveTask.id}/transition`, {
+		expectedVersion: restoredActiveTask.version,
+		targetStatus: "Done",
+	});
 
 	// Clean up probe back in New Task ('1') by abandoning via unified Status selector + Save (auto-closes)
 	await page.keyboard.press("1");
@@ -399,6 +482,7 @@ try {
 	// 4. Today ('2'): verify Round 8 headings ("今日任务", "到期"), hidden h2 & .task-meta-line, hidden Ready, pull Alpha, Beta, Gamma -> triggers Soft WIP 3 / 2, and Focus sync
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
+	assert.equal(await page.locator('[data-testid="wip-meter"]').count(), 0);
 	assert.equal(await page.locator('[data-testid="today-inprogress-section"]').count(), 0);
 	assert.equal(await page.locator('[data-testid="today-view"] h2').count(), 0);
 	assert.equal(await page.locator('[data-testid="today-view"] .task-meta-line').count(), 0);
@@ -556,9 +640,31 @@ try {
 	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
 	await page.locator('text="周期任务已创建。"').waitFor({ state: "visible" });
 
-	// 6b) Create Projects in Create ('1') -> Project tab (verify PopupAlertDotToggle hidden until deadline set + conditional warningLeadDays)
+	// 6b) Create Projects in Create ('1') -> Project tab (verify Status & Deadline side-by-side aligned + PopupAlertDotToggle hidden until deadline set + conditional warningLeadDays)
 	await page.click('[data-testid="new-task-mode-project"]');
 	await page.waitForSelector('[data-testid="create-project-form"]');
+	const projRowRects = await page.evaluate(() => {
+		const grid = document.querySelector('[data-testid="create-project-form"] .detail-grid');
+		const statusLabel = grid?.querySelector('label[for="proj-status"]')?.getBoundingClientRect();
+		const statusCtrl = document.getElementById("proj-status")?.getBoundingClientRect();
+		const dlLabel = grid?.querySelector('label[for="proj-dl-kind"]')?.getBoundingClientRect();
+		const dlCtrl = document.getElementById("proj-dl-kind")?.getBoundingClientRect();
+		return { statusLabel, statusCtrl, dlLabel, dlCtrl };
+	});
+	assert.ok(projRowRects.statusCtrl && projRowRects.dlCtrl && projRowRects.statusLabel && projRowRects.dlLabel);
+	assert.ok(projRowRects.dlCtrl.left > projRowRects.statusCtrl.right, "Project Deadline must sit beside Status on the same row");
+	assert.ok(
+		Math.abs(projRowRects.statusLabel.top - projRowRects.dlLabel.top) <= 1,
+		`Project labels misaligned: ${projRowRects.statusLabel.top} vs ${projRowRects.dlLabel.top}`,
+	);
+	assert.ok(
+		Math.abs(projRowRects.statusCtrl.top - projRowRects.dlCtrl.top) <= 1,
+		`Project controls misaligned: ${projRowRects.statusCtrl.top} vs ${projRowRects.dlCtrl.top}`,
+	);
+	assert.ok(
+		Math.abs(projRowRects.statusCtrl.height - projRowRects.dlCtrl.height) <= 1,
+		`Project control heights differ: ${projRowRects.statusCtrl.height} vs ${projRowRects.dlCtrl.height}`,
+	);
 	assert.equal(await page.locator("#proj-lead").count(), 0);
 	assert.equal(await page.locator('[data-testid="proj-create-alert"]').count(), 0);
 	await page.fill("#proj-title", "Buffer Launch");
@@ -842,6 +948,8 @@ try {
 	await page.keyboard.press("4");
 	await page.waitForSelector('main[data-ready="review"]');
 	assert.equal(await page.locator('[data-testid="review-view"] h2').count(), 0);
+	assert.equal(await page.locator('[data-testid="review-inbox-badge"]').count(), 0);
+	assert.equal(await page.locator('button:has-text("前往浏览视图")').count(), 0);
 	await page.waitForSelector('[data-testid="review-exceptions-section"]');
 	await page.waitForSelector('[data-testid="review-active-pool-section"]');
 	await page.waitForSelector('[data-testid="review-waiting-pool-section"]');
@@ -1045,8 +1153,9 @@ try {
 	assert.ok(
 		lookaheadMainText.includes("Upcoming Warnings") &&
 			lookaheadMainText.includes("Upcoming Deadlines") &&
+			lookaheadMainText.includes("Upcoming Start Dates") &&
 			lookaheadMainText.includes("Upcoming Follow-Ups"),
-		`Missing Round 8 Lookahead EN headings: ${lookaheadMainText}`,
+		`Missing Round 9 Lookahead EN headings: ${lookaheadMainText}`,
 	);
 	const bufferRowEn = page.locator('[data-testid^="project-buffer-"]', { hasText: "Buffer Launch v2" });
 	assert.equal(await bufferRowEn.locator(".buffer-gauge, .wip-bar-track").count(), 0);
@@ -1070,6 +1179,8 @@ try {
 	await page.keyboard.press("4");
 	await page.waitForSelector('main[data-ready="review"]');
 	assert.equal(await page.locator('[data-testid="review-conflicts-section"]').count(), 0);
+	assert.equal(await page.locator('[data-testid="review-inbox-badge"]').count(), 0);
+	assert.equal(await page.locator('button:has-text("Open Browse")').count(), 0);
 	const reviewMainText = await page.locator("main").textContent();
 	assert.ok(reviewMainText && !/[年月日]/.test(reviewMainText), `Unexpected CJK date char in Review EN: ${reviewMainText}`);
 	assert.ok(reviewMainText.includes("Exceptions") && reviewMainText.includes("Active Pool") && reviewMainText.includes("Waiting Pool") && reviewMainText.includes("Inactive Pool"));
@@ -1084,9 +1195,29 @@ try {
 	await page.click('[data-testid="browse-subtab-tasks"]');
 	await page.locator('[data-testid^="browse-task-"]', { hasText: "Daily Filter Check" }).filter({ hasText: "occ #2" }).waitFor({ state: "visible" });
 
-	// 11b. DevUiCalibrator end-to-end persistence in Vite dev server: rename copy, hide visible UiHint, hide visible UiBadge category, reload and verify disk persistence
-	await page.keyboard.press("2");
+	// 11b. Verify DevUiCalibrator is hidden in normal dev, then restart Vite with VITE_ENABLE_UI_CALIBRATOR="true" for calibrator E2E persistence
+	assert.equal(await page.locator('[data-testid="dev-calibrator-toggle"]').count(), 0);
+	await viteServer.close();
+	viteServer = null;
+
+	process.env.VITE_ENABLE_UI_CALIBRATOR = "true";
+	calibratorViteServer = await createServer({
+		configFile: path.resolve(WEB_ROOT, "vite.config.ts"),
+		root: WEB_ROOT,
+		logLevel: "silent",
+		server: {
+			host: "127.0.0.1",
+			port: 0,
+			strictPort: false,
+		},
+	});
+	await calibratorViteServer.listen();
+	const calibratorAddr = calibratorViteServer.httpServer.address();
+	const calibratorWebUrl = `http://127.0.0.1:${calibratorAddr.port}`;
+	await page.goto(calibratorWebUrl, { waitUntil: "domcontentloaded" });
 	await page.waitForSelector('main[data-ready="today"]');
+	await page.click('[data-testid="header-lang-en"]');
+
 	const dueKindBadgeCountBefore = await page
 		.locator('[data-testid="today-scheduled-section"] [data-ui-badge-category="dueKind"]')
 		.count();
@@ -1216,8 +1347,16 @@ try {
 	if (browser !== null) {
 		await browser.close();
 	}
+	if (calibratorViteServer !== null) {
+		await calibratorViteServer.close();
+	}
 	if (viteServer !== null) {
 		await viteServer.close();
+	}
+	if (ORIGINAL_ENABLE_UI_CALIBRATOR === undefined) {
+		delete process.env.VITE_ENABLE_UI_CALIBRATOR;
+	} else {
+		process.env.VITE_ENABLE_UI_CALIBRATOR = ORIGINAL_ENABLE_UI_CALIBRATOR;
 	}
 	if (daemonChild !== null && daemonChild.exitCode === null) {
 		const portInfo = readLiveDaemonPortInfo(tempDir);

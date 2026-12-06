@@ -998,7 +998,7 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 				: (count) => `Upcoming Deadlines (${count})`,
 			scheduledHeading: isZh
 				? (count) => `近期开始 (${count})`
-				: (count) => `Start Dates (${count})`,
+				: (count) => `Upcoming Start Dates (${count})`,
 			followUpsHeading: isZh
 				? (count) => `近期跟进 (${count})`
 				: (count) => `Upcoming Follow-Ups (${count})`,

@@ -171,9 +171,6 @@ export function TodayView({
 		[overdueItems, selectedOverdue],
 	);
 
-	const wipRatioPct =
-		today.wipCap > 0 ? Math.min(100, Math.round((today.wipCount / today.wipCap) * 100)) : 100;
-
 	async function runTaskAction(taskId: TaskId, fn: () => Promise<void>): Promise<void> {
 		setActionError(null);
 		setBusyTaskId(taskId);
@@ -577,7 +574,7 @@ export function TodayView({
 
 	return (
 		<section className="stack-lg" data-testid="today-view">
-			{/* WIP Meter + Filter Strip */}
+			{/* Filter Strip + WIP Warning */}
 			<div className="panel">
 				<UiHint id="today.localDate" as="p" className="muted-text">
 					{t.today.localDateLine(formatLocalDate(today.localDate, lang))}
@@ -618,22 +615,6 @@ export function TodayView({
 									{area[lang]}
 								</button>
 							))}
-						</div>
-					</div>
-					<div className="wip-meter" data-testid="wip-meter">
-						<div className="wip-meter-labels">
-							<span data-i18n-key={import.meta.env.DEV ? "today.softWip" : undefined}>
-								{t.today.softWip}
-							</span>
-							<span className="mono">
-								{today.wipCount} / {today.wipCap}
-							</span>
-						</div>
-						<div className="wip-bar-track">
-							<div
-								className={`wip-bar-fill ${today.wipExceeded ? "wip-bar-exceeded" : ""}`}
-								style={{ width: `${wipRatioPct}%` }}
-							/>
 						</div>
 					</div>
 				</div>

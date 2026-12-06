@@ -719,6 +719,7 @@ h4 {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 10px;
+	align-items: start;
 }
 
 .span-2 {
@@ -763,6 +764,7 @@ input[type="search"],
 input[type="number"],
 select,
 textarea {
+	display: block;
 	width: 100%;
 	padding: 6px 9px;
 	border-radius: var(--radius-sm);
@@ -771,6 +773,14 @@ textarea {
 	color: var(--ink);
 	font: inherit;
 	font-size: 13px;
+	line-height: 1.45;
+}
+
+input[type="text"],
+input[type="search"],
+input[type="number"],
+select {
+	min-height: 33px;
 }
 
 .task-title-btn {
@@ -811,6 +821,7 @@ textarea {
 
 .picker-trigger {
 	width: 100%;
+	min-height: 33px;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -822,6 +833,7 @@ textarea {
 	color: var(--ink);
 	font: inherit;
 	font-size: 13px;
+	line-height: 1.45;
 	cursor: pointer;
 	text-align: left;
 }
@@ -989,12 +1001,12 @@ textarea {
 .deadline-editor {
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
 }
 
 .deadline-controls {
 	display: flex;
 	flex-wrap: wrap;
+	align-items: flex-start;
 	gap: 8px;
 }
 

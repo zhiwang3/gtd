@@ -64,7 +64,10 @@ import { I18nProvider, formatAlertLevelLabel, useHasI18nProvider, useI18n } from
 import { resolveGlobalShortcut, WORKSPACE_TABS, type WorkspaceTab } from "./keyboard.js";
 import { UiConfigProvider, useHasUiConfigProvider } from "./ui-config.js";
 
-const DevUiCalibratorLazy = import.meta.env.DEV
+const ENABLE_DEV_UI_CALIBRATOR =
+	import.meta.env.DEV && import.meta.env.VITE_ENABLE_UI_CALIBRATOR === "true";
+
+const DevUiCalibratorLazy = ENABLE_DEV_UI_CALIBRATOR
 	? lazy(() =>
 			import("./components/DevUiCalibrator.js").then((m) => ({
 				default: m.DevUiCalibrator,
@@ -754,7 +757,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						projects={snapshot.projects}
 						areas={snapshot.areas}
 						clock={clock}
-						onSwitchTab={switchTab}
 						onTransitionTask={(taskId, payload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
@@ -781,9 +783,14 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						clock={clock}
 						onCreateProjectTask={handleCreateProjectTask}
 						onRestoreTask={(taskId: TaskId, payload: RestoreTaskPayload) =>
-							runMutation(() => api.restoreTask(taskId, { restoreToInbox: true, ...payload })).then(
-								() => undefined,
-							)
+							runMutation(() =>
+								api.restoreTask(taskId, {
+									...(payload.expectedVersion !== undefined
+										? { expectedVersion: payload.expectedVersion }
+										: {}),
+									...(payload.supersedeOpenSuccessor ? { supersedeOpenSuccessor: true } : {}),
+								}),
+							).then(() => undefined)
 						}
 						onRestoreProject={(projectId: ProjectId, expectedVersion?: number) =>
 							runMutation(() => api.restoreProject(projectId, expectedVersion)).then(
@@ -873,7 +880,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				}
 			/>
 
-			{import.meta.env.DEV && DevUiCalibratorLazy !== null ? (
+			{ENABLE_DEV_UI_CALIBRATOR && DevUiCalibratorLazy !== null ? (
 				<Suspense fallback={null}>
 					<DevUiCalibratorLazy />
 				</Suspense>

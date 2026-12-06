@@ -86,7 +86,7 @@ flowchart LR
 - [x] Unit：执行 `npm run typecheck` 与 `npm test`（`domain` 24 项、`daemon` 14 项、`cli` 12 项全绿），覆盖全部子命令参数解析、客户端 UUID 与非幂等超时阻断重试、`503`/`ECONNREFUSED` 重试、Windows 混合大小写 `--db`、PID 复用陈旧锁清理与 `starting` 窗口等待、`401` 令牌轮换重试、隐藏 `--timebox` 与 `High/Normal/Low` 展示、移除 `Nudge` 时段限制及默认 `Silent` 提醒级别。
 - [x] Live：运行 `node apps/cli/scripts/live-cli-e2e.mjs`（以及 `live-bfs.mjs` 775 态、`live-daemon-alert.mjs` PASS），验证守护进程运行态（`401` 代理轮换恢复、`--priority high`、`import --replace` 阻断）与关闭态全闭环且无 `--timebox`。
 - [x] Perf：运行 `node apps/cli/scripts/perf-cli-bench.mjs`，`node -e ""` 10 次冷启动基线 median `46.58 ms`（p95 `51.8 ms`），10 次冷启动 `gtd add "perf probe"` 在线 median `133.92 ms`（p95 `141.16 ms`）、离线 median `112.45 ms`（p95 `118.49 ms`），均低于 `250 ms` 阈值（0 错误、10/10 落盘）。
-- [ ] 人工审阅门控：命令语法、冲突交互、终端表格密度与错误提示文案须经操作者实操审阅后方可合入。
+- [x] 人工审阅门控：命令语法、冲突交互、终端表格密度与错误提示文案须经操作者实操审阅后方可合入。
 
 ### PR-06 Phase 4b 键盘优先 Web UI
 
@@ -94,10 +94,10 @@ flowchart LR
 - [x] 涉及文件：`apps/web/package.json`、`apps/web/tsconfig.json`、`apps/web/vite.config.ts`、`apps/web/index.html`、`apps/web/src/**`、`apps/web/test/**`、`apps/web/scripts/**`、`package-lock.json`。
 - [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付中英文双语切换（静态文案与共享动作词抽离至 `locales/zh.json` 与 `en.json`）、语义化 `UiHint`/`UiBadge` 封装与 `ui-config.json` 显隐控制、仅本地开发态生效的 UI 文案与显隐校准浮层（`import.meta.env.DEV` 懒加载并由 Vite `configureServer` 写回源码，生产构建零包含）、“新建”三态创建中心、三层提醒彩色条与弹窗圆点开关、Review 两击项目展开、回收站全类型恢复及真实演示数据脚本。
 - [x] 可见结果：浏览器开发态打开本地地址可通过右下角 UI 校准浮层直接点选改名、隐藏单条注释或同类徽章并持久化写回 JSON 源码（刷新生效）；生产构建不含该编辑浮层且全流程与后端持久化一致。
-- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（55 个模块 144 ms 构建，生产产物 `PROD_BUNDLE_HITS=0`）与 `vitest run`（13 个测试文件共 113 项测试全绿，3.86 s；其中 `apps/web/test/ui.test.tsx` 28/28、`apps/web/test/proxy.test.ts` 3/3），覆盖 `zh.json`/`en.json` 键对齐、`UiHint`/`UiBadge` 显隐、Vite dev 写回中间件校验及 `DevUiCalibrator` 点选交互。
-- [x] Live：运行 `node apps/web/scripts/live-web-e2e.mjs` 同时启动真实 `apps/daemon` 与 Vite dev 服务，驱动真实无头 Chrome 走通全流程并输出 `status: "PASS"`、`consoleErrors: 0`、`pageErrors: 0`（实测校准浮层改名、隐藏单条注释与隐藏同类徽章后刷新持久化并自动还原源码）。
-- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中测 7 轮基线（p50 `80.08 ms`、p95 `120.22 ms`）与 1,000 条任务交互渲染：Today 窗 p50 `99.84 ms`、p95 `114.49 ms`，切换 Review 窗 p50 `120.07 ms`、p95 `121.55 ms`，均低于 `200 ms` 失败阈值（0 错误）。
-- [ ] 人工审阅门控：前端键盘快捷键映射、视觉信息密度、冲突合并与逾期分诊流交互体验须经操作者实操审阅后方可合入。
+- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（55 个模块 139 ms 构建，生产产物 `PROD_BUNDLE_HITS=0`）与 `vitest run`（13 个测试文件共 114 项测试全绿，3.84 s；其中 `apps/web/test/ui.test.tsx` 29/29、`apps/web/test/proxy.test.ts` 3/3），覆盖 `zh.json`/`en.json` 键对齐、`UiHint`/`UiBadge` 显隐、Vite dev 写回中间件校验、`DevUiCalibrator` 默认隐藏（需 `VITE_ENABLE_UI_CALIBRATOR=true` 显式开启）、新建表单对齐、回收站原位恢复与 Review/Today/Lookahead 精简交互。
+- [x] Live：运行 `node apps/web/scripts/live-web-e2e.mjs` 同时启动真实 `apps/daemon` 与 Vite dev 服务，驱动真实无头 Chrome 走通全流程并输出 `status: "PASS"`、`consoleErrors: 0`、`pageErrors: 0`。
+- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中测 7 轮基线（p50 `80.14 ms`、p95 `140.13 ms`）与 1,000 条任务交互渲染：Today 窗 p50 `100.1 ms`、p95 `120.54 ms`，切换 Review 窗 p50 `119.98 ms`、p95 `120.22 ms`，均低于 `200 ms` 失败阈值（0 错误）。
+- [x] 人工审阅门控：前端键盘快捷键映射、视觉信息密度、冲突合并与逾期分诊流交互体验须经操作者实操审阅后方可合入。
 
 ---
 

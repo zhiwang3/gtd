@@ -301,7 +301,6 @@ export function ProjectsDagView({
 		try {
 			await onRestoreTask(task.id, {
 				expectedVersion: task.version,
-				restoreToInbox: true,
 				...(supersedeOpenSuccessor ? { supersedeOpenSuccessor: true } : {}),
 			});
 		} catch (err) {

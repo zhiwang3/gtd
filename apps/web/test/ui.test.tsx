@@ -503,6 +503,17 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 
 		render(<App api={api} initialTab="inbox" pollAlertsMs={0} />);
 		await screen.findByTestId("inline-quick-create-form");
+		expect(screen.queryByTestId("dev-calibrator-toggle")).toBeNull();
+
+		// Task creation form places Start Date & Deadline side-by-side without span-2
+		const taskFormEl = screen.getByTestId("inline-quick-create-form");
+		const taskSchedCell = taskFormEl.querySelector("#inline-qc-scheduled")?.closest(".detail-grid > div");
+		const taskDlCell = taskFormEl.querySelector("#inline-qc-dl-kind")?.closest(".detail-grid > div");
+		expect(taskSchedCell).not.toBeNull();
+		expect(taskDlCell).not.toBeNull();
+		expect(taskDlCell).not.toBe(taskSchedCell);
+		expect(taskSchedCell).not.toHaveClass("span-2");
+		expect(taskDlCell).not.toHaveClass("span-2");
 
 		// 1) Inline quick-create defaults to area-other and hides popup dot & warningLeadDays until date/deadline set
 		expect((screen.getByTestId("inline-qc-area-area-other") as HTMLInputElement).checked).toBe(true);
@@ -514,9 +525,16 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		await waitFor(() => expect(captureCalls).toHaveLength(1));
 		expect(captureCalls[0]).toEqual({ title: "Buy groceries", areaId: "area-life", alertLevel: "Silent" });
 
-		// 2) Switch to New Project mode (hides popup dot & warningLeadDays until deadline set)
+		// 2) Switch to New Project mode (Status & Deadline side-by-side without span-2; hides popup dot & warningLeadDays until deadline set)
 		fireEvent.click(screen.getByTestId("new-task-mode-project"));
 		const projForm = await screen.findByTestId("create-project-form");
+		const projStatusCell = projForm.querySelector("#proj-status")?.closest(".detail-grid > div");
+		const projDlCell = projForm.querySelector("#proj-dl-kind")?.closest(".detail-grid > div");
+		expect(projStatusCell).not.toBeNull();
+		expect(projDlCell).not.toBeNull();
+		expect(projDlCell).not.toBe(projStatusCell);
+		expect(projStatusCell).not.toHaveClass("span-2");
+		expect(projDlCell).not.toHaveClass("span-2");
 		expect((within(projForm).getByTestId("proj-create-area-area-other") as HTMLInputElement).checked).toBe(true);
 		expect(within(projForm).queryByTestId("proj-create-alert")).toBeNull();
 		expect(within(projForm).queryByTestId("proj-create-lead")).toBeNull();
@@ -761,9 +779,9 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		});
 
 		const { unmount } = render(<App api={apiOk} initialTab="today" pollAlertsMs={0} />);
-		await waitFor(() => {
-			expect(screen.getByTestId("wip-meter")).toHaveTextContent("3 / 5");
-		});
+		await screen.findByTestId("today-committed-section");
+		expect(screen.queryByTestId("wip-meter")).toBeNull();
+		expect(screen.queryByTestId("wip-warning-banner")).toBeNull();
 
 		// InProgress section, Start/Pause buttons, h2 title, and Today card meta-line are removed
 		expect(screen.queryByTestId("today-inprogress-section")).toBeNull();
@@ -929,6 +947,7 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		});
 		render(<App api={apiWarn} initialTab="today" pollAlertsMs={0} />);
 		expect(await screen.findByTestId("wip-warning-banner")).toHaveTextContent("6 / 5");
+		expect(screen.queryByTestId("wip-meter")).toBeNull();
 	});
 
 	it("syncs Today area filter with Focus changes and demotes legacy InProgress before removing from Today", async () => {
@@ -1822,16 +1841,18 @@ describe("Browse Hub (ProjectsDagView), RecurrenceEditor, Search & Sort, Closed 
 		expect(within(closedPanel).getByTestId("closed-project-proj-done")).toBeInTheDocument();
 		expect(within(closedPanel).getByTestId("closed-rule-rule-inactive")).toHaveTextContent("周期任务");
 
-		// Trash sub-tab recalls deleted tasks to New Task and handles SUCCESSOR_CONFLICT
+		// Trash sub-tab restores deleted tasks to original location (without restoreToInbox) and handles SUCCESSOR_CONFLICT
 		fireEvent.click(screen.getByTestId("browse-subtab-trash"));
 		const trashPanel = await screen.findByTestId("browse-trash-panel");
 		expect(within(trashPanel).queryByRole("heading", { level: 3 })).toBeNull();
 		expect(within(trashPanel).getByTestId("trash-task-del-1")).toHaveTextContent("Deleted note");
-		fireEvent.click(within(trashPanel).getByTestId("recall-task-del-1"));
+		const recallBtn1 = within(trashPanel).getByTestId("recall-task-del-1");
+		expect(recallBtn1).toHaveTextContent("恢复");
+		fireEvent.click(recallBtn1);
 		await waitFor(() => expect(restoreCalls).toHaveLength(1));
 		expect(restoreCalls[0]).toEqual({
 			id: "del-1",
-			payload: { expectedVersion: 3, restoreToInbox: true },
+			payload: { expectedVersion: 3 },
 		});
 
 		fireEvent.click(within(trashPanel).getByTestId("recall-task-del-rec"));
@@ -1840,7 +1861,7 @@ describe("Browse Hub (ProjectsDagView), RecurrenceEditor, Search & Sort, Closed 
 		await waitFor(() => expect(restoreCalls).toHaveLength(3));
 		expect(restoreCalls[2]).toEqual({
 			id: "del-rec",
-			payload: { expectedVersion: 2, restoreToInbox: true, supersedeOpenSuccessor: true },
+			payload: { expectedVersion: 2, supersedeOpenSuccessor: true },
 		});
 	});
 });
@@ -2124,12 +2145,14 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 
 		render(<App api={api} initialTab="review" pollAlertsMs={0} />);
 
-		// Summary counters match MECE totals (excluding inactive recurrences); conflicts section is hidden when 0 conflicts
+		// Summary counters match MECE totals (excluding inactive recurrences); conflicts section, inbox badge, and openProjects button are hidden
 		expect(await screen.findByTestId("review-stat-exceptions")).toHaveTextContent("1");
 		expect(screen.getByTestId("review-stat-active-pool")).toHaveTextContent("3");
 		expect(screen.getByTestId("review-stat-waiting-pool")).toHaveTextContent("3");
 		expect(screen.getByTestId("review-stat-inactive-pool")).toHaveTextContent("2");
 		expect(screen.queryByTestId("review-conflicts-section")).toBeNull();
+		expect(screen.queryByTestId("review-inbox-badge")).toBeNull();
+		expect(screen.queryByRole("button", { name: zh.review.openProjects })).toBeNull();
 		expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
 
 		// Active Pool: aging badge ONLY when isAging === true, NO Mark Reviewed button, quick actions work
@@ -2261,6 +2284,8 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		expect(within(waitingSection).getByTestId("aging-waiting-badge-wp-aging")).toHaveTextContent("Aging 12d");
 		expect(within(waitingSection).getByTestId("review-reset-aging-wp-aging")).toHaveTextContent("Reset Aging");
 		expect(inactiveToggle).toHaveTextContent("Inactive Pool (2)");
+		expect(screen.queryByRole("button", { name: en.review.openProjects })).toBeNull();
+		expect(screen.queryByTestId("review-inbox-badge")).toBeNull();
 	});
 });
 
@@ -2336,6 +2361,12 @@ describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 la
 			status: "Dropped",
 			droppedAt: TEST_NOW_UTC,
 		});
+		const deletedEnTask = makeTask({
+			id: tid("del-en-1"),
+			title: "Deleted English Task",
+			deletedAt: TEST_NOW_UTC,
+			version: 2,
+		});
 
 		const todayWin: TodayWindow = {
 			localDate: TEST_DATE,
@@ -2361,7 +2392,7 @@ describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 la
 				...createEmptySnapshot(TEST_SETTINGS),
 				areas: [...FIXED_AREA_ENTITIES],
 				projects: [onHoldProj, droppedProj],
-				tasks: [waitingTask, somedayTask],
+				tasks: [waitingTask, somedayTask, deletedEnTask],
 			}),
 			getTodayWindow: async () => todayWin,
 			transitionTask: async (id, payload) => {
@@ -2416,6 +2447,16 @@ describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 la
 		fireEvent.click(screen.getByTestId("browse-subtab-tasks"));
 		expect(await screen.findByTestId("browse-task-someday-en-1")).toHaveTextContent("Future idea");
 		expect(within(screen.getByTestId("browse-task-someday-en-1")).getByTestId("alert-color-bar-none")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("browse-subtab-trash"));
+		expect(await screen.findByTestId("recall-task-del-en-1")).toHaveTextContent("Restore");
+
+		// Switch to Lookahead tab to verify "Upcoming Start Dates" English heading
+		fireEvent.keyDown(document.body, { key: "3" });
+		const enLookaheadSched = await screen.findByTestId("lookahead-scheduled-section");
+		expect(enLookaheadSched).toHaveTextContent("Upcoming Start Dates (0)");
+		expect(screen.getByTestId("lookahead-warnings-section")).toHaveTextContent("Upcoming Warnings (0)");
+		expect(screen.getByTestId("lookahead-deadlines-section")).toHaveTextContent("Upcoming Deadlines (0)");
+		expect(screen.getByTestId("lookahead-followups-section")).toHaveTextContent("Upcoming Follow-Ups (0)");
 	});
 });
 

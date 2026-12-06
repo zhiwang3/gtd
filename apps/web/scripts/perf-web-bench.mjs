@@ -419,7 +419,7 @@ try {
 	await measureTodayLoad(page, previewUrl);
 
 	// Verify real 1k DOM & counts rendered
-	const wipText = await page.locator('[data-testid="wip-meter"]').textContent();
+	const wipText = await page.locator('[data-testid="wip-warning-banner"]').textContent();
 	assert.ok(wipText && wipText.includes("120 / 5"), `Expected 120 / 5 WIP on 1k dataset, got: ${wipText}`);
 	const renderedTodayCards = await page.locator('[data-testid^="today-item-"]').count();
 	assert.ok(renderedTodayCards > 0, "Expected rendered Today cards > 0");
