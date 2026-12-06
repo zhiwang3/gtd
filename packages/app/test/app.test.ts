@@ -1059,4 +1059,112 @@ try {
 			db.close();
 		}
 	});
+
+	it("persists MECE Review pools, 14d somedayReviewDays default, and resetWaitingSince (including conflict copy)", () => {
+		const dir = makeTempDir();
+		const db = openDatabase(path.join(dir, "stage1-mece-review.db"));
+		try {
+			let currentIso = "2026-03-01T10:00:00.000Z";
+			const app = new GtdAppService({
+				db,
+				clockProvider: () => createClockContext(must(parseIsoUtc(currentIso)), UTC),
+			});
+
+			expect(app.getSettings().somedayReviewDays).toBe(14);
+
+			must(app.createProject({ id: "p-active", title: "Active Proj" }));
+			must(app.createProject({ id: "p-hold", title: "Held Proj", status: "OnHold" }));
+			must(app.captureInboxTask({ id: "t-p-act", title: "Proj child", projectId: "p-active" }));
+			must(app.triageTask({ taskId: "t-p-act", targetStatus: "Active" }));
+
+			must(app.captureInboxTask({ id: "t-hold-act", title: "Held child", projectId: "p-hold" }));
+			must(app.triageTask({ taskId: "t-hold-act", targetStatus: "Active" }));
+
+			must(app.captureInboxTask({ id: "t-stand-act", title: "Standalone active" }));
+			must(app.triageTask({ taskId: "t-stand-act", targetStatus: "Active" }));
+
+			must(app.captureInboxTask({ id: "t-stand-wait", title: "Standalone waiting" }));
+			must(
+				app.triageTask({
+					taskId: "t-stand-wait",
+					targetStatus: "Waiting",
+					waitingOn: "Vendor",
+				}),
+			);
+
+			must(app.captureInboxTask({ id: "t-someday", title: "Someday task" }));
+			must(app.triageTask({ taskId: "t-someday", targetStatus: "Someday" }));
+
+			must(
+				app.createRecurrenceSeries({
+					ruleId: "r-paused",
+					firstTaskId: "r-paused-1",
+					title: "Paused recurring",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-03-01",
+					every: 1,
+					unit: "week",
+				}),
+			);
+			must(app.updateRecurrenceRule({ ruleId: "r-paused", active: false }));
+
+			// Advance 14 days
+			currentIso = "2026-03-15T10:00:00.000Z";
+			const revBefore = app.getReviewWindow();
+			expect(revBefore.dueSomedayTasks.map((e) => e.task.id)).toEqual(["t-someday"]);
+			expect(revBefore.dueSomedayTasks[0]!.thresholdDays).toBe(14);
+			expect(revBefore.activePoolTasks.map((e) => e.task.id)).toEqual(["t-stand-act"]);
+			expect(revBefore.activePoolTasks[0]!.isAging).toBe(true);
+			expect(revBefore.activePoolProjects.map((e) => e.project.id)).toEqual(["p-active"]);
+			expect(revBefore.activePoolProjects[0]!.isAging).toBe(true);
+			expect(revBefore.waitingPoolTasks.map((e) => e.task.id)).toEqual(["t-stand-wait"]);
+			expect(revBefore.waitingPoolTasks[0]!.isAging).toBe(true);
+			expect(revBefore.inactivePoolTasks.map((t) => t.id)).toEqual(["t-someday"]);
+			expect(revBefore.inactivePoolProjects.map((p) => p.id)).toEqual(["p-hold"]);
+			expect(revBefore.inactivePoolRecurrences.map((r) => r.id)).toEqual(["r-paused"]);
+
+			// Reset waitingSince via updateTask
+			const waitVersionBefore = app.getSnapshot().tasks.find((t) => t.id === "t-stand-wait")!.version;
+			const resetOutcome = must(
+				app.updateTask({
+					taskId: "t-stand-wait",
+					expectedVersion: waitVersionBefore,
+					resetWaitingSince: true,
+				}),
+			);
+			expect(resetOutcome.status).toBe("applied");
+			if (resetOutcome.status === "applied") {
+				expect(resetOutcome.task.version).toBe(waitVersionBefore + 1);
+				expect(resetOutcome.task.lifecycle.status).toBe("Waiting");
+				if (resetOutcome.task.lifecycle.status === "Waiting") {
+					expect(resetOutcome.task.lifecycle.waitingSince).toBe(currentIso);
+				}
+			}
+
+			const revAfter = app.getReviewWindow();
+			expect(revAfter.waitingPoolTasks[0]!.isAging).toBe(false);
+			expect(revAfter.waitingPoolTasks[0]!.ageDays).toBe(0);
+			expect(revAfter.agingWaitingTasks).toHaveLength(0);
+
+			// Stale expectedVersion with resetWaitingSince: true records updated waitingSince on conflict copy
+			currentIso = "2026-03-16T10:00:00.000Z";
+			const staleOutcome = must(
+				app.updateTask({
+					taskId: "t-stand-wait",
+					expectedVersion: waitVersionBefore,
+					resetWaitingSince: true,
+				}),
+			);
+			expect(staleOutcome.status).toBe("conflict");
+			if (staleOutcome.status === "conflict") {
+				expect(staleOutcome.conflictTask.lifecycle.status).toBe("Waiting");
+				if (staleOutcome.conflictTask.lifecycle.status === "Waiting") {
+					expect(staleOutcome.conflictTask.lifecycle.waitingSince).toBe(currentIso);
+				}
+			}
+		} finally {
+			db.close();
+		}
+	});
 });

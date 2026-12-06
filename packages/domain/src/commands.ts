@@ -652,15 +652,19 @@ export function applyTaskCommand(
 			let nextLifecycle: TaskLifecycle = nextTask.lifecycle;
 			let waitingPaused = nextTask.waitingProjectHoldPaused;
 
-			if (cmd.waitingOn !== undefined || cmd.followUpAt !== undefined) {
-				if (nextTask.lifecycle.status !== "Waiting") {
+			if (
+				cmd.waitingOn !== undefined ||
+				cmd.followUpAt !== undefined ||
+				(cmd.resetWaitingSince === true && nextLifecycle.status === "Waiting")
+			) {
+				if (nextLifecycle.status !== "Waiting") {
 					return err({
 						code: "ILLEGAL_TRANSITION",
 						message: "waitingOn and followUpAt can only be updated while task is in Waiting status.",
 					});
 				}
 				const nextWaitingOn =
-					cmd.waitingOn !== undefined ? cmd.waitingOn.trim() : nextTask.lifecycle.waitingOn;
+					cmd.waitingOn !== undefined ? cmd.waitingOn.trim() : nextLifecycle.waitingOn;
 				if (nextWaitingOn.length === 0) {
 					return err({
 						code: "INVARIANT_VIOLATION",
@@ -669,14 +673,16 @@ export function applyTaskCommand(
 					});
 				}
 				const nextFollowUpAt =
-					cmd.followUpAt !== undefined ? cmd.followUpAt : nextTask.lifecycle.followUpAt;
-				if (nextFollowUpAt !== nextTask.lifecycle.followUpAt) {
+					cmd.followUpAt !== undefined ? cmd.followUpAt : nextLifecycle.followUpAt;
+				if (nextFollowUpAt !== nextLifecycle.followUpAt) {
 					anchorChanged = true;
 				}
+				const nextWaitingSince =
+					cmd.resetWaitingSince === true ? clock.nowUtc : nextLifecycle.waitingSince;
 				nextLifecycle = {
 					status: "Waiting",
 					waitingOn: nextWaitingOn,
-					waitingSince: nextTask.lifecycle.waitingSince,
+					waitingSince: nextWaitingSince,
 					followUpAt: nextFollowUpAt,
 				};
 			}

@@ -774,4 +774,109 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		expect(corsAuthed.status).toBe(200);
 		expect(corsAuthed.headers["access-control-allow-origin"]).toBe("http://localhost:5173");
 	});
+
+	it("exposes MECE ReviewWindow pools, 14d somedayReviewDays default, and resetWaitingSince over HTTP PATCH & Proposal", async () => {
+		const dir = makeTempDir();
+		let nowIso = "2026-03-01T10:00:00.000Z";
+		const clockProvider = (): ClockContext =>
+			createClockContext(must(parseIsoUtc(nowIso)), UTC);
+
+		const daemon = await startDaemon({
+			dataDir: dir,
+			port: 0,
+			alertTickIntervalMs: 60_000,
+			env: { GTD_TZ: "UTC" },
+			clockProvider,
+			runInitialTick: false,
+		});
+		runningDaemons.push(daemon);
+		const auth = daemon.authToken;
+		const authed = (method: string, route: string, body?: unknown) =>
+			reqJson(daemon.baseUrl, method, route, body, auth);
+
+		const settingsRes = await authed("GET", "/settings");
+		expect(settingsRes.status).toBe(200);
+		expect(settingsRes.data["somedayReviewDays"]).toBe(14);
+
+		// Create Waiting, Active, Someday, OnHold project, and paused recurrence
+		await authed("POST", "/projects", { id: "p-hold-http", title: "Held", status: "OnHold" });
+		await authed("POST", "/tasks", { id: "t-wait-reset", title: "Wait HTTP" });
+		await authed("POST", "/tasks/t-wait-reset/triage", {
+			targetStatus: "Waiting",
+			waitingOn: "Ops",
+		});
+		await authed("POST", "/tasks", { id: "t-wait-prop", title: "Wait Proposal" });
+		await authed("POST", "/tasks/t-wait-prop/triage", {
+			targetStatus: "Waiting",
+			waitingOn: "Finance",
+		});
+		await authed("POST", "/tasks", { id: "t-act-pool", title: "Active pool HTTP" });
+		await authed("POST", "/tasks/t-act-pool/triage", { targetStatus: "Active" });
+		await authed("POST", "/tasks", { id: "t-some-pool", title: "Someday HTTP" });
+		await authed("POST", "/tasks/t-some-pool/triage", { targetStatus: "Someday" });
+		await authed("POST", "/recurrence", {
+			ruleId: "r-hold-http",
+			firstTaskId: "r-hold-http-1",
+			title: "Paused HTTP",
+			mode: "StrictCalendar",
+			anchorField: "scheduled",
+			anchorDate: "2026-03-01",
+			every: 1,
+			unit: "week",
+		});
+		await authed("PATCH", "/recurrence/r-hold-http", { active: false });
+
+		// Advance 10 days -> waiting tasks are aging (>= 7d)
+		nowIso = "2026-03-11T10:00:00.000Z";
+		const revBefore = await authed("GET", "/windows/review");
+		expect(revBefore.status).toBe(200);
+		expect((revBefore.data["activePoolTasks"] as Array<Record<string, unknown>>).map((e) => (e["task"] as Record<string, unknown>)["id"])).toEqual(["t-act-pool"]);
+		expect((revBefore.data["waitingPoolTasks"] as Array<Record<string, unknown>>)).toHaveLength(2);
+		expect((revBefore.data["waitingPoolTasks"] as Array<Record<string, unknown>>)[0]!["isAging"]).toBe(true);
+		expect((revBefore.data["inactivePoolTasks"] as Array<Record<string, unknown>>).map((t) => t["id"])).toEqual(["t-some-pool"]);
+		expect((revBefore.data["inactivePoolProjects"] as Array<Record<string, unknown>>).map((p) => p["id"])).toEqual(["p-hold-http"]);
+		expect((revBefore.data["inactivePoolRecurrences"] as Array<Record<string, unknown>>).map((r) => r["id"])).toEqual(["r-hold-http"]);
+
+		// Validation rejects non-boolean resetWaitingSince
+		const badReset = await authed("PATCH", "/tasks/t-wait-reset", {
+			resetWaitingSince: "yes",
+		});
+		expect(badReset.status).toBe(400);
+
+		// PATCH /tasks/:id with resetWaitingSince: true
+		const resetRes = await authed("PATCH", "/tasks/t-wait-reset", {
+			resetWaitingSince: true,
+		});
+		expect(resetRes.status).toBe(200);
+		const resetTask = resetRes.data["task"] as Record<string, unknown>;
+		expect((resetTask["lifecycle"] as Record<string, unknown>)["waitingSince"]).toBe(nowIso);
+
+		// Proposal confirming UpdateTask with resetWaitingSince: true
+		const waitProposal = createCommandProposal({
+			id: "prop-reset-wait-1",
+			proposedBy: "ai",
+			summary: "Reset waiting timer for t-wait-prop",
+			command: {
+				target: "task",
+				command: {
+					kind: "UpdateTask",
+					taskId: must(parseTaskId("t-wait-prop")),
+					resetWaitingSince: true,
+				},
+			},
+			clock: clockProvider(),
+		});
+		const propRes = await authed("POST", "/proposals/confirm", {
+			proposal: waitProposal,
+			approval: { confirmedByUser: true },
+		});
+		expect(propRes.status).toBe(200);
+		const propChanged = propRes.data["changedTasks"] as Array<Record<string, unknown>>;
+		expect((propChanged[0]!["lifecycle"] as Record<string, unknown>)["waitingSince"]).toBe(nowIso);
+
+		const revAfter = await authed("GET", "/windows/review");
+		expect(revAfter.status).toBe(200);
+		const waitingAfter = revAfter.data["waitingPoolTasks"] as Array<Record<string, unknown>>;
+		expect(waitingAfter.every((w) => w["isAging"] === false && w["ageDays"] === 0)).toBe(true);
+	});
 });

@@ -32,6 +32,10 @@ import type {
 	Project,
 	ProjectBuffer,
 	ProjectId,
+	RecurrenceRule,
+	ReviewActiveProjectEntry,
+	ReviewActiveTaskEntry,
+	ReviewWaitingTaskEntry,
 	ReviewWindow,
 	Task,
 	TaskId,
@@ -527,7 +531,61 @@ export function buildLookaheadWindow(
 	};
 }
 
+function compareIsoAsc(a: IsoUtc, b: IsoUtc): number {
+	const msDiff = Date.parse(a) - Date.parse(b);
+	if (msDiff !== 0) {
+		return msDiff;
+	}
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function buildReviewWindow(snapshot: DomainSnapshot, clock: ClockContext): ReviewWindow {
+	const todayWin = buildTodayWindow(snapshot, clock);
+	const lookaheadWin = buildLookaheadWindow(snapshot, clock);
+	const timelineTaskIds = new Set<TaskId>();
+	for (let i = 0; i < todayWin.items.length; i += 1) {
+		const item = todayWin.items[i];
+		if (item !== undefined) {
+			timelineTaskIds.add(item.task.id);
+		}
+	}
+	for (let i = 0; i < todayWin.scheduledDueItems.length; i += 1) {
+		const item = todayWin.scheduledDueItems[i];
+		if (item !== undefined) {
+			timelineTaskIds.add(item.task.id);
+		}
+	}
+	for (let i = 0; i < todayWin.overdueTriageItems.length; i += 1) {
+		const item = todayWin.overdueTriageItems[i];
+		if (item !== undefined) {
+			timelineTaskIds.add(item.task.id);
+		}
+	}
+	for (let i = 0; i < lookaheadWin.warningLeadItems.length; i += 1) {
+		const item = lookaheadWin.warningLeadItems[i];
+		if (item !== undefined) {
+			timelineTaskIds.add(item.task.id);
+		}
+	}
+	for (let i = 0; i < lookaheadWin.scheduledItems.length; i += 1) {
+		const item = lookaheadWin.scheduledItems[i];
+		if (item !== undefined) {
+			timelineTaskIds.add(item.task.id);
+		}
+	}
+	for (let i = 0; i < lookaheadWin.hardDeadlineItems.length; i += 1) {
+		const item = lookaheadWin.hardDeadlineItems[i];
+		if (item !== undefined) {
+			timelineTaskIds.add(item.task.id);
+		}
+	}
+	for (let i = 0; i < lookaheadWin.waitingFollowUpItems.length; i += 1) {
+		const item = lookaheadWin.waitingFollowUpItems[i];
+		if (item !== undefined) {
+			timelineTaskIds.add(item.task.id);
+		}
+	}
+
 	const nowMs = Date.parse(clock.nowUtc);
 	const { projectById, upstreamsByTaskId } = buildSnapshotMaps(snapshot);
 
@@ -542,6 +600,12 @@ export function buildReviewWindow(snapshot: DomainSnapshot, clock: ClockContext)
 	const agingWaitingTasks: AgingTaskEntry[] = [];
 	const dueSomedayTasks: AgingTaskEntry[] = [];
 	const unresolvedConflicts: Task[] = [];
+	const activePoolTasks: ReviewActiveTaskEntry[] = [];
+	const activePoolProjects: ReviewActiveProjectEntry[] = [];
+	const waitingPoolTasks: ReviewWaitingTaskEntry[] = [];
+	const inactivePoolTasks: Task[] = [];
+	const inactivePoolProjects: Project[] = [];
+	const inactivePoolRecurrences: RecurrenceRule[] = [];
 	let inboxCount = 0;
 
 	const inProgressThresholdMs = snapshot.settings.inProgressAgingDays * 86_400_000;
@@ -602,31 +666,59 @@ export function buildReviewWindow(snapshot: DomainSnapshot, clock: ClockContext)
 			} else if (avail === "Ready") {
 				readyTaskIds.add(task.id);
 			}
+			if (task.projectId === null && !timelineTaskIds.has(task.id)) {
+				const elapsedMs = nowMs - Date.parse(task.updatedAt);
+				const ageDays = Math.max(0, Math.floor(elapsedMs / 86_400_000));
+				activePoolTasks.push({
+					task,
+					ageDays,
+					thresholdDays: snapshot.settings.inProgressAgingDays,
+					isAging: elapsedMs >= inProgressThresholdMs,
+				});
+			}
 		} else if (status === "InProgress") {
 			const startedAt = task.firstStartedAt ?? task.lifecycle.stateEnteredAt;
-			const elapsedMs = nowMs - Date.parse(startedAt);
-			if (elapsedMs >= inProgressThresholdMs) {
+			const elapsedIpMs = nowMs - Date.parse(startedAt);
+			if (elapsedIpMs >= inProgressThresholdMs) {
 				agingInProgressTasks.push({
 					task,
-					ageDays: Math.floor(elapsedMs / 86_400_000),
+					ageDays: Math.floor(elapsedIpMs / 86_400_000),
 					thresholdDays: snapshot.settings.inProgressAgingDays,
+				});
+			}
+			if (task.projectId === null && !timelineTaskIds.has(task.id)) {
+				const elapsedMs = nowMs - Date.parse(task.updatedAt);
+				const ageDays = Math.max(0, Math.floor(elapsedMs / 86_400_000));
+				activePoolTasks.push({
+					task,
+					ageDays,
+					thresholdDays: snapshot.settings.inProgressAgingDays,
+					isAging: elapsedMs >= inProgressThresholdMs,
 				});
 			}
 		} else if (status === "Waiting") {
 			const project = task.projectId !== null ? (projectById.get(task.projectId) ?? null) : null;
 			const projectPaused =
 				task.waitingProjectHoldPaused || (project !== null && project.status !== "Active");
-			if (!projectPaused) {
-				const elapsedMs = nowMs - Date.parse(task.lifecycle.waitingSince);
-				if (elapsedMs >= waitingThresholdMs) {
-					agingWaitingTasks.push({
-						task,
-						ageDays: Math.floor(elapsedMs / 86_400_000),
-						thresholdDays: snapshot.settings.waitingAgingDays,
-					});
-				}
+			const elapsedWaitMs = nowMs - Date.parse(task.lifecycle.waitingSince);
+			if (!projectPaused && elapsedWaitMs >= waitingThresholdMs) {
+				agingWaitingTasks.push({
+					task,
+					ageDays: Math.floor(elapsedWaitMs / 86_400_000),
+					thresholdDays: snapshot.settings.waitingAgingDays,
+				});
+			}
+			if (task.projectId === null && !timelineTaskIds.has(task.id)) {
+				const ageDays = Math.max(0, Math.floor(elapsedWaitMs / 86_400_000));
+				waitingPoolTasks.push({
+					task,
+					ageDays,
+					thresholdDays: snapshot.settings.waitingAgingDays,
+					isAging: elapsedWaitMs >= waitingThresholdMs,
+				});
 			}
 		} else if (status === "Someday") {
+			inactivePoolTasks.push(task);
 			const refAt = task.lifecycle.lastReviewedAt ?? task.lifecycle.parkedAt;
 			const elapsedMs = nowMs - Date.parse(refAt);
 			if (elapsedMs >= somedayThresholdMs) {
@@ -644,49 +736,148 @@ export function buildReviewWindow(snapshot: DomainSnapshot, clock: ClockContext)
 		if (
 			project === undefined ||
 			project.deletedAt !== null ||
-			project.conflictOf !== null ||
-			project.status !== "Active"
+			project.conflictOf !== null
 		) {
+			continue;
+		}
+		if (project.status === "OnHold") {
+			inactivePoolProjects.push(project);
+			continue;
+		}
+		if (project.status !== "Active") {
 			continue;
 		}
 		const children = tasksByProjectId.get(project.id) ?? EMPTY_TASKS;
 		let hasInProgressOrReady = false;
 		const waitingTasks: Task[] = [];
 		let earliestFollowUpAt: IsoUtc | null = null;
+		let oldestWaitingSinceMs = Number.POSITIVE_INFINITY;
+		let latestActivityMs = Date.parse(project.updatedAt);
+		let latestActivityAt: IsoUtc = project.updatedAt;
 
 		for (let c = 0; c < children.length; c += 1) {
 			const child = children[c];
 			if (child === undefined) {
 				continue;
 			}
+			const childUpdatedMs = Date.parse(child.updatedAt);
+			if (childUpdatedMs > latestActivityMs) {
+				latestActivityMs = childUpdatedMs;
+				latestActivityAt = child.updatedAt;
+			}
 			if (child.lifecycle.status === "InProgress" || readyTaskIds.has(child.id)) {
 				hasInProgressOrReady = true;
-				break;
-			}
-			if (child.lifecycle.status === "Waiting") {
+			} else if (!hasInProgressOrReady && child.lifecycle.status === "Waiting") {
 				waitingTasks.push(child);
+				const wsMs = Date.parse(child.lifecycle.waitingSince);
+				if (wsMs < oldestWaitingSinceMs) {
+					oldestWaitingSinceMs = wsMs;
+				}
 				const followUpAt = child.lifecycle.followUpAt;
 				if (
 					followUpAt !== null &&
-					(earliestFollowUpAt === null || followUpAt < earliestFollowUpAt)
+					(earliestFollowUpAt === null || compareIsoAsc(followUpAt, earliestFollowUpAt) < 0)
 				) {
 					earliestFollowUpAt = followUpAt;
 				}
 			}
 		}
 
-		if (!hasInProgressOrReady) {
-			if (waitingTasks.length > 0) {
-				waitingOnlyProjects.push({
-					project,
-					waitingTasks,
-					earliestFollowUpAt,
-				});
-			} else {
-				stalledProjects.push(project);
-			}
+		if (hasInProgressOrReady) {
+			const elapsedMs = nowMs - latestActivityMs;
+			const ageDays = Math.max(0, Math.floor(elapsedMs / 86_400_000));
+			activePoolProjects.push({
+				project,
+				latestActivityAt,
+				ageDays,
+				thresholdDays: snapshot.settings.inProgressAgingDays,
+				isAging: elapsedMs >= inProgressThresholdMs,
+			});
+		} else if (waitingTasks.length > 0) {
+			const elapsedMs = nowMs - oldestWaitingSinceMs;
+			const ageDays = Math.max(0, Math.floor(elapsedMs / 86_400_000));
+			waitingOnlyProjects.push({
+				project,
+				waitingTasks,
+				earliestFollowUpAt,
+				ageDays,
+				thresholdDays: snapshot.settings.waitingAgingDays,
+				isAging: elapsedMs >= waitingThresholdMs,
+			});
+		} else {
+			stalledProjects.push(project);
 		}
 	}
+
+	for (let i = 0; i < snapshot.recurrenceRules.length; i += 1) {
+		const rule = snapshot.recurrenceRules[i];
+		if (
+			rule !== undefined &&
+			rule.deletedAt === null &&
+			rule.conflictOf === null &&
+			rule.active === false
+		) {
+			inactivePoolRecurrences.push(rule);
+		}
+	}
+
+	activePoolTasks.sort((a, b) => {
+		if (a.isAging !== b.isAging) {
+			return a.isAging ? -1 : 1;
+		}
+		if (a.ageDays !== b.ageDays) {
+			return b.ageDays - a.ageDays;
+		}
+		const pDiff = formatPriorityRank(a.task.priority) - formatPriorityRank(b.task.priority);
+		if (pDiff !== 0) {
+			return pDiff;
+		}
+		const tsDiff = compareIsoAsc(a.task.updatedAt, b.task.updatedAt);
+		if (tsDiff !== 0) {
+			return tsDiff;
+		}
+		return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0;
+	});
+
+	activePoolProjects.sort((a, b) => {
+		if (a.isAging !== b.isAging) {
+			return a.isAging ? -1 : 1;
+		}
+		if (a.ageDays !== b.ageDays) {
+			return b.ageDays - a.ageDays;
+		}
+		const tsDiff = compareIsoAsc(a.latestActivityAt, b.latestActivityAt);
+		if (tsDiff !== 0) {
+			return tsDiff;
+		}
+		return a.project.id < b.project.id ? -1 : a.project.id > b.project.id ? 1 : 0;
+	});
+
+	waitingPoolTasks.sort((a, b) => {
+		if (a.isAging !== b.isAging) {
+			return a.isAging ? -1 : 1;
+		}
+		if (a.ageDays !== b.ageDays) {
+			return b.ageDays - a.ageDays;
+		}
+		const aWaitSince =
+			a.task.lifecycle.status === "Waiting" ? a.task.lifecycle.waitingSince : a.task.updatedAt;
+		const bWaitSince =
+			b.task.lifecycle.status === "Waiting" ? b.task.lifecycle.waitingSince : b.task.updatedAt;
+		const tsDiff = compareIsoAsc(aWaitSince, bWaitSince);
+		if (tsDiff !== 0) {
+			return tsDiff;
+		}
+		return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0;
+	});
+
+	inactivePoolTasks.sort((a, b) => {
+		const tsDiff = compareIsoAsc(b.updatedAt, a.updatedAt);
+		if (tsDiff !== 0) {
+			return tsDiff;
+		}
+		return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+	});
 
 	return {
 		localDate: clock.localDate,
@@ -699,5 +890,11 @@ export function buildReviewWindow(snapshot: DomainSnapshot, clock: ClockContext)
 		dueSomedayTasks,
 		unresolvedConflicts,
 		inboxCount,
+		activePoolTasks,
+		activePoolProjects,
+		waitingPoolTasks,
+		inactivePoolTasks,
+		inactivePoolProjects,
+		inactivePoolRecurrences,
 	};
 }

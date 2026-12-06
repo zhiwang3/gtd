@@ -510,6 +510,7 @@ export function parseUpdateTaskBody(taskId: string, obj: JsonObject): UpdateTask
 		expectedVersion: expectOptionalNumber(obj, "expectedVersion"),
 		waitingOn: expectOptionalString(obj, "waitingOn"),
 		followUpAt: expectOptionalNullableString(obj, "followUpAt"),
+		resetWaitingSince: expectOptionalBoolean(obj, "resetWaitingSince"),
 	};
 }
 
@@ -1138,6 +1139,7 @@ function parseProposalTaskCommand(obj: JsonObject, prefix: string): TaskCommand 
 					parseIsoUtc,
 					`${prefix}.followUpAt`,
 				),
+				resetWaitingSince: expectOptionalBoolean(obj, "resetWaitingSince", prefix),
 				...parseBrandedTaskEditableFields(obj, prefix),
 			};
 		case "TransitionTask": {

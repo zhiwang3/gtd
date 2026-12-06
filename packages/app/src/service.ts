@@ -135,6 +135,7 @@ export interface UpdateTaskInput extends TaskFieldsInput {
 	readonly expectedVersion?: number | undefined;
 	readonly waitingOn?: string | undefined;
 	readonly followUpAt?: string | null | undefined;
+	readonly resetWaitingSince?: boolean | undefined;
 }
 
 export interface TransitionTaskInput {
@@ -959,7 +960,11 @@ export class GtdAppService {
 
 			if (expRes.value !== undefined && existing.version !== expRes.value) {
 				let incomingLifecycle: TaskLifecycle | undefined;
-				if (input.waitingOn !== undefined || followUpRes.value !== undefined) {
+				if (
+					input.waitingOn !== undefined ||
+					followUpRes.value !== undefined ||
+					input.resetWaitingSince === true
+				) {
 					if (existing.lifecycle.status === "Waiting") {
 						incomingLifecycle = {
 							status: "Waiting",
@@ -967,7 +972,10 @@ export class GtdAppService {
 								input.waitingOn !== undefined && input.waitingOn.trim().length > 0
 									? input.waitingOn.trim()
 									: existing.lifecycle.waitingOn,
-							waitingSince: existing.lifecycle.waitingSince,
+							waitingSince:
+								input.resetWaitingSince === true
+									? clock.nowUtc
+									: existing.lifecycle.waitingSince,
 							followUpAt:
 								followUpRes.value !== undefined
 									? followUpRes.value
@@ -992,6 +1000,7 @@ export class GtdAppService {
 					...fieldsRes.value,
 					waitingOn: input.waitingOn,
 					followUpAt: followUpRes.value,
+					resetWaitingSince: input.resetWaitingSince,
 				},
 				clock,
 			);

@@ -491,7 +491,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
 	lookaheadHorizonDays: 14,
 	inProgressAgingDays: 7,
 	waitingAgingDays: 7,
-	somedayReviewDays: 30,
+	somedayReviewDays: 14,
 	nudgeWindowStart: mustParseLocalTimeHM("09:00"),
 	nudgeWindowEnd: mustParseLocalTimeHM("21:00"),
 	defaultAlertLevel: "Silent",
@@ -668,6 +668,7 @@ export type TaskCommand =
 			readonly taskId: TaskId;
 			readonly waitingOn?: string | undefined;
 			readonly followUpAt?: IsoUtc | null | undefined;
+			readonly resetWaitingSince?: boolean | undefined;
 	  } & TaskEditableFields)
 	| {
 			readonly kind: "TransitionTask";
@@ -949,6 +950,31 @@ export interface WaitingOnlyProjectEntry {
 	readonly project: Project;
 	readonly waitingTasks: readonly Task[];
 	readonly earliestFollowUpAt: IsoUtc | null;
+	readonly ageDays: number;
+	readonly thresholdDays: number;
+	readonly isAging: boolean;
+}
+
+export interface ReviewActiveTaskEntry {
+	readonly task: Task;
+	readonly ageDays: number;
+	readonly thresholdDays: number;
+	readonly isAging: boolean;
+}
+
+export interface ReviewActiveProjectEntry {
+	readonly project: Project;
+	readonly latestActivityAt: IsoUtc;
+	readonly ageDays: number;
+	readonly thresholdDays: number;
+	readonly isAging: boolean;
+}
+
+export interface ReviewWaitingTaskEntry {
+	readonly task: Task;
+	readonly ageDays: number;
+	readonly thresholdDays: number;
+	readonly isAging: boolean;
 }
 
 export interface AgingTaskEntry {
@@ -968,4 +994,10 @@ export interface ReviewWindow {
 	readonly dueSomedayTasks: readonly AgingTaskEntry[];
 	readonly unresolvedConflicts: readonly Task[];
 	readonly inboxCount: number;
+	readonly activePoolTasks: readonly ReviewActiveTaskEntry[];
+	readonly activePoolProjects: readonly ReviewActiveProjectEntry[];
+	readonly waitingPoolTasks: readonly ReviewWaitingTaskEntry[];
+	readonly inactivePoolTasks: readonly Task[];
+	readonly inactivePoolProjects: readonly Project[];
+	readonly inactivePoolRecurrences: readonly RecurrenceRule[];
 }

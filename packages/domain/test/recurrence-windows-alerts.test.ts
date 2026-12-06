@@ -418,7 +418,7 @@ describe("Attention windows (Today, Lookahead, Review) & BatchOverdueTriage", ()
 			),
 		).snapshot;
 
-		// Blocked by Someday (and Someday aging >= 30d)
+		// Blocked by Someday (and Someday aging >= 14d)
 		snap = must(
 			applyTaskCommand(snap, { kind: "CaptureTask", id: tSomedayUp, title: "Someday up" }, d0),
 		).snapshot;
@@ -1515,5 +1515,351 @@ describe("Deterministic alert tick, alertEpoch, and Wake Coalescing", () => {
 
 		const d2330 = evaluateAlertTick(snap, [], c2330);
 		expect(d2330.map((d) => d.taskId)).toEqual([tNightNudge]);
+	});
+});
+
+describe("MECE Review pools, 14d somedayReviewDays, & resetWaitingSince", () => {
+	it("defaults somedayReviewDays to 14 and computes MECE Review pools, project activity aging, and resetWaitingSince", () => {
+		expect(DEFAULT_USER_SETTINGS.somedayReviewDays).toBe(14);
+		expect(DEFAULT_USER_SETTINGS.inProgressAgingDays).toBe(7);
+		expect(DEFAULT_USER_SETTINGS.waitingAgingDays).toBe(7);
+
+		const d0 = createClockContext(must(parseIsoUtc("2026-01-01T10:00:00Z")), UTC);
+		const d5 = createClockContext(must(parseIsoUtc("2026-01-06T10:00:00Z")), UTC);
+		const d8 = createClockContext(must(parseIsoUtc("2026-01-09T10:00:00Z")), UTC);
+		const d13 = createClockContext(must(parseIsoUtc("2026-01-14T10:00:00Z")), UTC);
+		const d14 = createClockContext(must(parseIsoUtc("2026-01-15T10:00:00Z")), UTC);
+
+		let snap = createEmptySnapshot();
+
+		// Timeline tasks that MUST be excluded from activePoolTasks / waitingPoolTasks (MECE)
+		const tTodayCommit = must(parseTaskId("t-today-commit"));
+		const tTodayDue = must(parseTaskId("t-today-due"));
+		const tTodayOverdue = must(parseTaskId("t-today-overdue"));
+		const tTodayIp = must(parseTaskId("t-today-ip"));
+		const tLookSched = must(parseTaskId("t-look-sched"));
+		const tLookWarn = must(parseTaskId("t-look-warn"));
+		const tLookWait = must(parseTaskId("t-look-wait"));
+
+		// Standalone Active pool tasks (not in Today or Lookahead)
+		const tPoolActAgingP2 = must(parseTaskId("t-pool-act-aging-p2"));
+		const tPoolActAgingP1 = must(parseTaskId("t-pool-act-aging-p1"));
+		const tPoolActFresh = must(parseTaskId("t-pool-act-fresh"));
+		const tPoolActFarSched = must(parseTaskId("t-pool-act-far"));
+
+		// Standalone Waiting pool tasks
+		const tPoolWaitAging = must(parseTaskId("t-pool-wait-aging"));
+		const tPoolWaitFresh = must(parseTaskId("t-pool-wait-fresh"));
+
+		// Projects:
+		// 1) Active project whose project.updatedAt is old (d0), but child updated at d13 (1d old -> NOT aging)
+		// 2) Active project whose project.updatedAt and child.updatedAt are old (d0 -> 14d old -> aging)
+		// 3) Waiting-only project (aging >= 7d)
+		// 4) OnHold project with an Active Ready child (must NOT enter activePoolTasks or activePoolProjects; enters inactivePoolProjects)
+		const pActiveFreshChild = must(parseProjectId("p-act-fresh-child"));
+		const pActiveAging = must(parseProjectId("p-act-aging"));
+		const pWaitOnly = must(parseProjectId("p-wait-only-mece"));
+		const pOnHold = must(parseProjectId("p-on-hold-mece"));
+
+		// Someday tasks & inactive recurrence rule
+		const tSomedayNew = must(parseTaskId("t-someday-new"));
+		const tSomedayReviewed = must(parseTaskId("t-someday-reviewed"));
+		const rPaused = must(parseRecurrenceRuleId("r-paused"));
+		const rPausedTask = must(parseTaskId("t-rpaused-1"));
+		const rActive = must(parseRecurrenceRuleId("r-active"));
+		const rActiveTask = must(parseTaskId("t-ractive-1"));
+
+		// Create projects at d0
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: pActiveFreshChild, title: "Active Fresh Child" }, d0),
+		).snapshot;
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: pActiveAging, title: "Active Aging" }, d0),
+		).snapshot;
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: pWaitOnly, title: "Waiting Only" }, d0),
+		).snapshot;
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: pOnHold, title: "Held Proj", status: "OnHold" }, d0),
+		).snapshot;
+
+		// Timeline tasks
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tTodayCommit, title: "Committed", committedForDate: d14.localDate }, d0),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tTodayCommit, targetStatus: "Active" }, d0)).snapshot;
+
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tTodayDue, title: "Due today", scheduled: d14.localDate }, d0),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tTodayDue, targetStatus: "Active" }, d0)).snapshot;
+
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tTodayOverdue, title: "Overdue", scheduled: d5.localDate }, d0),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tTodayOverdue, targetStatus: "Active" }, d0)).snapshot;
+
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tTodayIp, title: "IP" }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tTodayIp, targetStatus: "Active" }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tTodayIp, targetStatus: "InProgress" }, d0)).snapshot;
+
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tLookSched, title: "Look sched", scheduled: must(parsePlainDate("2026-01-20")) }, d0),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tLookSched, targetStatus: "Active" }, d0)).snapshot;
+
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "CaptureTask",
+					id: tLookWarn,
+					title: "Look warn",
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-02-01")), tz: UTC },
+					warningLeadDays: 20,
+				},
+				d0,
+			),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tLookWarn, targetStatus: "Active" }, d0)).snapshot;
+
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tLookWait, title: "Look wait" }, d0)).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: tLookWait,
+					targetStatus: "Waiting",
+					waitingOn: "Vendor",
+					followUpAt: must(parseIsoUtc("2026-01-20T10:00:00Z")),
+				},
+				d0,
+			),
+		).snapshot;
+
+		// Standalone Active pool tasks
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tPoolActAgingP2, title: "Aging P2", priority: "P2" }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tPoolActAgingP2, targetStatus: "Active" }, d0)).snapshot;
+
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tPoolActAgingP1, title: "Aging P1", priority: "P1" }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tPoolActAgingP1, targetStatus: "Active" }, d0)).snapshot;
+
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tPoolActFresh, title: "Fresh Active" }, d8)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tPoolActFresh, targetStatus: "Active" }, d8)).snapshot;
+
+		// Scheduled beyond lookaheadHorizonDays (14d from Jan 15 -> Jan 29; Feb 15 is outside Lookahead)
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tPoolActFarSched, title: "Far Sched", priority: "P3", scheduled: must(parsePlainDate("2026-02-15")) }, d5),
+		).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tPoolActFarSched, targetStatus: "Active" }, d5)).snapshot;
+
+		// Standalone Waiting pool tasks
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tPoolWaitAging, title: "Wait aging" }, d0)).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tPoolWaitAging, targetStatus: "Waiting", waitingOn: "Alice" }, d0),
+		).snapshot;
+
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tPoolWaitFresh, title: "Wait fresh" }, d8)).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: tPoolWaitFresh,
+					targetStatus: "Waiting",
+					waitingOn: "Bob",
+					followUpAt: must(parseIsoUtc("2026-02-20T10:00:00Z")), // outside 14d Lookahead
+				},
+				d8,
+			),
+		).snapshot;
+
+		// Project children
+		const tProjFreshChild1 = must(parseTaskId("t-pfc-1"));
+		const tProjFreshChild2 = must(parseTaskId("t-pfc-2"));
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tProjFreshChild1, title: "Ready child", projectId: pActiveFreshChild }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tProjFreshChild1, targetStatus: "Active" }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tProjFreshChild2, title: "Done child", projectId: pActiveFreshChild }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tProjFreshChild2, targetStatus: "Active" }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tProjFreshChild2, targetStatus: "Done" }, d13)).snapshot;
+
+		const tProjAgingChild = must(parseTaskId("t-pac-1"));
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tProjAgingChild, title: "Aging proj child", projectId: pActiveAging }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tProjAgingChild, targetStatus: "Active" }, d0)).snapshot;
+
+		const tWaitProjChild = must(parseTaskId("t-wpc-1"));
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tWaitProjChild, title: "Wait proj child", projectId: pWaitOnly }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tWaitProjChild, targetStatus: "Waiting", waitingOn: "Legal" }, d0)).snapshot;
+
+		const tOnHoldChild = must(parseTaskId("t-ohc-1"));
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tOnHoldChild, title: "Held child", projectId: pOnHold }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tOnHoldChild, targetStatus: "Active" }, d0)).snapshot;
+
+		// Someday tasks (one parked at d0 -> 13d at d13, 14d at d14; one reviewed at d8)
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tSomedayNew, title: "Someday boundary" }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tSomedayNew, targetStatus: "Someday" }, d0)).snapshot;
+
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tSomedayReviewed, title: "Someday reviewed" }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "TransitionTask", taskId: tSomedayReviewed, targetStatus: "Someday" }, d0)).snapshot;
+		snap = must(applyTaskCommand(snap, { kind: "ReviewSomedayTask", taskId: tSomedayReviewed }, d8)).snapshot;
+
+		// Recurrence rules (one paused, one active)
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId: rPaused,
+					firstTaskId: rPausedTask,
+					title: "Paused habit",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: d0.localDate,
+					every: 1,
+					unit: "week",
+				},
+				d0,
+			),
+		).snapshot;
+		snap = must(applyRecurrenceCommand(snap, { kind: "UpdateRecurrenceRule", ruleId: rPaused, active: false }, d0)).snapshot;
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId: rActive,
+					firstTaskId: rActiveTask,
+					title: "Active habit",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-01-25")),
+					every: 1,
+					unit: "week",
+				},
+				d0,
+			),
+		).snapshot;
+
+		// At d13 (13 days since d0): Someday boundary task is NOT due yet under 14d default, still in inactivePoolTasks
+		const revD13 = buildReviewWindow(snap, d13);
+		expect(revD13.dueSomedayTasks).toHaveLength(0);
+		expect(revD13.inactivePoolTasks.map((t) => t.id)).toEqual([tSomedayReviewed, tSomedayNew]);
+
+		// At d14 (14 days since d0): Someday boundary task IS due with thresholdDays === 14
+		const revD14 = buildReviewWindow(snap, d14);
+		expect(revD14.dueSomedayTasks.map((e) => e.task.id)).toEqual([tSomedayNew]);
+		expect(revD14.dueSomedayTasks[0]!.thresholdDays).toBe(14);
+		expect(revD14.dueSomedayTasks[0]!.ageDays).toBe(14);
+
+		// Verify MECE exclusion & activePoolTasks sorting:
+		// Aging first, higher ageDays first, P1 before P2, then fresh (9d P3 before 6d P2)
+		const activeIds = revD14.activePoolTasks.map((e) => e.task.id);
+		expect(activeIds).toEqual([
+			tPoolActAgingP1,
+			tPoolActAgingP2,
+			tPoolActFarSched,
+			tPoolActFresh,
+		]);
+		expect(revD14.activePoolTasks[0]!.isAging).toBe(true);
+		expect(revD14.activePoolTasks[0]!.ageDays).toBe(14);
+		expect(revD14.activePoolTasks[0]!.thresholdDays).toBe(7);
+		expect(revD14.activePoolTasks[2]!.isAging).toBe(true);
+		expect(revD14.activePoolTasks[2]!.ageDays).toBe(9);
+		expect(revD14.activePoolTasks[3]!.isAging).toBe(false);
+		expect(revD14.activePoolTasks[3]!.ageDays).toBe(6);
+
+		// Verify timeline and OnHold exclusions
+		for (const excluded of [
+			tTodayCommit,
+			tTodayDue,
+			tTodayOverdue,
+			tTodayIp,
+			tLookSched,
+			tLookWarn,
+			tLookWait,
+			tOnHoldChild,
+		]) {
+			expect(activeIds).not.toContain(excluded);
+		}
+
+		// Verify activePoolProjects: pActiveAging (14d, isAging: true) before pActiveFreshChild (latestActivityAt = d13, 1d, isAging: false)
+		expect(revD14.activePoolProjects.map((p) => p.project.id)).toEqual([
+			pActiveAging,
+			pActiveFreshChild,
+		]);
+		expect(revD14.activePoolProjects[0]!.isAging).toBe(true);
+		expect(revD14.activePoolProjects[0]!.ageDays).toBe(14);
+		expect(revD14.activePoolProjects[0]!.latestActivityAt).toBe(d0.nowUtc);
+		expect(revD14.activePoolProjects[1]!.isAging).toBe(false);
+		expect(revD14.activePoolProjects[1]!.ageDays).toBe(1);
+		expect(revD14.activePoolProjects[1]!.latestActivityAt).toBe(d13.nowUtc);
+
+		// Verify waitingOnlyProjects aging
+		expect(revD14.waitingOnlyProjects).toHaveLength(1);
+		expect(revD14.waitingOnlyProjects[0]!.project.id).toBe(pWaitOnly);
+		expect(revD14.waitingOnlyProjects[0]!.ageDays).toBe(14);
+		expect(revD14.waitingOnlyProjects[0]!.thresholdDays).toBe(7);
+		expect(revD14.waitingOnlyProjects[0]!.isAging).toBe(true);
+
+		// Verify waitingPoolTasks (MECE excludes tLookWait and project-bound tWaitProjChild)
+		expect(revD14.waitingPoolTasks.map((w) => w.task.id)).toEqual([
+			tPoolWaitAging,
+			tPoolWaitFresh,
+		]);
+		expect(revD14.waitingPoolTasks[0]!.isAging).toBe(true);
+		expect(revD14.waitingPoolTasks[0]!.ageDays).toBe(14);
+		expect(revD14.waitingPoolTasks[1]!.isAging).toBe(false);
+		expect(revD14.waitingPoolTasks[1]!.ageDays).toBe(6);
+
+		// Verify inactive pools
+		expect(revD14.inactivePoolTasks.map((t) => t.id)).toEqual([tSomedayReviewed, tSomedayNew]);
+		expect(revD14.inactivePoolProjects.map((p) => p.id)).toEqual([pOnHold]);
+		expect(revD14.inactivePoolRecurrences.map((r) => r.id)).toEqual([rPaused]);
+
+		// Reset waitingSince via UpdateTask { resetWaitingSince: true } on standalone & project-bound Waiting tasks
+		const resetStandaloneRes = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "UpdateTask", taskId: tPoolWaitAging, resetWaitingSince: true },
+				d14,
+			),
+		);
+		expect(resetStandaloneRes.events[0]!.eventType).toBe("TaskUpdated");
+		const updatedWait = resetStandaloneRes.changedTasks[0]!;
+		expect(updatedWait.version).toBe(snap.tasks.find((t) => t.id === tPoolWaitAging)!.version + 1);
+		expect(updatedWait.updatedAt).toBe(d14.nowUtc);
+		expect(updatedWait.lifecycle.status).toBe("Waiting");
+		if (updatedWait.lifecycle.status === "Waiting") {
+			expect(updatedWait.lifecycle.waitingSince).toBe(d14.nowUtc);
+		}
+		snap = resetStandaloneRes.snapshot;
+
+		const resetProjWaitRes = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "UpdateTask", taskId: tWaitProjChild, resetWaitingSince: true },
+				d14,
+			),
+		);
+		snap = resetProjWaitRes.snapshot;
+
+		const revAfterReset = buildReviewWindow(snap, d14);
+		const resetStandaloneEntry = revAfterReset.waitingPoolTasks.find((w) => w.task.id === tPoolWaitAging)!;
+		expect(resetStandaloneEntry.isAging).toBe(false);
+		expect(resetStandaloneEntry.ageDays).toBe(0);
+		expect(revAfterReset.waitingPoolTasks.map((w) => w.task.id)).toEqual([
+			tPoolWaitFresh,
+			tPoolWaitAging,
+		]);
+		expect(revAfterReset.waitingOnlyProjects[0]!.isAging).toBe(false);
+		expect(revAfterReset.waitingOnlyProjects[0]!.ageDays).toBe(0);
+		expect(revD14.agingWaitingTasks.map((w) => w.task.id)).toEqual([
+			tLookWait,
+			tPoolWaitAging,
+			tWaitProjChild,
+		]);
+		expect(revAfterReset.agingWaitingTasks.map((w) => w.task.id)).toEqual([tLookWait]);
+		expect(checkDomainInvariants(snap).ok).toBe(true);
 	});
 });
