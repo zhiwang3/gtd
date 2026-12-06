@@ -1,5 +1,7 @@
 # agennt_gtd
 
+**English** | [简体中文](README.zh-CN.md)
+
 Local-first **GTD Commitment & Attention-Gating System** (`TypeScript` + `node:sqlite` + `React` + `Vite`).
 
 Built around a deterministic domain core (`packages/domain`), ACID WAL SQLite storage (`packages/storage`), an always-on HTTP daemon with an escalation alert engine (`apps/daemon`), a thin terminal CLI (`apps/cli`), and a bilingual (`中文` / `English`) keyboard-friendly Web UI (`apps/web`).
@@ -96,10 +98,10 @@ Additional deep harnesses:
 - `node packages/domain/scripts/live-bfs.mjs` (state-space invariant explorer)
 - `node apps/daemon/scripts/live-daemon-alert.mjs` & `perf-daemon-bench.mjs`
 - `node apps/cli/scripts/live-cli-e2e.mjs` & `perf-cli-bench.mjs`
-- Project-local agent verification skill: [verify-gtd](file:///e:/Antigravity/agennt_gtd/.agents/skills/verify-gtd/SKILL.md)
+- Project-local agent verification skill: [verify-gtd](.agents/skills/verify-gtd/SKILL.md)
 
 ## Documentation
 
-- [Product Brief (v1.0)](file:///e:/Antigravity/agennt_gtd/docs/brief.md)
-- [Architecture](file:///e:/Antigravity/agennt_gtd/docs/architecture.md)
-- [Implementation Plan](file:///e:/Antigravity/agennt_gtd/docs/implementation-plan.md)
+- [Product Brief (v1.0)](docs/en/brief.md)
+- [Architecture](docs/en/architecture.md)
+- [Implementation Plan](docs/en/implementation-plan.md)
