@@ -159,6 +159,12 @@ export function createStubApi(overrides?: Partial<GtdApiClient>): GtdApiClient {
 		dueSomedayTasks: [],
 		unresolvedConflicts: [],
 		inboxCount: 0,
+		activePoolTasks: [],
+		activePoolProjects: [],
+		waitingPoolTasks: [],
+		inactivePoolTasks: [],
+		inactivePoolProjects: [],
+		inactivePoolRecurrences: [],
 	};
 
 	const alerts: AlertsOverview = {

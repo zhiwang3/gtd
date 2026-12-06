@@ -155,6 +155,7 @@ export interface TriageTaskPayload {
 	readonly hardDeadline?: AnchoredDeadline | null | undefined;
 	readonly warningLeadDays?: number | null | undefined;
 	readonly alertLevel?: AlertLevel | undefined;
+	readonly resetWaitingSince?: boolean | undefined;
 }
 
 export interface TransitionTaskPayload {

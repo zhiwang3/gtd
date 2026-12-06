@@ -60,7 +60,7 @@ const DEFAULT_SETTINGS_MESSAGES: SettingsValidationMessages = {
 	labels: {
 		todayWipCap: "Today WIP cap",
 		lookaheadHorizonDays: "Lookahead horizon days",
-		inProgressAgingDays: "InProgress aging days",
+		inProgressAgingDays: "Aging Days",
 		waitingAgingDays: "Waiting aging days",
 		somedayReviewDays: "Someday review days",
 		alertTickIntervalMs: "Alert tick interval (ms)",
@@ -73,7 +73,7 @@ const DEFAULT_SETTINGS_MESSAGES: SettingsValidationMessages = {
 export function settingsToDraft(settings: UserSettings): SettingsDraft {
 	return {
 		activeAreaId: settings.activeAreaId,
-		vacationMode: settings.vacationMode,
+		vacationMode: false,
 		todayWipCap: String(settings.todayWipCap),
 		lookaheadHorizonDays: String(settings.lookaheadHorizonDays),
 		inProgressAgingDays: String(settings.inProgressAgingDays),
@@ -194,7 +194,7 @@ export function validateSettingsDraft(
 		ok: true,
 		value: {
 			activeAreaId: draft.activeAreaId,
-			vacationMode: draft.vacationMode,
+			vacationMode: false,
 			todayWipCap,
 			lookaheadHorizonDays,
 			inProgressAgingDays,

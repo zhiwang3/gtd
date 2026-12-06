@@ -92,11 +92,11 @@ flowchart LR
 
 - [x] 依赖：`PR-04` 已合入，与 `PR-05` 互不阻塞。
 - [x] 涉及文件：`apps/web/package.json`、`apps/web/tsconfig.json`、`apps/web/vite.config.ts`、`apps/web/index.html`、`apps/web/src/**`、`apps/web/test/**`、`apps/web/scripts/**`、`package-lock.json`。
-- [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付中英文双语切换（`zh`/`en`，无中英混杂日期）、“新建任务”统一入口（聚合“快速新建”、新建项目与新建重复任务）、隐藏“就绪”与“计划日期”更名“开始日期”、Today 随顶部/设置领域聚焦自动同步过滤且合并“今日承诺”、状态驱动字段显隐的 `TaskEditor`（`活跃/非活跃` 现开始/硬截止日期，设硬截止后才现提前预警天数；`等待` 现跟进日期；`新建任务/完成/放弃` 隐藏状态日期）、“浏览”中心卡片（关键字搜索 + 建立时间/名称排序，含项目列表含关联任务与直录、独立任务列表、循环列表配 `RecurrenceEditor`、已结束列表与回收站一键召回至新建任务），以及未来预览窗与周期回顾窗。
-- [x] 可见结果：浏览器打开本地地址即可通过中/英文流完成“新建任务”多形态创建、浏览中心检索排序与循环编辑、回收站召回、“开始日期”与状态驱动编辑、聚焦默认过滤、今日承诺、3 类温和逾期清理与回顾全周期，且刷新后 100% 与后端持久化一致。
-- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（46 个模块 126 ms 构建）与 `vitest run`（13 个测试文件共 92 项测试全绿，3.06 s；其中 `apps/web/test/ui.test.tsx` 19/19、`apps/web/test/proxy.test.ts` 2/2），覆盖全量 `UpdateRecurrenceRule` 编辑校验、状态驱动 `TaskEditor`、`Today` 聚焦联动、“新建任务”三创入口与“浏览”五子页筛选排序。
+- [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付中英文双语切换（`zh`/`en`，无中英混杂日期）、“新建任务”统一入口、隐藏“就绪”与“计划日期”更名“开始日期”、Today 随领域聚焦自动同步过滤且合并“今日承诺”、状态驱动字段显隐的 `TaskEditor`、“浏览” 5 子页中心与 `RecurrenceEditor`、MECE 补集四分区 `Review`（异常区含 0 条自动隐藏的冲突与停滞项目；活跃无日期/远期池复用 7 天老化阈值；等待池含仅剩等待项目 7 天老化及等待重置老化天数；默认折叠的非活跃孵化池归拢非活跃任务/项目/循环且无老化徽章）、`Settings` 更名“老化天数”与 `somedayReviewDays` 默认 14 天，以及移除休假模式。
+- [x] 可见结果：浏览器打开本地地址即可通过中/英文流完成捕获、浏览检索、MECE 四分区 Review（异常清理、活跃与等待老化处置、等待重置老化、非活跃孵化唤醒）与全生命周期持久化闭环，且刷新后 100% 与后端一致。
+- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（46 个模块 143 ms 构建）与 `vitest run`（13 个测试文件共 96 项测试全绿，3.41 s；其中 `apps/web/test/ui.test.tsx` 20/20、`apps/web/test/proxy.test.ts` 2/2），覆盖 MECE Review 窗口排除与活跃项目/任务老化、`resetWaitingSince` 重置、`somedayReviewDays` 默认 14 天、冲突面板空隐藏及移除休假模式。
 - [x] Live：运行 `node apps/web/scripts/live-web-e2e.mjs` 同时启动真实 `apps/daemon` 与 `apps/web`，驱动真实无头 Chrome 走通全流程并输出 `status: "PASS"`、`consoleErrors: 0`、`pageErrors: 0`，且通过 `live-bfs.mjs` 验证 775 状态穷举 `queueRemaining: 0`、`invariantViolations: 0`。
-- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中测 7 轮基线（p50 `80.03 ms`、p95 `100.43 ms`）与 1,000 条任务交互渲染：Today 窗 p50 `100.16 ms`、p95 `116.28 ms`，切换 Review 窗 p50 `79.97 ms`、p95 `120.18 ms`，均低于 `200 ms` 失败阈值（0 错误）。
+- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中测 7 轮基线（p50 `80.02 ms`、p95 `120.13 ms`）与 1,000 条任务交互渲染：Today 窗 p50 `99.79 ms`、p95 `140.63 ms`，切换 Review 窗 p50 `99.75 ms`、p95 `120.64 ms`，均低于 `200 ms` 失败阈值（0 错误）。
 - [ ] 人工审阅门控：前端键盘快捷键映射、视觉信息密度、冲突合并与逾期分诊流交互体验须经操作者实操审阅后方可合入。
 
 ---

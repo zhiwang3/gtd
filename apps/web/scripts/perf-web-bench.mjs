@@ -148,7 +148,7 @@ function seed1kTasks(dbPath, timeZone) {
 
 	for (let i = 0; i < 1_000; i += 1) {
 		const id = must(parseTaskId(`perf-task-${i}`));
-		const proj = i % 5 === 0 ? null : projects[i % projects.length];
+		const proj = i % 5 === 0 || i >= 950 || (i >= 460 && i < 500) ? null : projects[i % projects.length];
 		const areaId = proj === null ? areas[i % areas.length].id : null;
 
 		let lifecycle = { status: "Active" };
@@ -176,12 +176,19 @@ function seed1kTasks(dbPath, timeZone) {
 			committedForDate = addCalendarDays(clock.localDate, -3);
 		} else if (i < 350) {
 			lifecycle = { status: "Inbox" };
-		} else if (i < 500) {
+		} else if (i < 460) {
 			lifecycle = {
 				status: "Waiting",
 				waitingOn: `Vendor ${i % 10}`,
 				waitingSince: pastIso,
 				followUpAt: nowIso,
+			};
+		} else if (i < 500) {
+			lifecycle = {
+				status: "Waiting",
+				waitingOn: `Vendor ${i % 10}`,
+				waitingSince: pastIso,
+				followUpAt: null,
 			};
 		} else if (i < 700) {
 			lifecycle = {
@@ -191,9 +198,11 @@ function seed1kTasks(dbPath, timeZone) {
 			};
 		} else if (i < 900) {
 			lifecycle = { status: "Done", completedAt: pastIso };
-		} else if (i < 990) {
+		} else if (i < 950) {
 			lifecycle = { status: "Active" };
 			scheduled = addCalendarDays(clock.localDate, (i % 10) + 1);
+		} else if (i < 990) {
+			lifecycle = { status: "Active" };
 		} else {
 			// 10 conflict copies referencing tasks 0..9
 			lifecycle = { status: "Active" };
@@ -424,11 +433,22 @@ try {
 		review1kSamples.push(reviewMs);
 	}
 
-	// Verify real Review data rendered on 1k dataset
+	// Verify real Review MECE sections rendered on 1k dataset
+	await page.waitForSelector('[data-testid="review-exceptions-section"]');
+	await page.waitForSelector('[data-testid="review-active-pool-section"]');
+	await page.waitForSelector('[data-testid="review-waiting-pool-section"]');
+	await page.waitForSelector('[data-testid="review-inactive-pool-section"]');
 	const conflictCardsCount = await page.locator('[data-testid^="conflict-item-"]').count();
 	assert.equal(conflictCardsCount, 10, "Expected 10 unresolved conflict rows rendered in Review");
-	const dueSomedayCount = await page.locator('[data-testid^="due-someday-"]').count();
-	assert.ok(dueSomedayCount > 0, "Expected due Someday rows rendered in Review");
+	const activePoolTaskCardsCount = await page.locator('[data-testid^="active-pool-task-"]').count();
+	assert.ok(activePoolTaskCardsCount > 0, "Expected active pool task rows rendered in Review");
+	const activePoolProjectCardsCount = await page.locator('[data-testid^="active-pool-project-"]').count();
+	assert.ok(activePoolProjectCardsCount > 0, "Expected active pool project rows rendered in Review");
+	const waitingPoolTaskCardsCount = await page.locator('[data-testid^="waiting-pool-task-"]').count();
+	assert.ok(waitingPoolTaskCardsCount > 0, "Expected waiting pool task rows rendered in Review");
+	const inactiveToggleText = await page.locator('[data-testid="review-inactive-toggle"]').textContent();
+	assert.ok(inactiveToggleText && inactiveToggleText.includes("205"), `Expected 205 inactive items in collapsed toggle, got: ${inactiveToggleText}`);
+	assert.equal(await page.locator('[data-testid^="inactive-pool-task-"]').count(), 0, "Inactive pool must be collapsed by default");
 
 	assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join(" | ")}`);
 	assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(" | ")}`);
@@ -455,8 +475,10 @@ try {
 			dependencies: 100,
 			conflicts: 10,
 			renderedTodayCards,
-			renderedReviewDueSomedayCards: dueSomedayCount,
 			renderedReviewConflictCards: conflictCardsCount,
+			renderedReviewActivePoolTaskCards: activePoolTaskCardsCount,
+			renderedReviewActivePoolProjectCards: activePoolProjectCardsCount,
+			renderedReviewWaitingPoolTaskCards: waitingPoolTaskCardsCount,
 		},
 		thresholdMs: THRESHOLD_MS,
 		emptyTodayBaseline: emptyStats,

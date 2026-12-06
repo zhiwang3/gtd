@@ -310,6 +310,47 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		[api, runMutation],
 	);
 
+	const handleReviewAddToToday = useCallback(
+		async (task: Task): Promise<void> => {
+			await runMutation(async () => {
+				let targetVersion = task.version;
+				if (task.lifecycle.status === "Waiting" || task.lifecycle.status === "Someday") {
+					const res = await api.transitionTask(task.id, {
+						targetStatus: "Active",
+						expectedVersion: task.version,
+					});
+					if (res.status === "applied") {
+						targetVersion = res.task.version;
+					}
+				}
+				await api.commitForToday(task.id, { expectedVersion: targetVersion });
+			});
+		},
+		[api, runMutation],
+	);
+
+	const handleReviewMoveToInactive = useCallback(
+		async (task: Task): Promise<void> => {
+			await runMutation(async () => {
+				let targetVersion = task.version;
+				if (task.lifecycle.status === "Waiting" || task.lifecycle.status === "InProgress") {
+					const res = await api.transitionTask(task.id, {
+						targetStatus: "Active",
+						expectedVersion: task.version,
+					});
+					if (res.status === "applied") {
+						targetVersion = res.task.version;
+					}
+				}
+				await api.transitionTask(task.id, {
+					targetStatus: "Someday",
+					expectedVersion: targetVersion,
+				});
+			});
+		},
+		[api, runMutation],
+	);
+
 	const handleCreateProjectTask = useCallback(
 		async (projectId: ProjectId, title: string): Promise<void> => {
 			await runMutation(async () => {
@@ -459,32 +500,27 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						</div>
 
 						{snapshot !== null ? (
-							<>
-								<select
-									aria-label={t.header.focusAriaLabel}
-									className="header-select"
-									value={snapshot.settings.activeAreaId ?? ""}
-									onChange={(e) => {
-										const nextArea = e.target.value ? (e.target.value as AreaId) : null;
-										void runMutation(() => api.updateSettings({ activeAreaId: nextArea }));
-									}}
-								>
-									<option value="">{t.header.focusAllAreas}</option>
-									{FIXED_AREAS.map((area) => (
-										<option key={area.id} value={area.id}>
-											{t.header.focusPrefix(getAreaLabel(area.id, lang, area[lang]))}
-										</option>
-									))}
-									{legacyFocusArea !== undefined ? (
-										<option value={legacyFocusArea.id}>
-											{t.header.focusPrefix(legacyFocusArea.name)}
-										</option>
-									) : null}
-								</select>
-								{snapshot.settings.vacationMode ? (
-									<span className="badge badge-warn">{t.header.vacationMode}</span>
+							<select
+								aria-label={t.header.focusAriaLabel}
+								className="header-select"
+								value={snapshot.settings.activeAreaId ?? ""}
+								onChange={(e) => {
+									const nextArea = e.target.value ? (e.target.value as AreaId) : null;
+									void runMutation(() => api.updateSettings({ activeAreaId: nextArea }));
+								}}
+							>
+								<option value="">{t.header.focusAllAreas}</option>
+								{FIXED_AREAS.map((area) => (
+									<option key={area.id} value={area.id}>
+										{t.header.focusPrefix(getAreaLabel(area.id, lang, area[lang]))}
+									</option>
+								))}
+								{legacyFocusArea !== undefined ? (
+									<option value={legacyFocusArea.id}>
+										{t.header.focusPrefix(legacyFocusArea.name)}
+									</option>
 								) : null}
-							</>
+							</select>
 						) : null}
 
 						<button
@@ -703,8 +739,12 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onTransitionTask={(taskId, payload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
-						onReviewSomeday={(taskId, expectedVersion) =>
-							runMutation(() => api.reviewSomedayTask(taskId, expectedVersion)).then(() => undefined)
+						onAddToToday={handleReviewAddToToday}
+						onMoveToInactive={handleReviewMoveToInactive}
+						onResetWaitingAging={(taskId, expectedVersion) =>
+							runMutation(() =>
+								api.updateTask(taskId, { resetWaitingSince: true, expectedVersion }),
+							).then(() => undefined)
 						}
 						onResolveConflict={(originalTaskId: TaskId, payload: ResolveConflictPayload) =>
 							runMutation(() => api.resolveConflict(originalTaskId, payload)).then(() => undefined)
@@ -712,6 +752,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
+						onOpenRecurrence={(ruleId) => setSelectedRecurrenceId(ruleId)}
 					/>
 				) : activeTab === "projects" ? (
 					<ProjectsDagView

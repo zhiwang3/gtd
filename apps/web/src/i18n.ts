@@ -154,7 +154,6 @@ export interface Translations {
 		readonly focusAriaLabel: string;
 		readonly focusAllAreas: string;
 		readonly focusPrefix: (name: string) => string;
-		readonly vacationMode: string;
 		readonly quickCaptureBtn: string;
 		readonly navAriaLabel: string;
 		readonly langSwitchAria: string;
@@ -445,11 +444,20 @@ export interface Translations {
 		readonly reviewDateLine: (dateStr: string) => string;
 		readonly inboxCountBtn: string;
 		readonly stats: {
-			readonly conflicts: string;
-			readonly stalledProjects: string;
-			readonly waitingProjects: string;
-			readonly aging: string;
-			readonly dueSomeday: string;
+			readonly exceptions: string;
+			readonly activePool: string;
+			readonly waitingPool: string;
+			readonly inactivePool: string;
+		};
+		readonly sections: {
+			readonly exceptionsHeading: (count: number) => string;
+			readonly exceptionsSubtitle: string;
+			readonly activePoolHeading: (count: number) => string;
+			readonly activePoolSubtitle: string;
+			readonly waitingPoolHeading: (count: number) => string;
+			readonly waitingPoolSubtitle: string;
+			readonly inactivePoolToggle: (count: number) => string;
+			readonly inactivePoolSubtitle: string;
 		};
 		readonly conflictsHeading: (count: number) => string;
 		readonly conflictsSubtitle: string;
@@ -485,21 +493,29 @@ export interface Translations {
 		readonly stalledEmpty: string;
 		readonly openProjects: string;
 		readonly stalledBadge: string;
+		readonly activeTasksHeading: (count: number) => string;
+		readonly activeTasksEmpty: string;
+		readonly activeProjectsHeading: (count: number) => string;
+		readonly activeProjectsEmpty: string;
+		readonly latestActivity: string;
+		readonly agingBadge: (days: number) => string;
 		readonly waitingProjectsHeading: (count: number) => string;
 		readonly waitingProjectsSubtitle: string;
 		readonly waitingProjectsEmpty: string;
 		readonly waitingOnlyBadge: (count: number) => string;
 		readonly earliestFollowUp: string;
 		readonly noneSet: string;
-		readonly waitingOnInline: (taskTitle: string, waitingOn: string) => string;
-		readonly agingWaitingHeading: (count: number) => string;
-		readonly agingWaitingEmpty: string;
-		readonly ageWithLimit: (age: number, limit: number) => string;
-		readonly done: string;
-		readonly dueSomedayHeading: (count: number) => string;
-		readonly dueSomedayEmpty: string;
-		readonly somedayAge: (age: number, threshold: number) => string;
-		readonly markReviewed: string;
+		readonly waitingTasksHeading: (count: number) => string;
+		readonly waitingTasksEmpty: string;
+		readonly resetWaitingAging: string;
+		readonly moveToInactive: string;
+		readonly inactiveTasksHeading: (count: number) => string;
+		readonly inactiveTasksEmpty: string;
+		readonly inactiveProjectsHeading: (count: number) => string;
+		readonly inactiveProjectsEmpty: string;
+		readonly inactiveRecurrencesHeading: (count: number) => string;
+		readonly inactiveRecurrencesEmpty: string;
+		readonly dropSeriesPrompt: string;
 		readonly activateBtn: string;
 		readonly dropBtn: string;
 	};
@@ -632,7 +648,6 @@ export interface Translations {
 		readonly thresholdsHeading: string;
 		readonly activeFocusArea: string;
 		readonly allAreasOption: string;
-		readonly vacationMode: string;
 		readonly todayWipCap: string;
 		readonly lookaheadHorizonDays: string;
 		readonly inProgressAgingDays: string;
@@ -776,7 +791,6 @@ export const zh: Translations = {
 		focusAriaLabel: "全局聚焦领域",
 		focusAllAreas: "聚焦：全部领域",
 		focusPrefix: (name) => `聚焦：${name}`,
-		vacationMode: "休假模式",
 		quickCaptureBtn: "快速新建 (c)",
 		navAriaLabel: "主工作区视图",
 		langSwitchAria: "切换界面语言",
@@ -1140,13 +1154,22 @@ export const zh: Translations = {
 		reviewDateLine: (dateStr) => `回顾日期 ${dateStr}`,
 		inboxCountBtn: "待整理任务：",
 		stats: {
-			conflicts: "未解决冲突",
-			stalledProjects: "停滞项目",
-			waitingProjects: "仅剩等待项目",
-			aging: "老化等待",
-			dueSomeday: "待重审非活跃",
+			exceptions: "异常数",
+			activePool: "活跃池",
+			waitingPool: "等待池",
+			inactivePool: "非活跃孵化池",
 		},
-		conflictsHeading: (count) => `未解决的版本冲突 (${count})`,
+		sections: {
+			exceptionsHeading: (count) => `异常区 (${count})`,
+			exceptionsSubtitle: "需要立即处理的版本冲突或无任何活跃/等待子任务的停滞项目。",
+			activePoolHeading: (count) => `活跃无日期 / 远期池 (${count})`,
+			activePoolSubtitle: "尚未纳入今日与前瞻时间轴的活跃任务与活跃项目，长期未动将提示已老化。",
+			waitingPoolHeading: (count) => `等待池 (${count})`,
+			waitingPoolSubtitle: "受限于外部事项的等待项目，以及未纳入时间轴的等待任务。",
+			inactivePoolToggle: (count) => `非活跃孵化池 (${count})`,
+			inactivePoolSubtitle: "暂不推进的非活跃任务、非活跃项目与已停用循环规则，随时可重新激活或清理。",
+		},
+		conflictsHeading: (count) => `未解决冲突 (${count})`,
 		conflictsSubtitle: "并发编辑保留为冲突副本 (INV-10)，请对比字段并明确选择保留或合并。",
 		conflictsEmpty: "暂无未解决的冲突。",
 		conflictBadge: "版本冲突",
@@ -1180,21 +1203,29 @@ export const zh: Translations = {
 		stalledEmpty: "暂无停滞的活跃项目。",
 		openProjects: "前往浏览视图",
 		stalledBadge: "已停滞",
-		waitingProjectsHeading: (count) => `仅剩等待的项目 (${count})`,
+		activeTasksHeading: (count) => `未进时间轴的活跃任务 (${count})`,
+		activeTasksEmpty: "暂无未进时间轴的活跃任务。",
+		activeProjectsHeading: (count) => `活跃项目 (${count})`,
+		activeProjectsEmpty: "暂无活跃池项目。",
+		latestActivity: "最近活动",
+		agingBadge: (days) => `已老化 ${days} 天`,
+		waitingProjectsHeading: (count) => `仅剩等待项目 (${count})`,
 		waitingProjectsSubtitle: "完全受限于外部等待事项的活跃项目。",
-		waitingProjectsEmpty: "暂无仅剩等待的项目。",
+		waitingProjectsEmpty: "暂无仅剩等待项目。",
 		waitingOnlyBadge: (count) => `仅剩等待 (${count})`,
 		earliestFollowUp: "最早跟进时间",
 		noneSet: "未设置",
-		waitingOnInline: (taskTitle, waitingOn) => `${taskTitle} — 等待：${waitingOn}`,
-		agingWaitingHeading: (count) => `老化等待 (${count})`,
-		agingWaitingEmpty: "暂无超龄的等待任务。",
-		ageWithLimit: (age, limit) => `已等待 ${age} 天（阈值 ${limit} 天）`,
-		done: "完成",
-		dueSomedayHeading: (count) => `待重审的非活跃任务 (${count})`,
-		dueSomedayEmpty: "暂无到期需要重审的非活跃任务。",
-		somedayAge: (age, threshold) => `已停放/距上次重审 ${age} 天（阈值 ${threshold} 天）`,
-		markReviewed: "标记已重审",
+		waitingTasksHeading: (count) => `未进时间轴的等待任务 (${count})`,
+		waitingTasksEmpty: "暂无未进时间轴的等待任务。",
+		resetWaitingAging: "重置老化天数",
+		moveToInactive: "转为非活跃",
+		inactiveTasksHeading: (count) => `非活跃任务 (${count})`,
+		inactiveTasksEmpty: "暂无非活跃任务。",
+		inactiveProjectsHeading: (count) => `非活跃项目 (${count})`,
+		inactiveProjectsEmpty: "暂无非活跃项目。",
+		inactiveRecurrencesHeading: (count) => `非活跃循环规则 (${count})`,
+		inactiveRecurrencesEmpty: "暂无非活跃循环规则。",
+		dropSeriesPrompt: "选择重复系列处理方式：",
 		activateBtn: "转为活跃",
 		dropBtn: "放弃",
 	},
@@ -1324,13 +1355,12 @@ export const zh: Translations = {
 		languageHint: "即时切换中英文界面与日期格式（保存在本地浏览器）。",
 		zhLabel: "中文",
 		enLabel: "English",
-		thresholdsHeading: "聚焦、休假与阈值设置",
+		thresholdsHeading: "聚焦与阈值设置",
 		activeFocusArea: "当前聚焦领域",
 		allAreasOption: "全部领域（不筛选）",
-		vacationMode: "休假模式（抑制常规提醒，重要弹窗仍会触发）",
 		todayWipCap: "今日任务软上限 (WIP Cap)",
 		lookaheadHorizonDays: "前瞻天数",
-		inProgressAgingDays: "进行中超龄阈值（天）",
+		inProgressAgingDays: "老化天数",
 		waitingAgingDays: "等待超龄阈值（天）",
 		somedayReviewDays: "非活跃重审周期（天）",
 		defaultAlertLevel: "默认提醒方式",
@@ -1471,7 +1501,6 @@ export const en: Translations = {
 		focusAriaLabel: "Global Active Focus Area",
 		focusAllAreas: "Focus: All Areas",
 		focusPrefix: (name) => `Focus: ${name}`,
-		vacationMode: "Vacation Mode",
 		quickCaptureBtn: "Quick Create (c)",
 		navAriaLabel: "Primary Workspace Views",
 		langSwitchAria: "Switch interface language",
@@ -1835,11 +1864,20 @@ export const en: Translations = {
 		reviewDateLine: (dateStr) => `Review date ${dateStr}`,
 		inboxCountBtn: "New Tasks:",
 		stats: {
-			conflicts: "Unresolved Conflicts",
-			stalledProjects: "Stalled Projects",
-			waitingProjects: "Waiting-Only Projects",
-			aging: "Aging Waiting",
-			dueSomeday: "Due Inactive",
+			exceptions: "Exceptions",
+			activePool: "Active Pool",
+			waitingPool: "Waiting Pool",
+			inactivePool: "Inactive Pool",
+		},
+		sections: {
+			exceptionsHeading: (count) => `Exceptions (${count})`,
+			exceptionsSubtitle: "Version conflicts requiring resolution and stalled active projects with zero active or waiting tasks.",
+			activePoolHeading: (count) => `Active Unscheduled / Horizon Pool (${count})`,
+			activePoolSubtitle: "Active tasks and projects outside Today and Lookahead; untouched items show an aging badge.",
+			waitingPoolHeading: (count) => `Waiting Pool (${count})`,
+			waitingPoolSubtitle: "Projects blocked only on Waiting tasks and standalone Waiting tasks outside the timeline.",
+			inactivePoolToggle: (count) => `Inactive Incubation Pool (${count})`,
+			inactivePoolSubtitle: "Inactive tasks, inactive projects, and paused recurrence rules ready to reactivate or abandon.",
 		},
 		conflictsHeading: (count) => `Unresolved Conflicts (${count})`,
 		conflictsSubtitle: "Concurrent edits preserved as conflict copies (INV-10). Compare fields and resolve explicitly.",
@@ -1875,21 +1913,29 @@ export const en: Translations = {
 		stalledEmpty: "No stalled active projects.",
 		openProjects: "Open Browse",
 		stalledBadge: "Stalled",
+		activeTasksHeading: (count) => `Unscheduled / Horizon Active Tasks (${count})`,
+		activeTasksEmpty: "No active tasks outside the timeline.",
+		activeProjectsHeading: (count) => `Active Projects (${count})`,
+		activeProjectsEmpty: "No active projects in this pool.",
+		latestActivity: "Latest activity",
+		agingBadge: (days) => `Aging ${days}d`,
 		waitingProjectsHeading: (count) => `Waiting-Only Projects (${count})`,
 		waitingProjectsSubtitle: "Active projects blocked solely on delegated/external Waiting items.",
 		waitingProjectsEmpty: "No waiting-only projects.",
 		waitingOnlyBadge: (count) => `Waiting Only (${count})`,
 		earliestFollowUp: "Earliest follow-up",
 		noneSet: "None set",
-		waitingOnInline: (taskTitle, waitingOn) => `${taskTitle} — waiting on ${waitingOn}`,
-		agingWaitingHeading: (count) => `Aging Waiting (${count})`,
-		agingWaitingEmpty: "No aging Waiting tasks.",
-		ageWithLimit: (age, limit) => `${age}d (limit ${limit}d)`,
-		done: "Complete",
-		dueSomedayHeading: (count) => `Due Inactive Review (${count})`,
-		dueSomedayEmpty: "No Inactive tasks due for periodic review.",
-		somedayAge: (age, threshold) => `${age}d since parked/reviewed (threshold ${threshold}d)`,
-		markReviewed: "Mark Reviewed",
+		waitingTasksHeading: (count) => `Waiting Tasks (${count})`,
+		waitingTasksEmpty: "No waiting tasks outside the timeline.",
+		resetWaitingAging: "Reset Aging",
+		moveToInactive: "Set Inactive",
+		inactiveTasksHeading: (count) => `Inactive Tasks (${count})`,
+		inactiveTasksEmpty: "No inactive tasks.",
+		inactiveProjectsHeading: (count) => `Inactive Projects (${count})`,
+		inactiveProjectsEmpty: "No inactive projects.",
+		inactiveRecurrencesHeading: (count) => `Inactive Recurrence Rules (${count})`,
+		inactiveRecurrencesEmpty: "No inactive recurrence rules.",
+		dropSeriesPrompt: "Choose recurrence series action:",
 		activateBtn: "Set Active",
 		dropBtn: "Abandon",
 	},
@@ -2019,13 +2065,12 @@ export const en: Translations = {
 		languageHint: "Switch UI labels and date formatting immediately (stored locally).",
 		zhLabel: "中文",
 		enLabel: "English",
-		thresholdsHeading: "Focus, Vacation & Thresholds",
+		thresholdsHeading: "Focus & Thresholds",
 		activeFocusArea: "Active Focus Area",
 		allAreasOption: "All Areas (No filter)",
-		vacationMode: "Vacation mode (suppresses Nudge; Critical still pierces)",
 		todayWipCap: "Today WIP Cap",
 		lookaheadHorizonDays: "Lookahead Horizon Days",
-		inProgressAgingDays: "InProgress Aging Days",
+		inProgressAgingDays: "Aging Days",
 		waitingAgingDays: "Waiting Aging Days",
 		somedayReviewDays: "Inactive Review Days",
 		defaultAlertLevel: "Default Alert Level",

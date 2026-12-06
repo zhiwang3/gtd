@@ -115,18 +115,6 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 							/>
 						</div>
 
-						<div className="checkbox-field span-2">
-							<label htmlFor="set-vacation" className="checkbox-label">
-								<input
-									id="set-vacation"
-									type="checkbox"
-									checked={draft.vacationMode}
-									onChange={(e) => setDraft({ ...draft, vacationMode: e.target.checked })}
-								/>
-								<span>{t.settings.vacationMode}</span>
-							</label>
-						</div>
-
 						<div>
 							<label htmlFor="set-wip-cap" className="field-label">
 								{t.settings.todayWipCap}
@@ -157,6 +145,23 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 							{fieldErrors.lookaheadHorizonDays ? (
 								<div className="field-error" role="alert" data-testid="settings-error-lookaheadHorizonDays">
 									{fieldErrors.lookaheadHorizonDays}
+								</div>
+							) : null}
+						</div>
+
+						<div>
+							<label htmlFor="set-ip-aging" className="field-label">
+								{t.settings.inProgressAgingDays}
+							</label>
+							<input
+								id="set-ip-aging"
+								type="number"
+								value={draft.inProgressAgingDays}
+								onChange={(e) => setDraft({ ...draft, inProgressAgingDays: e.target.value })}
+							/>
+							{fieldErrors.inProgressAgingDays ? (
+								<div className="field-error" role="alert" data-testid="settings-error-inProgressAgingDays">
+									{fieldErrors.inProgressAgingDays}
 								</div>
 							) : null}
 						</div>

@@ -233,11 +233,14 @@ try {
 	await page.waitForSelector('main[data-ready="lookahead"]');
 	assert.equal(await page.locator('text="Inbox Isolation Probe"').count(), 0);
 
-	// 2. Settings ('6'): verify area CRUD, nudge window, & inProgressAgingDays are hidden, set todayWipCap = 2
+	// 2. Settings ('6'): verify area CRUD, nudge window, & vacationMode are hidden, #set-ip-aging labeled "老化天数", set todayWipCap = 2
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
 	assert.equal(await page.locator('[data-testid="create-area-form"]').count(), 0);
-	assert.equal(await page.locator("#set-nudge-start, #set-nudge-end, #set-ip-aging").count(), 0);
+	assert.equal(await page.locator("#set-nudge-start, #set-nudge-end, #set-vacation").count(), 0);
+	assert.equal(await page.locator('label[for="set-ip-aging"]').textContent(), "老化天数");
+	assert.equal(await page.locator("#set-ip-aging").inputValue(), "7");
+	assert.equal(await page.locator("#set-someday-days").inputValue(), "14");
 	assert.equal(await page.locator('[data-testid^="settings-area-"]').count(), 5);
 	await page.fill("#set-wip-cap", "2");
 	await page.click('[data-testid="settings-form"] button[type="submit"]');
@@ -672,7 +675,7 @@ try {
 	await page.keyboard.press("Escape");
 	await projectEditor.waitFor({ state: "detached" });
 
-	// 8. Version conflict + Stalled Project click -> Review ('4'), verify DependencyBroken/BlockedBySomeday/AgingInProgress removed
+	// 8. Version conflict + 4-Section MECE Review ('4')
 	const snapAfterProjects = await daemonHttpJson(portInfo, "GET", "/snapshot");
 	const alphaTask = snapAfterProjects.data.tasks.find((t) => t.title === "Live Alpha" && t.conflictOf === null);
 	assert.ok(alphaTask, "Expected Live Alpha task in snapshot");
@@ -689,13 +692,68 @@ try {
 	});
 	assert.equal(conflictRes.status, 409);
 
+	// Seed MECE pool fixtures: standalone Active, standalone Waiting, Waiting-only Project, OnHold Project, Someday task, Inactive Recurrence
+	const apTaskRes = await daemonHttpJson(portInfo, "POST", "/tasks", { title: "Active Pool Standalone" });
+	assert.equal(apTaskRes.status, 201);
+	await daemonHttpJson(portInfo, "POST", `/tasks/${apTaskRes.data.task.id}/triage`, {
+		expectedVersion: apTaskRes.data.task.version,
+		targetStatus: "Active",
+	});
+
+	const wpTaskRes = await daemonHttpJson(portInfo, "POST", "/tasks", { title: "Waiting Pool Standalone" });
+	assert.equal(wpTaskRes.status, 201);
+	await daemonHttpJson(portInfo, "POST", `/tasks/${wpTaskRes.data.task.id}/triage`, {
+		expectedVersion: wpTaskRes.data.task.version,
+		targetStatus: "Waiting",
+		waitingOn: "外部",
+	});
+
+	const wpProjRes = await daemonHttpJson(portInfo, "POST", "/projects", { title: "Waiting Only Review Project" });
+	assert.equal(wpProjRes.status, 201);
+	const wpProjChildRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		title: "Waiting Only Child",
+		projectId: wpProjRes.data.project.id,
+	});
+	assert.equal(wpProjChildRes.status, 201);
+	await daemonHttpJson(portInfo, "POST", `/tasks/${wpProjChildRes.data.task.id}/triage`, {
+		expectedVersion: wpProjChildRes.data.task.version,
+		targetStatus: "Waiting",
+		waitingOn: "外部",
+	});
+
+	const holdProjRes = await daemonHttpJson(portInfo, "POST", "/projects", {
+		title: "Inactive Held Project",
+		status: "OnHold",
+	});
+	assert.equal(holdProjRes.status, 201);
+
+	const pausedRuleRes = await daemonHttpJson(portInfo, "POST", "/recurrence", {
+		title: "Inactive Review Rule",
+		mode: "StrictCalendar",
+		anchorField: "scheduled",
+		anchorDate: todayLocal,
+		every: 1,
+		unit: "week",
+		areaId: "area-other",
+	});
+	assert.equal(pausedRuleRes.status, 201);
+	await daemonHttpJson(portInfo, "PATCH", `/recurrence/${pausedRuleRes.data.rule.id}`, {
+		expectedVersion: pausedRuleRes.data.rule.version,
+		active: false,
+	});
+
 	await page.keyboard.press("4");
 	await page.waitForSelector('main[data-ready="review"]');
-	assert.equal(
-		await page.locator('[data-testid="review-dependency-broken-section"], [data-testid="review-blocked-someday-section"], [data-testid="review-aging-inprogress-section"]').count(),
-		0,
-	);
-	const conflictCard = page.locator('[data-testid^="conflict-item-"]', {
+	await page.waitForSelector('[data-testid="review-exceptions-section"]');
+	await page.waitForSelector('[data-testid="review-active-pool-section"]');
+	await page.waitForSelector('[data-testid="review-waiting-pool-section"]');
+	await page.waitForSelector('[data-testid="review-inactive-pool-section"]');
+
+	// Conflict panel is red at top when > 0 conflicts, then completely hides once resolved
+	const conflictSection = page.locator('[data-testid="review-conflicts-section"]');
+	await conflictSection.waitFor({ state: "visible" });
+	assert.ok((await conflictSection.getAttribute("class"))?.includes("panel-accent-danger"));
+	const conflictCard = conflictSection.locator('[data-testid^="conflict-item-"]', {
 		hasText: "Live Alpha (Remote Conflict)",
 	});
 	await conflictCard.waitFor({ state: "visible" });
@@ -703,10 +761,71 @@ try {
 	const mergeForm = conflictCard.locator('[data-testid^="conflict-merge-form-"]');
 	await mergeForm.locator('input[type="text"]').first().fill("Live Alpha (Merged)");
 	await mergeForm.locator('button:has-text("确认合并")').click();
-	await conflictCard.waitFor({ state: "detached" });
+	await conflictSection.waitFor({ state: "detached" });
 
-	// Click Stalled Project card ("Buffer Launch v2") in Review -> opens ProjectEditor -> close -> reopen -> verify read-only!
-	const stalledProjCard = page.locator('[data-testid^="stalled-project-"]', { hasText: "Buffer Launch v2" });
+	// Active Pool: verify no "已重审" button, move Active Pool Standalone -> Inactive
+	const apCard = page.locator('[data-testid="review-active-tasks-list"] [data-testid^="active-pool-task-"]', {
+		hasText: "Active Pool Standalone",
+	});
+	await apCard.waitFor({ state: "visible" });
+	assert.equal(await page.locator('button:has-text("已重审")').count(), 0);
+	await apCard.locator('[data-testid^="review-active-inactive-"]').click();
+	await apCard.waitFor({ state: "detached" });
+
+	// Waiting Pool: verify Waiting-Only Project moved here, and Reset Aging sends PATCH /tasks/:id { resetWaitingSince: true }
+	await page.locator('[data-testid="review-waiting-pool-section"] [data-testid^="waiting-project-"]', {
+		hasText: "Waiting Only Review Project",
+	}).waitFor({ state: "visible" });
+	const wpCard = page.locator('[data-testid="review-waiting-tasks-list"] [data-testid^="waiting-pool-task-"]', {
+		hasText: "Waiting Pool Standalone",
+	});
+	await wpCard.waitFor({ state: "visible" });
+	const wpVersionBefore = wpTaskRes.data.task.version + 1;
+	await wpCard.locator('[data-testid^="review-reset-aging-"]').click();
+	await waitFor(
+		async () => {
+			const snap = await daemonHttpJson(portInfo, "GET", "/snapshot");
+			const t = snap.data.tasks.find((item) => item.id === wpTaskRes.data.task.id);
+			return t && t.version > wpVersionBefore;
+		},
+		4000,
+		80,
+		"Reset Waiting Aging updates task version",
+	);
+
+	// Inactive Incubation Pool: collapsed by default, expanding shows Someday task (no aging badge), OnHold project, and inactive rule
+	const inactiveToggle = page.locator('[data-testid="review-inactive-toggle"]');
+	assert.equal(await inactiveToggle.getAttribute("aria-expanded"), "false");
+	assert.equal(await page.locator('[data-testid="review-inactive-expanded"]').count(), 0);
+	await inactiveToggle.click();
+	const inactiveExpanded = page.locator('[data-testid="review-inactive-expanded"]');
+	await inactiveExpanded.waitFor({ state: "visible" });
+	const inactiveTaskCard = inactiveExpanded.locator('[data-testid^="inactive-pool-task-"]', {
+		hasText: "Active Pool Standalone",
+	});
+	await inactiveTaskCard.waitFor({ state: "visible" });
+	assert.equal(await inactiveTaskCard.locator('[data-testid^="aging-"]').count(), 0);
+
+	// Click inactive OnHold project -> opens ProjectEditor
+	await inactiveExpanded.locator('[data-testid^="inactive-pool-project-"]', {
+		hasText: "Inactive Held Project",
+	}).click();
+	await projectEditor.waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await projectEditor.waitFor({ state: "detached" });
+
+	// Click inactive recurrence rule -> opens RecurrenceEditor
+	await inactiveExpanded.locator('[data-testid^="inactive-pool-recurrence-"]', {
+		hasText: "Inactive Review Rule",
+	}).click();
+	await recEditor.waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await recEditor.waitFor({ state: "detached" });
+
+	// Click Stalled Project card ("Buffer Launch v2") in Exceptions -> opens ProjectEditor -> close -> reopen -> verify read-only!
+	const stalledProjCard = page.locator('[data-testid="review-exceptions-section"] [data-testid^="stalled-project-"]', {
+		hasText: "Buffer Launch v2",
+	});
 	await stalledProjCard.waitFor({ state: "visible" });
 	await stalledProjCard.click();
 	await projectEditor.waitFor({ state: "visible" });
@@ -749,13 +868,15 @@ try {
 	const ackedRow = alertsAfterAck.data.states.find((s) => s.taskId === critTask.id);
 	assert.ok(ackedRow && ackedRow.ackedAt !== null, "Expected ackedAt persisted in daemon DB");
 
-	// 10. Switch language to English -> assert ZERO 年|月|日, ZERO Ready, and Round 4 semantic labels
+	// 10. Switch language to English -> assert ZERO 年|月|日, ZERO Ready, ZERO Vacation Mode, and Aging Days label
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
 	await page.click('[data-testid="lang-btn-en"]');
 	assert.equal(await page.evaluate(() => localStorage.getItem("gtd.lang")), "en");
 	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "1New Task");
 	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "5Browse");
+	assert.equal(await page.locator('label[for="set-ip-aging"]').textContent(), "Aging Days");
+	assert.equal(await page.locator('text=/Vacation/i').count(), 0);
 
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
@@ -788,7 +909,10 @@ try {
 
 	await page.keyboard.press("4");
 	await page.waitForSelector('main[data-ready="review"]');
-	assert.equal(await page.locator('[data-testid^="conflict-item-"]').count(), 0);
+	assert.equal(await page.locator('[data-testid="review-conflicts-section"]').count(), 0);
+	const reviewMainText = await page.locator("main").textContent();
+	assert.ok(reviewMainText && !/[年月日]/.test(reviewMainText), `Unexpected CJK date char in Review EN: ${reviewMainText}`);
+	assert.ok(reviewMainText.includes("Exceptions") && reviewMainText.includes("Active Pool") && reviewMainText.includes("Waiting Pool") && reviewMainText.includes("Inactive Pool"));
 
 	await page.keyboard.press("5");
 	await page.waitForSelector('main[data-ready="projects"]');

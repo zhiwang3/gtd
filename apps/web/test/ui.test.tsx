@@ -16,6 +16,7 @@ import {
 	type LookaheadWindow,
 	type RecurrenceRule,
 	type ReviewWindow,
+	type Task,
 	type TodayWindow,
 	type UserSettings,
 } from "@gtd/domain";
@@ -1016,6 +1017,7 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 	});
 });
 
+
 describe("TaskEditor, ProjectEditor, and terminal read-only guards across views", () => {
 	it("uses unified status-driven TaskEditor fields, hides Ready/leadDays-without-deadline, and unlocks terminal tasks when switched to Active", async () => {
 		const updateCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
@@ -1328,6 +1330,9 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 					project: activeProj,
 					waitingTasks: [waitingTask],
 					earliestFollowUpAt: null,
+					ageDays: 10,
+					thresholdDays: 7,
+					isAging: true,
 				},
 			],
 			dependencyBrokenTasks: [],
@@ -1337,9 +1342,13 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			dueSomedayTasks: [],
 			unresolvedConflicts: [],
 			inboxCount: 0,
+			activePoolTasks: [],
+			activePoolProjects: [],
+			waitingPoolTasks: [],
+			inactivePoolTasks: [],
+			inactivePoolProjects: [],
+			inactivePoolRecurrences: [],
 		};
-
-		const transitionCalls: Array<{ id: string; payload: TransitionTaskPayload }> = [];
 
 		const api = createStubApi({
 			getSnapshot: async () => ({
@@ -1361,10 +1370,6 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			softDeleteProject: async (id, payload) => {
 				deleteProjectCalls.push({ id, payload });
 				return { project: { ...activeProj, deletedAt: TEST_NOW_UTC } };
-			},
-			transitionTask: async (id, payload) => {
-				transitionCalls.push({ id, payload });
-				return { status: "applied", task: waitingTask, changedTasks: [waitingTask] };
 			},
 		});
 
@@ -1405,20 +1410,15 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		});
 		await waitFor(() => expect(screen.queryByTestId("project-editor-modal")).toBeNull());
 
-		// 2) Switch to Review -> DAG & AgingInProgress sections are absent, Aging Waiting has Set Active button
+		// 2) Switch to Review -> conflict panel hidden when 0 conflicts, waiting-only project in Waiting Pool
 		fireEvent.keyDown(document.body, { key: "4" });
-		const waitingCard = await screen.findByTestId("waiting-project-proj-act");
+		const waitingPool = await screen.findByTestId("review-waiting-pool-section");
+		const waitingCard = within(waitingPool).getByTestId("waiting-project-proj-act");
+		expect(waitingCard).toHaveTextContent("已老化 10 天");
+		expect(screen.queryByTestId("review-conflicts-section")).toBeNull();
 		expect(screen.queryByTestId("review-dependency-broken-section")).toBeNull();
 		expect(screen.queryByTestId("review-blocked-someday-section")).toBeNull();
 		expect(screen.queryByTestId("review-aging-inprogress-section")).toBeNull();
-
-		// Set Active on Aging Waiting task
-		fireEvent.click(screen.getByTestId("review-activate-wait-proj-t1"));
-		await waitFor(() => expect(transitionCalls).toHaveLength(1));
-		expect(transitionCalls[0]).toEqual({
-			id: "wait-proj-t1",
-			payload: { targetStatus: "Active", expectedVersion: 2 },
-		});
 
 		fireEvent.click(within(waitingCard).getByText("Vendor callback"));
 		expect(await screen.findByTestId("task-editor-modal")).toBeInTheDocument();
@@ -1440,6 +1440,7 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		});
 	});
 });
+
 
 describe("Browse Hub (ProjectsDagView), RecurrenceEditor, Search & Sort, Closed & Trash", () => {
 	it("supports 5 sub-tabs, search, created/name sorting, Project tasks, Standalone tasks, RecurrenceEditor, Closed, and Trash recall", async () => {
@@ -1688,6 +1689,7 @@ describe("Browse Hub (ProjectsDagView), RecurrenceEditor, Search & Sort, Closed 
 	});
 });
 
+
 describe("Review ResolveConflict (without DependencyBroken/BlockedBySomeday)", () => {
 	it("resolves conflicts cleanly and omits DependencyBroken/BlockedBySomeday", async () => {
 		const resolveCalls: Array<{ originalId: string; payload: ResolveConflictPayload }> = [];
@@ -1719,6 +1721,12 @@ describe("Review ResolveConflict (without DependencyBroken/BlockedBySomeday)", (
 			dueSomedayTasks: [],
 			unresolvedConflicts: [conflictTask],
 			inboxCount: 2,
+			activePoolTasks: [],
+			activePoolProjects: [],
+			waitingPoolTasks: [],
+			inactivePoolTasks: [],
+			inactivePoolProjects: [],
+			inactivePoolRecurrences: [],
 		};
 
 		const snapshot: DomainSnapshot = {
@@ -1738,7 +1746,9 @@ describe("Review ResolveConflict (without DependencyBroken/BlockedBySomeday)", (
 
 		render(<App api={api} initialTab="review" pollAlertsMs={0} />);
 
-		const conflictCard = await screen.findByTestId("conflict-item-conf-1");
+		const conflictSection = await screen.findByTestId("review-conflicts-section");
+		expect(conflictSection).toHaveClass("panel-accent-danger");
+		const conflictCard = within(conflictSection).getByTestId("conflict-item-conf-1");
 		expect(screen.queryByTestId("review-dependency-broken-section")).toBeNull();
 		expect(screen.queryByTestId("review-blocked-someday-section")).toBeNull();
 		expect(screen.queryByTestId("review-aging-inprogress-section")).toBeNull();
@@ -1782,6 +1792,312 @@ describe("Review ResolveConflict (without DependencyBroken/BlockedBySomeday)", (
 		});
 	});
 });
+
+describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", () => {
+	it("renders 4 MECE sections & summary stats, handles aging badges, quick actions, and collapsed Inactive Pool", async () => {
+		const commitCalls: Array<{ id: string; expectedVersion: number | undefined }> = [];
+		const transitionCalls: Array<{ id: string; payload: TransitionTaskPayload }> = [];
+		const updateCalls: Array<{ id: string; payload: TriageTaskPayload }> = [];
+
+		const activeAgingTask = makeTask({
+			id: tid("ap-aging"),
+			title: "Stale Active Task",
+			areaId: aid("area-work"),
+			version: 3,
+		});
+		const activeFreshTask = makeTask({
+			id: tid("ap-fresh"),
+			title: "Fresh Active Task",
+			recurrenceRuleId: rid("in-rule"),
+			occurrenceIndex: 1,
+			version: 2,
+		});
+		const activeAgingProject = makeProject({
+			id: pid("ap-proj-aging"),
+			title: "Active Aging Project",
+			areaId: aid("area-study"),
+			version: 4,
+		});
+		const stalledProject = makeProject({
+			id: pid("exc-stalled"),
+			title: "Stalled Project",
+			version: 1,
+		});
+		const waitingOnlyProject = makeProject({
+			id: pid("wp-proj"),
+			title: "Waiting Only Proj",
+			version: 2,
+		});
+		const waitingProjChild = makeTask({
+			id: tid("wp-proj-child"),
+			title: "Child Waiting Item",
+			projectId: waitingOnlyProject.id,
+			lifecycle: {
+				status: "Waiting",
+				waitingOn: DEFAULT_WAITING_ON,
+				waitingSince: TEST_NOW_UTC,
+				followUpAt: null,
+			},
+			version: 1,
+		});
+		const waitingAgingTask = makeTask({
+			id: tid("wp-aging"),
+			title: "Aging Waiting Task",
+			lifecycle: {
+				status: "Waiting",
+				waitingOn: DEFAULT_WAITING_ON,
+				waitingSince: TEST_NOW_UTC,
+				followUpAt: null,
+			},
+			version: 5,
+		});
+		const waitingFreshTask = makeTask({
+			id: tid("wp-fresh"),
+			title: "Fresh Waiting Task",
+			lifecycle: {
+				status: "Waiting",
+				waitingOn: DEFAULT_WAITING_ON,
+				waitingSince: TEST_NOW_UTC,
+				followUpAt: null,
+			},
+			version: 2,
+		});
+		const inactiveTask = makeTask({
+			id: tid("in-task"),
+			title: "Incubated Idea",
+			lifecycle: { status: "Someday", parkedAt: TEST_NOW_UTC, lastReviewedAt: null },
+			version: 6,
+		});
+		const inactiveProject = makeProject({
+			id: pid("in-proj"),
+			title: "OnHold Project",
+			status: "OnHold",
+			version: 3,
+		});
+		const inactiveRule = makeRecurrenceRule({
+			id: rid("in-rule"),
+			title: "Paused Weekly",
+			active: false,
+			version: 2,
+		});
+
+		const taskById = new Map<string, Task>([
+			[activeAgingTask.id, activeAgingTask],
+			[activeFreshTask.id, activeFreshTask],
+			[waitingProjChild.id, waitingProjChild],
+			[waitingAgingTask.id, waitingAgingTask],
+			[waitingFreshTask.id, waitingFreshTask],
+			[inactiveTask.id, inactiveTask],
+		]);
+
+		const review: ReviewWindow = {
+			localDate: TEST_DATE,
+			stalledProjects: [stalledProject],
+			waitingOnlyProjects: [
+				{
+					project: waitingOnlyProject,
+					waitingTasks: [waitingProjChild],
+					earliestFollowUpAt: null,
+					ageDays: 10,
+					thresholdDays: 7,
+					isAging: true,
+				},
+			],
+			dependencyBrokenTasks: [],
+			blockedBySomedayTasks: [],
+			agingInProgressTasks: [],
+			agingWaitingTasks: [{ task: waitingAgingTask, ageDays: 12, thresholdDays: 7 }],
+			dueSomedayTasks: [],
+			unresolvedConflicts: [],
+			inboxCount: 0,
+			activePoolTasks: [
+				{ task: activeAgingTask, ageDays: 9, thresholdDays: 7, isAging: true },
+				{ task: activeFreshTask, ageDays: 2, thresholdDays: 7, isAging: false },
+			],
+			activePoolProjects: [
+				{
+					project: activeAgingProject,
+					latestActivityAt: TEST_NOW_UTC,
+					ageDays: 8,
+					thresholdDays: 7,
+					isAging: true,
+				},
+			],
+			waitingPoolTasks: [
+				{ task: waitingAgingTask, ageDays: 12, thresholdDays: 7, isAging: true },
+				{ task: waitingFreshTask, ageDays: 1, thresholdDays: 7, isAging: false },
+			],
+			inactivePoolTasks: [inactiveTask],
+			inactivePoolProjects: [inactiveProject],
+			inactivePoolRecurrences: [inactiveRule],
+		};
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				projects: [activeAgingProject, stalledProject, waitingOnlyProject, inactiveProject],
+				tasks: [...taskById.values()],
+				recurrenceRules: [inactiveRule],
+			}),
+			getReviewWindow: async () => review,
+			commitForToday: async (id, payload) => {
+				commitCalls.push({ id, expectedVersion: payload.expectedVersion });
+				const baseTask = taskById.get(id) ?? activeAgingTask;
+				return { status: "applied", task: baseTask, changedTasks: [baseTask] };
+			},
+			transitionTask: async (id, payload) => {
+				transitionCalls.push({ id, payload });
+				const baseTask = taskById.get(id) ?? activeAgingTask;
+				return {
+					status: "applied",
+					task: {
+						...baseTask,
+						lifecycle: { status: payload.targetStatus },
+						version: baseTask.version + 1,
+					} as Task,
+					changedTasks: [baseTask],
+				};
+			},
+			updateTask: async (id, payload) => {
+				updateCalls.push({ id, payload });
+				const baseTask = taskById.get(id) ?? waitingAgingTask;
+				return { status: "applied", task: baseTask, changedTasks: [baseTask] };
+			},
+		});
+
+		render(<App api={api} initialTab="review" pollAlertsMs={0} />);
+
+		// Summary counters match MECE totals; conflicts section is hidden when 0 conflicts
+		expect(await screen.findByTestId("review-stat-exceptions")).toHaveTextContent("1");
+		expect(screen.getByTestId("review-stat-active-pool")).toHaveTextContent("3");
+		expect(screen.getByTestId("review-stat-waiting-pool")).toHaveTextContent("3");
+		expect(screen.getByTestId("review-stat-inactive-pool")).toHaveTextContent("3");
+		expect(screen.queryByTestId("review-conflicts-section")).toBeNull();
+
+		// Active Pool: aging badge ONLY when isAging === true, NO Mark Reviewed button, quick actions work
+		const activeSection = screen.getByTestId("review-active-pool-section");
+		expect(within(activeSection).getByTestId("aging-badge-ap-aging")).toHaveTextContent("已老化 9 天");
+		expect(within(activeSection).queryByTestId("aging-badge-ap-fresh")).toBeNull();
+		expect(within(activeSection).queryByRole("button", { name: /已重审|Mark Reviewed/ })).toBeNull();
+		expect(within(activeSection).getByTestId("aging-project-badge-ap-proj-aging")).toHaveTextContent(
+			"已老化 8 天",
+		);
+
+		// Star toggle on activePoolTask does not open TaskEditor
+		fireEvent.click(within(activeSection).getByTestId("priority-star-ap-aging"));
+		await waitFor(() => expect(updateCalls).toHaveLength(1));
+		expect(updateCalls[0]).toEqual({ id: "ap-aging", payload: { priority: "P1", expectedVersion: 3 } });
+		expect(screen.queryByTestId("task-editor-modal")).toBeNull();
+
+		// Add to Today from Active Pool
+		fireEvent.click(within(activeSection).getByTestId("review-active-today-ap-aging"));
+		await waitFor(() => expect(commitCalls).toHaveLength(1));
+		expect(commitCalls[0]).toEqual({ id: "ap-aging", expectedVersion: 3 });
+
+		// Move to Inactive from Active Pool
+		fireEvent.click(within(activeSection).getByTestId("review-active-inactive-ap-fresh"));
+		await waitFor(() => expect(transitionCalls).toHaveLength(1));
+		expect(transitionCalls[0]).toEqual({
+			id: "ap-fresh",
+			payload: { targetStatus: "Someday", expectedVersion: 2 },
+		});
+
+		// Abandon recurring task in Active Pool prompts seriesAction inline
+		fireEvent.click(within(activeSection).getByTestId("review-active-drop-ap-fresh"));
+		const dropForm = await within(activeSection).findByTestId("review-drop-series-form-ap-fresh");
+		fireEvent.change(within(dropForm).getByLabelText(zh.today.seriesActionAria), {
+			target: { value: "end_series" },
+		});
+		fireEvent.click(within(dropForm).getByTestId("review-drop-series-confirm-ap-fresh"));
+		await waitFor(() => expect(transitionCalls).toHaveLength(2));
+		expect(transitionCalls[1]).toEqual({
+			id: "ap-fresh",
+			payload: {
+				targetStatus: "Dropped",
+				expectedVersion: 2,
+				dropReason: "cancelled",
+				seriesAction: "end_series",
+			},
+		});
+
+		// Waiting Pool: waitingOnlyProject + waitingPoolTasks with Reset Aging + Move to Inactive + Add to Today
+		const waitingSection = screen.getByTestId("review-waiting-pool-section");
+		expect(within(waitingSection).getByTestId("aging-waiting-project-badge-wp-proj")).toHaveTextContent(
+			"已老化 10 天",
+		);
+		expect(within(waitingSection).getByTestId("aging-waiting-badge-wp-aging")).toHaveTextContent(
+			"已老化 12 天",
+		);
+		expect(within(waitingSection).queryByTestId("aging-waiting-badge-wp-fresh")).toBeNull();
+
+		fireEvent.click(within(waitingSection).getByTestId("review-reset-aging-wp-aging"));
+		await waitFor(() => expect(updateCalls).toHaveLength(2));
+		expect(updateCalls[1]).toEqual({
+			id: "wp-aging",
+			payload: { resetWaitingSince: true, expectedVersion: 5 },
+		});
+
+		// Add to Today on Waiting task transitions Waiting -> Active first, then commits new version
+		fireEvent.click(within(waitingSection).getByTestId("review-waiting-today-wp-aging"));
+		await waitFor(() => expect(commitCalls).toHaveLength(2));
+		expect(transitionCalls[2]).toEqual({
+			id: "wp-aging",
+			payload: { targetStatus: "Active", expectedVersion: 5 },
+		});
+		expect(commitCalls[1]).toEqual({ id: "wp-aging", expectedVersion: 6 });
+
+		// Move to Inactive on Waiting task transitions Waiting -> Active -> Someday
+		fireEvent.click(within(waitingSection).getByTestId("review-waiting-inactive-wp-fresh"));
+		await waitFor(() => expect(transitionCalls).toHaveLength(5));
+		expect(transitionCalls[3]).toEqual({
+			id: "wp-fresh",
+			payload: { targetStatus: "Active", expectedVersion: 2 },
+		});
+		expect(transitionCalls[4]).toEqual({
+			id: "wp-fresh",
+			payload: { targetStatus: "Someday", expectedVersion: 3 },
+		});
+
+		// Inactive Incubation Pool: collapsed by default
+		const inactiveToggle = screen.getByTestId("review-inactive-toggle");
+		expect(inactiveToggle).toHaveAttribute("aria-expanded", "false");
+		expect(inactiveToggle).toHaveTextContent("非活跃孵化池 (3)");
+		expect(screen.queryByTestId("review-inactive-expanded")).toBeNull();
+
+		// Expand Inactive Incubation Pool -> ZERO aging badges, editors & Add to Today work
+		fireEvent.click(inactiveToggle);
+		const inactiveExpanded = await screen.findByTestId("review-inactive-expanded");
+		expect(inactiveExpanded).not.toHaveTextContent(/已老化|Aging \d+d/);
+
+		// Add to Today from Inactive Pool transitions Someday -> Active -> commitForToday
+		fireEvent.click(within(inactiveExpanded).getByTestId("review-inactive-today-in-task"));
+		await waitFor(() => expect(commitCalls).toHaveLength(3));
+		expect(transitionCalls[5]).toEqual({
+			id: "in-task",
+			payload: { targetStatus: "Active", expectedVersion: 6 },
+		});
+		expect(commitCalls[2]).toEqual({ id: "in-task", expectedVersion: 7 });
+
+		// Clicking inactive project opens ProjectEditor
+		fireEvent.click(within(inactiveExpanded).getByTestId("inactive-pool-project-in-proj"));
+		expect(await screen.findByTestId("project-editor-modal")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// Clicking inactive recurrence opens RecurrenceEditor
+		fireEvent.click(within(inactiveExpanded).getByTestId("inactive-pool-recurrence-in-rule"));
+		expect(await screen.findByTestId("recurrence-editor-modal")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// Switch to English and check "Aging 9d" / "Aging 12d" / "Reset Aging" / "Inactive Incubation Pool (3)"
+		fireEvent.click(screen.getByTestId("header-lang-en"));
+		expect(within(activeSection).getByTestId("aging-badge-ap-aging")).toHaveTextContent("Aging 9d");
+		expect(within(waitingSection).getByTestId("aging-waiting-badge-wp-aging")).toHaveTextContent("Aging 12d");
+		expect(within(waitingSection).getByTestId("review-reset-aging-wp-aging")).toHaveTextContent("Reset Aging");
+		expect(inactiveToggle).toHaveTextContent("Inactive Incubation Pool (3)");
+	});
+});
+
 
 describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 labels", () => {
 	it("ensures Inbox tasks never enter Today/Lookahead and Lookahead excludes today/overdue & non-followup Waiting", () => {
@@ -1935,15 +2251,15 @@ describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 la
 	});
 });
 
-describe("Settings hides area CRUD and nudge window, uses radio focus, switches language, and validates thresholds", () => {
-	it("hides create-area-form and nudge window inputs, uses AreaRadioGroup, switches zh <-> en, and validates integers", async () => {
+describe("Settings removes Vacation Mode, enables Aging Days label, hides area CRUD/nudge window, and validates thresholds", () => {
+	it("removes vacationMode from header and settings, shows Aging Days (#set-ip-aging), switches zh <-> en, and validates integers", async () => {
 		const updateSettingsSpy = vi.fn(async (_payload: UpdateSettingsPayload) => ({
 			settings: TEST_SETTINGS,
 		}));
 
 		const api = createStubApi({
 			getSnapshot: async () => ({
-				...createEmptySnapshot(TEST_SETTINGS),
+				...createEmptySnapshot({ ...TEST_SETTINGS, vacationMode: true }),
 				areas: [...FIXED_AREA_ENTITIES],
 			}),
 			updateSettings: updateSettingsSpy,
@@ -1956,8 +2272,14 @@ describe("Settings hides area CRUD and nudge window, uses radio focus, switches 
 		expect(screen.queryByLabelText(/nudge window/i)).toBeNull();
 		expect(screen.queryByTestId("settings-error-nudgeWindowStart")).toBeNull();
 		expect(screen.queryByTestId("settings-error-nudgeWindowEnd")).toBeNull();
-		expect(screen.queryByLabelText(zh.settings.inProgressAgingDays)).toBeNull();
-		expect(screen.queryByTestId("settings-error-inProgressAgingDays")).toBeNull();
+		// Vacation Mode removed from both header and Settings
+		expect(screen.queryByText(/休假|vacation/i)).toBeNull();
+		expect(screen.queryByLabelText(/休假|vacation/i)).toBeNull();
+		expect(form.querySelector("#set-vacation")).toBeNull();
+
+		// Aging Days (#set-ip-aging) enabled with label "老化天数" and default 7
+		const ipAgingInput = within(form).getByLabelText(zh.settings.inProgressAgingDays) as HTMLInputElement;
+		expect(ipAgingInput.value).toBe("7");
 
 		// Fixed Area radio group (All + 4 fixed)
 		expect(screen.getByTestId("settings-area-all")).toBeInTheDocument();
@@ -1970,10 +2292,14 @@ describe("Settings hides area CRUD and nudge window, uses radio focus, switches 
 		fireEvent.click(screen.getByTestId("lang-btn-en"));
 		expect(localStorage.getItem(LANG_STORAGE_KEY)).toBe("en");
 		expect(within(form).getByLabelText(en.settings.todayWipCap)).toBeInTheDocument();
+		expect(within(form).getByLabelText("Aging Days")).toBeInTheDocument();
 
-		// Set negative WIP cap and below-min tick interval
+		// Set negative WIP cap, invalid Aging Days, and below-min tick interval
 		fireEvent.change(within(form).getByLabelText(en.settings.todayWipCap), {
 			target: { value: "-3" },
+		});
+		fireEvent.change(within(form).getByLabelText(en.settings.inProgressAgingDays), {
+			target: { value: "0" },
 		});
 		fireEvent.change(within(form).getByLabelText(en.settings.alertTickIntervalMs), {
 			target: { value: "50" },
@@ -1982,12 +2308,16 @@ describe("Settings hides area CRUD and nudge window, uses radio focus, switches 
 		fireEvent.submit(form);
 
 		expect(await screen.findByTestId("settings-error-todayWipCap")).toHaveTextContent(">= 1");
+		expect(screen.getByTestId("settings-error-inProgressAgingDays")).toHaveTextContent(">= 1");
 		expect(screen.getByTestId("settings-error-alertTickIntervalMs")).toHaveTextContent(">= 100");
 		expect(updateSettingsSpy).not.toHaveBeenCalled();
 
 		// Fix inputs, choose Work focus radio, and submit
 		fireEvent.click(screen.getByTestId("settings-area-area-work"));
 		fireEvent.change(within(form).getByLabelText(en.settings.todayWipCap), { target: { value: "7" } });
+		fireEvent.change(within(form).getByLabelText(en.settings.inProgressAgingDays), {
+			target: { value: "10" },
+		});
 		fireEvent.change(within(form).getByLabelText(en.settings.alertTickIntervalMs), {
 			target: { value: "5000" },
 		});
@@ -1999,7 +2329,9 @@ describe("Settings hides area CRUD and nudge window, uses radio focus, switches 
 		expect(updateSettingsSpy).toHaveBeenCalledWith(
 			expect.objectContaining({
 				activeAreaId: "area-work",
+				vacationMode: false,
 				todayWipCap: 7,
+				inProgressAgingDays: 10,
 				alertTickIntervalMs: 5000,
 			}),
 		);
