@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
 	DEFAULT_USER_SETTINGS,
@@ -28,6 +29,7 @@ import {
 	ALL_TABLE_NAMES,
 	SCHEMA_VERSION,
 	StorageError,
+	V1_SCHEMA_SQL,
 	dumpAllTables,
 	exportDatabaseToJsonl,
 	getDatabaseInitMetadata,
@@ -128,13 +130,13 @@ describe("@gtd/storage PR-03 persistence", () => {
 				`PRAGMA user_version = ${SCHEMA_VERSION};`,
 			]);
 			expect(meta!.initialUserVersion).toBe(0);
-			expect(meta!.finalUserVersion).toBe(1);
+			expect(meta!.finalUserVersion).toBe(2);
 			expect(meta!.migrated).toBe(true);
 
 			expect(pragmas.busyTimeout).toBe(5000);
 			expect(pragmas.journalMode.toLowerCase()).toBe("wal");
 			expect(pragmas.foreignKeys).toBe(1);
-			expect(pragmas.userVersion).toBe(1);
+			expect(pragmas.userVersion).toBe(2);
 
 			const tables = db
 				.prepare(
@@ -150,15 +152,150 @@ describe("@gtd/storage PR-03 persistence", () => {
 			db.close();
 		}
 
-		// Re-opening does not re-run v1 migration.
+		// Re-opening does not re-run migration.
 		const db2 = openDatabase(dbPath);
 		try {
 			const meta2 = getDatabaseInitMetadata(db2);
-			expect(meta2!.initialUserVersion).toBe(1);
-			expect(meta2!.finalUserVersion).toBe(1);
+			expect(meta2!.initialUserVersion).toBe(2);
+			expect(meta2!.finalUserVersion).toBe(2);
 			expect(meta2!.migrated).toBe(false);
 		} finally {
 			db2.close();
+		}
+	});
+
+	it("migrates existing V1 databases to V2 with default project alert columns and round-trips V2 projects through JSONL", () => {
+		const dir = makeTempDir();
+		const v1DbPath = path.join(dir, "legacy-v1.db");
+		const jsonlPath = path.join(dir, "migrated-v2.jsonl");
+		const reimportedDbPath = path.join(dir, "reimported-v2.db");
+
+		// Seed a genuine V1 SQLite DB before opening via openDatabase
+		const rawV1 = new DatabaseSync(v1DbPath);
+		try {
+			rawV1.exec(V1_SCHEMA_SQL);
+			rawV1.exec("PRAGMA user_version = 1;");
+			rawV1.prepare(
+				`INSERT INTO user_settings (
+					singleton_id, active_area_id, vacation_mode, today_wip_cap,
+					lookahead_horizon_days, in_progress_aging_days, waiting_aging_days,
+					someday_review_days, nudge_window_start, nudge_window_end,
+					default_alert_level, alert_tick_interval_ms
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			).run(
+				DEFAULT_USER_SETTINGS.singletonId,
+				null,
+				0,
+				DEFAULT_USER_SETTINGS.todayWipCap,
+				DEFAULT_USER_SETTINGS.lookaheadHorizonDays,
+				DEFAULT_USER_SETTINGS.inProgressAgingDays,
+				DEFAULT_USER_SETTINGS.waitingAgingDays,
+				DEFAULT_USER_SETTINGS.somedayReviewDays,
+				DEFAULT_USER_SETTINGS.nudgeWindowStart,
+				DEFAULT_USER_SETTINGS.nudgeWindowEnd,
+				DEFAULT_USER_SETTINGS.defaultAlertLevel,
+				DEFAULT_USER_SETTINGS.alertTickIntervalMs,
+			);
+			rawV1.prepare(
+				`INSERT INTO projects (
+					id, title, notes, status, area_id, internal_target_date, hard_deadline_json,
+					completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			).run(
+				"legacy-proj",
+				"Legacy V1 Project",
+				"",
+				"Active",
+				null,
+				null,
+				null,
+				null,
+				null,
+				1,
+				null,
+				null,
+				T0.nowUtc,
+				T0.nowUtc,
+			);
+			rawV1.prepare(
+				`INSERT INTO tasks (
+					id, title, notes, status, lifecycle_json, project_id, area_id,
+					priority, estimated_minutes, timebox_cap_minutes, defer_until, scheduled,
+					committed_for_date, hard_deadline_json, warning_lead_days, alert_level, alert_epoch,
+					first_started_at, recurrence_rule_id, occurrence_index, waiting_project_hold_paused,
+					version, conflict_of, deleted_at, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			).run(
+				"legacy-task",
+				"Legacy V1 Task",
+				"",
+				"Active",
+				'{"status":"Active"}',
+				"legacy-proj",
+				null,
+				"P2",
+				null,
+				null,
+				null,
+				null,
+				null,
+				null,
+				null,
+				"Silent",
+				0,
+				null,
+				null,
+				null,
+				0,
+				1,
+				null,
+				null,
+				T0.nowUtc,
+				T0.nowUtc,
+			);
+		} finally {
+			rawV1.close();
+		}
+
+		// Opening triggers V1 -> V2 migration
+		const migratedDb = openDatabase(v1DbPath);
+		try {
+			const meta = getDatabaseInitMetadata(migratedDb);
+			expect(meta!.initialUserVersion).toBe(1);
+			expect(meta!.finalUserVersion).toBe(2);
+			expect(meta!.migrated).toBe(true);
+
+			const snap = loadDomainSnapshot(migratedDb);
+			const legacyProj = snap.projects.find((p) => p.id === "legacy-proj")!;
+			expect(legacyProj.alertLevel).toBe("Silent");
+			expect(legacyProj.warningLeadDays).toBeNull();
+			expect(snap.tasks.find((t) => t.id === "legacy-task")!.projectId).toBe("legacy-proj");
+
+			// Persist a new project with explicit Critical & warningLeadDays: 4 and export JSONL
+			const p2Id = must(parseProjectId("v2-proj"));
+			const b = must(
+				applyProjectCommand(
+					snap,
+					{ kind: "CreateProject", id: p2Id, title: "V2 Project", alertLevel: "Critical", warningLeadDays: 4 },
+					T1,
+				),
+			);
+			persistMutationBundle(migratedDb, b);
+			exportDatabaseToJsonl(migratedDb, jsonlPath, { exportedAt: T1.nowUtc });
+		} finally {
+			migratedDb.close();
+		}
+
+		importJsonlToDatabaseFile(jsonlPath, reimportedDbPath);
+		const verifyDb = openDatabase(reimportedDbPath);
+		try {
+			const snap2 = loadDomainSnapshot(verifyDb);
+			const p2 = snap2.projects.find((p) => p.id === "v2-proj")!;
+			expect(p2.alertLevel).toBe("Critical");
+			expect(p2.warningLeadDays).toBe(4);
+			expect(snap2.projects.find((p) => p.id === "legacy-proj")!.alertLevel).toBe("Silent");
+		} finally {
+			verifyDb.close();
 		}
 	});
 

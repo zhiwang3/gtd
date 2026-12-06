@@ -1,7 +1,7 @@
 import { DEFAULT_USER_SETTINGS } from "@gtd/domain";
 import type { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 1 as const;
+export const SCHEMA_VERSION = 2 as const;
 
 export const ALL_TABLE_NAMES = [
 	"areas",
@@ -246,5 +246,13 @@ export function applyMigrationV1(db: DatabaseSync): void {
 		DEFAULT_USER_SETTINGS.defaultAlertLevel,
 		DEFAULT_USER_SETTINGS.alertTickIntervalMs,
 	);
-	db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+	db.exec("PRAGMA user_version = 1;");
+}
+
+export function applyMigrationV2(db: DatabaseSync): void {
+	db.exec(`
+ALTER TABLE projects ADD COLUMN alert_level TEXT NOT NULL DEFAULT 'Silent' CHECK (alert_level IN ('Silent','Nudge','Critical'));
+ALTER TABLE projects ADD COLUMN warning_lead_days INTEGER;
+PRAGMA user_version = 2;
+`);
 }

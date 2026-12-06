@@ -366,6 +366,8 @@ export interface Project {
 	readonly areaId: AreaId | null;
 	readonly internalTargetDate: PlainDate | null;
 	readonly hardDeadline: AnchoredDeadline | null;
+	readonly warningLeadDays: number | null;
+	readonly alertLevel: AlertLevel;
 	readonly completedAt: IsoUtc | null;
 	readonly droppedAt: IsoUtc | null;
 	readonly version: number;
@@ -745,6 +747,8 @@ export type ProjectCommand =
 			readonly areaId?: AreaId | null | undefined;
 			readonly internalTargetDate?: PlainDate | null | undefined;
 			readonly hardDeadline?: AnchoredDeadline | null | undefined;
+			readonly warningLeadDays?: number | null | undefined;
+			readonly alertLevel?: AlertLevel | undefined;
 	  }
 	| {
 			readonly kind: "UpdateProject";
@@ -754,6 +758,8 @@ export type ProjectCommand =
 			readonly areaId?: AreaId | null | undefined;
 			readonly internalTargetDate?: PlainDate | null | undefined;
 			readonly hardDeadline?: AnchoredDeadline | null | undefined;
+			readonly warningLeadDays?: number | null | undefined;
+			readonly alertLevel?: AlertLevel | undefined;
 	  }
 	| {
 			readonly kind: "TransitionProject";
@@ -839,6 +845,7 @@ export type RecurrenceCommand =
 			readonly anchorDate?: PlainDate | undefined;
 			readonly every?: number | undefined;
 			readonly unit?: RecurrenceUnit | undefined;
+			readonly projectId?: ProjectId | null | undefined;
 			readonly areaId?: AreaId | null | undefined;
 			readonly alertLevel?: AlertLevel | undefined;
 			readonly active?: boolean | undefined;

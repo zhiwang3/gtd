@@ -5,9 +5,11 @@ import path from "node:path";
 import {
 	createClockContext,
 	createCommandProposal,
+	parseAreaId,
 	parseIanaTimeZone,
 	parseIsoUtc,
 	parsePlainDate,
+	parseProjectId,
 	parseRecurrenceRuleId,
 	parseTaskId,
 	type AlertDispatch,
@@ -878,5 +880,144 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		expect(revAfter.status).toBe(200);
 		const waitingAfter = revAfter.data["waitingPoolTasks"] as Array<Record<string, unknown>>;
 		expect(waitingAfter.every((w) => w["isAging"] === false && w["ageDays"] === 0)).toBe(true);
+	});
+
+	it("supports project alertLevel & warningLeadDays, propagation on PATCH /projects/:id, and PATCH /recurrence/:id projectId", async () => {
+		const dir = makeTempDir();
+		const nowIso = "2026-04-02T09:00:00.000Z";
+		const clockProvider = (): ClockContext =>
+			createClockContext(must(parseIsoUtc(nowIso)), UTC);
+
+		const daemon = await startDaemon({
+			dataDir: dir,
+			port: 0,
+			alertTickIntervalMs: 60_000,
+			env: { GTD_TZ: "UTC" },
+			clockProvider,
+			runInitialTick: false,
+		});
+		runningDaemons.push(daemon);
+		const auth = daemon.authToken;
+		const authed = (method: string, route: string, body?: unknown) =>
+			reqJson(daemon.baseUrl, method, route, body, auth);
+
+		await authed("POST", "/areas", { id: "area-http", name: "HTTP Area" });
+
+		// Invalid warningLeadDays & invalid alertLevel rejected
+		const badProj = await authed("POST", "/projects", {
+			id: "p-bad",
+			title: "Bad",
+			warningLeadDays: -2,
+		});
+		expect(badProj.status).toBe(400);
+
+		const createProj = await authed("POST", "/projects", {
+			id: "p-alert-http",
+			title: "Alerted HTTP Project",
+			alertLevel: "Nudge",
+			warningLeadDays: 4,
+		});
+		expect(createProj.status).toBe(201);
+		const proj = createProj.data["project"] as Record<string, unknown>;
+		expect(proj["alertLevel"]).toBe("Nudge");
+		expect(proj["warningLeadDays"]).toBe(4);
+
+		// Child task & recurrence rule inherit Nudge
+		const capTask = await authed("POST", "/tasks", {
+			id: "t-http-inh",
+			title: "HTTP Child",
+			projectId: "p-alert-http",
+		});
+		expect(capTask.status).toBe(201);
+		expect((capTask.data["task"] as Record<string, unknown>)["alertLevel"]).toBe("Nudge");
+
+		const createRec = await authed("POST", "/recurrence", {
+			ruleId: "r-http-stand",
+			firstTaskId: "r-http-stand-1",
+			title: "Standalone Rec",
+			mode: "StrictCalendar",
+			anchorField: "scheduled",
+			anchorDate: "2026-04-03",
+			every: 1,
+			unit: "week",
+			areaId: "area-http",
+			alertLevel: "Silent",
+		});
+		expect(createRec.status).toBe(201);
+		expect((createRec.data["rule"] as Record<string, unknown>)["areaId"]).toBe("area-http");
+
+		// PATCH /recurrence/:id with projectId clears areaId and inherits project alertLevel (Nudge)
+		const attachRec = await authed("PATCH", "/recurrence/r-http-stand", {
+			projectId: "p-alert-http",
+		});
+		expect(attachRec.status).toBe(200);
+		const attachedRule = attachRec.data["rule"] as Record<string, unknown>;
+		expect(attachedRule["projectId"]).toBe("p-alert-http");
+		expect(attachedRule["areaId"]).toBeNull();
+		expect(attachedRule["alertLevel"]).toBe("Nudge");
+
+		// PATCH /projects/:id updates warningLeadDays & propagates alertLevel Critical to open child task & rule
+		const patchProj = await authed("PATCH", "/projects/p-alert-http", {
+			alertLevel: "Critical",
+			warningLeadDays: 1,
+		});
+		expect(patchProj.status).toBe(200);
+		expect((patchProj.data["project"] as Record<string, unknown>)["alertLevel"]).toBe("Critical");
+		expect((patchProj.data["project"] as Record<string, unknown>)["warningLeadDays"]).toBe(1);
+		expect((patchProj.data["changedTasks"] as Array<Record<string, unknown>>).map((t) => t["id"])).toEqual([
+			"t-http-inh",
+		]);
+		expect(
+			(patchProj.data["changedRecurrenceRules"] as Array<Record<string, unknown>>).map((r) => r["id"]),
+		).toEqual(["r-http-stand"]);
+
+		// Proposal confirming UpdateRecurrenceRule detach (projectId: null) + UpdateProject alertLevel
+		const detachProposal = createCommandProposal({
+			id: "prop-rec-detach-1",
+			proposedBy: "ai",
+			summary: "Detach recurrence from project and restore area",
+			command: {
+				target: "recurrence",
+				command: {
+					kind: "UpdateRecurrenceRule",
+					ruleId: must(parseRecurrenceRuleId("r-http-stand")),
+					projectId: null,
+					areaId: must(parseAreaId("area-http")),
+					alertLevel: "Silent",
+				},
+			},
+			clock: clockProvider(),
+		});
+		const propDetach = await authed("POST", "/proposals/confirm", {
+			proposal: detachProposal,
+			approval: { confirmedByUser: true },
+		});
+		expect(propDetach.status).toBe(200);
+		const detachedRule = (propDetach.data["changedRecurrenceRules"] as Array<Record<string, unknown>>)[0]!;
+		expect(detachedRule["projectId"]).toBeNull();
+		expect(detachedRule["areaId"]).toBe("area-http");
+		expect(detachedRule["alertLevel"]).toBe("Silent");
+
+		const projProposal = createCommandProposal({
+			id: "prop-proj-alert-1",
+			proposedBy: "ai",
+			summary: "Set project back to Nudge via proposal",
+			command: {
+				target: "project",
+				command: {
+					kind: "UpdateProject",
+					projectId: must(parseProjectId("p-alert-http")),
+					alertLevel: "Nudge",
+					warningLeadDays: 2,
+				},
+			},
+			clock: clockProvider(),
+		});
+		const propProj = await authed("POST", "/proposals/confirm", {
+			proposal: projProposal,
+			approval: { confirmedByUser: true },
+		});
+		expect(propProj.status).toBe(200);
+		expect((propProj.data["changedTasks"] as Array<Record<string, unknown>>)[0]!["alertLevel"]).toBe("Nudge");
 	});
 });

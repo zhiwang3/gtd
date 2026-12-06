@@ -62,6 +62,8 @@ export interface ProjectRow {
 	readonly area_id: AreaId | null;
 	readonly internal_target_date: PlainDate | null;
 	readonly hard_deadline_json: string | null;
+	readonly warning_lead_days: number | null;
+	readonly alert_level: AlertLevel;
 	readonly completed_at: IsoUtc | null;
 	readonly dropped_at: IsoUtc | null;
 	readonly version: number;
@@ -717,6 +719,8 @@ export function projectRowToDomain(row: ProjectRow, cache?: ValidationCache): Pr
 			row.hard_deadline_json !== null
 				? parseAnchoredDeadlineJson(row.hard_deadline_json, "projects.hard_deadline_json", cache)
 				: null,
+		warningLeadDays: row.warning_lead_days,
+		alertLevel: row.alert_level,
 		completedAt: row.completed_at,
 		droppedAt: row.dropped_at,
 		version: row.version,
@@ -844,6 +848,14 @@ export function validateProjectRowObject(raw: Record<string, unknown>, cache?: V
 			cache,
 		),
 		hard_deadline_json: hardDeadlineJson,
+		warning_lead_days:
+			raw["warning_lead_days"] === undefined
+				? null
+				: expectOptionalInt(raw["warning_lead_days"], "projects.warning_lead_days"),
+		alert_level:
+			raw["alert_level"] === undefined
+				? "Silent"
+				: expectEnum(raw["alert_level"], ALERT_LEVELS, "projects.alert_level"),
 		completed_at: expectOptionalIsoUtc(raw["completed_at"], "projects.completed_at", cache),
 		dropped_at: expectOptionalIsoUtc(raw["dropped_at"], "projects.dropped_at", cache),
 		version: expectInt(raw["version"], "projects.version"),

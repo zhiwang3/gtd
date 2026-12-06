@@ -81,7 +81,7 @@ const EXPORT_QUERIES: Readonly<Record<TableName, string>> = {
 	areas:
 		"SELECT id, name, description, version, conflict_of, deleted_at, created_at, updated_at FROM areas ORDER BY id",
 	projects:
-		"SELECT id, title, notes, status, area_id, internal_target_date, hard_deadline_json, completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at FROM projects ORDER BY id",
+		"SELECT id, title, notes, status, area_id, internal_target_date, hard_deadline_json, warning_lead_days, alert_level, completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at FROM projects ORDER BY id",
 	recurrence_rules:
 		"SELECT id, title, notes, mode, anchor_field, anchor_date, every, unit, relative_offsets_json, deadline_spec_json, anchor_tz, project_id, area_id, tags_json, priority, estimated_minutes, timebox_cap_minutes, warning_lead_days, alert_level, last_occurrence_index, active, version, conflict_of, deleted_at, created_at, updated_at FROM recurrence_rules ORDER BY id",
 	tasks:
@@ -256,12 +256,12 @@ function parseAndValidateJsonl(jsonlPath: string): ParsedJsonlData {
 	if (
 		headerObj["kind"] !== "header" ||
 		headerObj["formatVersion"] !== JSONL_FORMAT_VERSION ||
-		headerObj["schemaVersion"] !== SCHEMA_VERSION ||
+		(headerObj["schemaVersion"] !== 1 && headerObj["schemaVersion"] !== SCHEMA_VERSION) ||
 		!isIsoUtc(headerObj["exportedAt"])
 	) {
 		throw new StorageError(
 			"INVALID_JSONL_HEADER",
-			"Invalid JSONL header: expected kind='header', formatVersion=1, schemaVersion=1, valid exportedAt.",
+			`Invalid JSONL header: expected kind='header', formatVersion=1, schemaVersion in [1,${SCHEMA_VERSION}], valid exportedAt.`,
 			{ header: headerObj },
 		);
 	}
@@ -546,8 +546,8 @@ function insertImportedData(db: DatabaseSync, data: ParsedJsonlData): void {
 	const insertProject = db.prepare(
 		`INSERT INTO projects (
 			id, title, notes, status, area_id, internal_target_date, hard_deadline_json,
-			completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			warning_lead_days, alert_level, completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	);
 	for (const row of data.projects) {
 		insertProject.run(
@@ -558,6 +558,8 @@ function insertImportedData(db: DatabaseSync, data: ParsedJsonlData): void {
 			row.area_id,
 			row.internal_target_date,
 			row.hard_deadline_json,
+			row.warning_lead_days,
+			row.alert_level,
 			row.completed_at,
 			row.dropped_at,
 			row.version,

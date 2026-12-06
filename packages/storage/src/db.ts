@@ -3,7 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { StorageError } from "./errors.js";
 import { clearStatementCache } from "./repository.js";
-import { SCHEMA_VERSION, applyMigrationV1 } from "./schema.js";
+import { SCHEMA_VERSION, applyMigrationV1, applyMigrationV2 } from "./schema.js";
 import { withImmediateTransaction } from "./transactions.js";
 
 export const DEFAULT_BUSY_TIMEOUT_MS = 5000;
@@ -120,6 +120,10 @@ export function configureDatabaseConnection(
 			}
 			if (currentVersion < 1) {
 				applyMigrationV1(db);
+				migrated = true;
+			}
+			if (currentVersion < 2) {
+				applyMigrationV2(db);
 				migrated = true;
 			}
 			finalUserVersion = readSinglePragmaNumber(db, "user_version", "user_version");

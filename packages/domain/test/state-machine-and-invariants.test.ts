@@ -605,6 +605,8 @@ describe("Project transitions & dispositions, INV-01..INV-10", () => {
 					areaId: null,
 					internalTargetDate: must(parsePlainDate("2026-02-01")),
 					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-01-31")), tz: UTC },
+					warningLeadDays: null,
+					alertLevel: "Silent",
 					completedAt: null,
 					droppedAt: null,
 					version: 1,

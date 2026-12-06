@@ -1167,4 +1167,112 @@ try {
 			db.close();
 		}
 	});
+
+	it("persists project alertLevel & warningLeadDays, propagates changes to children, and supports recurrence projectId edits", () => {
+		const dir = makeTempDir();
+		const db = openDatabase(path.join(dir, "stage1-project-alerts.db"));
+		try {
+			const app = new GtdAppService({ db, clockProvider: makeFixedClockSeq("2026-04-02T09:00:00Z", UTC) });
+			const area = must(app.createArea({ id: "area-app", name: "App Area" })).area;
+			const proj = must(
+				app.createProject({
+					id: "proj-alerts",
+					title: "Alerted Project",
+					alertLevel: "Nudge",
+					warningLeadDays: 3,
+				}),
+			).project;
+			expect(proj.alertLevel).toBe("Nudge");
+			expect(proj.warningLeadDays).toBe(3);
+
+			// Child task and recurrence rule captured inside project inherit Nudge
+			const tChild = must(
+				app.captureInboxTask({ id: "t-proj-child", title: "Child", projectId: proj.id }),
+			).task;
+			expect(tChild.alertLevel).toBe("Nudge");
+
+			const rProj = must(
+				app.createRecurrenceSeries({
+					ruleId: "r-proj-child",
+					firstTaskId: "r-proj-child-1",
+					title: "Proj Rec",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-04-03",
+					every: 1,
+					unit: "week",
+					projectId: proj.id,
+				}),
+			);
+			expect(rProj.rule.alertLevel).toBe("Nudge");
+
+			// Standalone recurrence rule attached to project clears areaId and inherits Critical
+			const rStand = must(
+				app.createRecurrenceSeries({
+					ruleId: "r-stand",
+					firstTaskId: "r-stand-1",
+					title: "Stand Rec",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-04-04",
+					every: 2,
+					unit: "day",
+					areaId: area.id,
+					alertLevel: "Silent",
+				}),
+			);
+			expect(rStand.rule.areaId).toBe(area.id);
+
+			const updatedProjOutcome = must(
+				app.updateProject({
+					projectId: proj.id,
+					expectedVersion: 1,
+					alertLevel: "Critical",
+					warningLeadDays: 1,
+				}),
+			);
+			expect(updatedProjOutcome.project.alertLevel).toBe("Critical");
+			expect(updatedProjOutcome.project.warningLeadDays).toBe(1);
+			expect(updatedProjOutcome.bundle.changedTasks.map((t) => t.id).sort()).toEqual([
+				"r-proj-child-1",
+				"t-proj-child",
+			]);
+			expect(updatedProjOutcome.bundle.changedRecurrenceRules.map((r) => r.id)).toEqual(["r-proj-child"]);
+
+			const attachedRule = must(
+				app.updateRecurrenceRule({
+					ruleId: "r-stand",
+					expectedVersion: 1,
+					projectId: proj.id,
+				}),
+			);
+			expect(attachedRule.rule.projectId).toBe(proj.id);
+			expect(attachedRule.rule.areaId).toBeNull();
+			expect(attachedRule.rule.alertLevel).toBe("Critical");
+
+			const detachedRule = must(
+				app.updateRecurrenceRule({
+					ruleId: "r-stand",
+					expectedVersion: 2,
+					projectId: null,
+					areaId: area.id,
+					alertLevel: "Silent",
+				}),
+			);
+			expect(detachedRule.rule.projectId).toBeNull();
+			expect(detachedRule.rule.areaId).toBe(area.id);
+			expect(detachedRule.rule.alertLevel).toBe("Silent");
+
+			// Reload from SQLite to prove everything persisted across transaction
+			const reloaded = new GtdAppService({ db }).getSnapshot();
+			expect(reloaded.projects.find((p) => p.id === proj.id)!.alertLevel).toBe("Critical");
+			expect(reloaded.projects.find((p) => p.id === proj.id)!.warningLeadDays).toBe(1);
+			expect(reloaded.tasks.find((t) => t.id === "t-proj-child")!.alertLevel).toBe("Critical");
+			expect(reloaded.tasks.find((t) => t.id === "r-proj-child-1")!.alertLevel).toBe("Critical");
+			expect(reloaded.recurrenceRules.find((r) => r.id === "r-proj-child")!.alertLevel).toBe("Critical");
+			expect(checkDomainInvariants(reloaded).ok).toBe(true);
+		} finally {
+			db.close();
+		}
+	});
 });

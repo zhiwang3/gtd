@@ -146,7 +146,7 @@ function getStatements(db: DatabaseSync): CachedStatements {
 			{ returnArrays: true },
 		),
 		selectProjectsArr: db.prepare(
-			"SELECT id, title, notes, status, area_id, internal_target_date, hard_deadline_json, completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at FROM projects ORDER BY id",
+			"SELECT id, title, notes, status, area_id, internal_target_date, hard_deadline_json, warning_lead_days, alert_level, completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at FROM projects ORDER BY id",
 			{ returnArrays: true },
 		),
 		selectRulesArr: db.prepare(
@@ -191,8 +191,8 @@ function getStatements(db: DatabaseSync): CachedStatements {
 		upsertProject: db.prepare(
 			`INSERT INTO projects (
 				id, title, notes, status, area_id, internal_target_date, hard_deadline_json,
-				completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				warning_lead_days, alert_level, completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				title = excluded.title,
 				notes = excluded.notes,
@@ -200,6 +200,8 @@ function getStatements(db: DatabaseSync): CachedStatements {
 				area_id = excluded.area_id,
 				internal_target_date = excluded.internal_target_date,
 				hard_deadline_json = excluded.hard_deadline_json,
+				warning_lead_days = excluded.warning_lead_days,
+				alert_level = excluded.alert_level,
 				completed_at = excluded.completed_at,
 				dropped_at = excluded.dropped_at,
 				version = excluded.version,
@@ -396,13 +398,15 @@ export function loadDomainSnapshot(db: DatabaseSync): DomainSnapshot {
 				hardDeadlineJson !== null
 					? parseAnchoredDeadlineJson(hardDeadlineJson, "projects.hard_deadline_json", cache)
 					: null,
-			completedAt: expectOptionalIsoUtc(row[7], "projects.completed_at", cache),
-			droppedAt: expectOptionalIsoUtc(row[8], "projects.dropped_at", cache),
-			version: expectInt(row[9], "projects.version"),
-			conflictOf: expectOptionalProjectId(row[10], "projects.conflict_of", cache),
-			deletedAt: expectOptionalIsoUtc(row[11], "projects.deleted_at", cache),
-			createdAt: expectIsoUtc(row[12], "projects.created_at", cache),
-			updatedAt: expectIsoUtc(row[13], "projects.updated_at", cache),
+			warningLeadDays: expectOptionalInt(row[7], "projects.warning_lead_days"),
+			alertLevel: expectEnum(row[8], ALERT_LEVELS, "projects.alert_level"),
+			completedAt: expectOptionalIsoUtc(row[9], "projects.completed_at", cache),
+			droppedAt: expectOptionalIsoUtc(row[10], "projects.dropped_at", cache),
+			version: expectInt(row[11], "projects.version"),
+			conflictOf: expectOptionalProjectId(row[12], "projects.conflict_of", cache),
+			deletedAt: expectOptionalIsoUtc(row[13], "projects.deleted_at", cache),
+			createdAt: expectIsoUtc(row[14], "projects.created_at", cache),
+			updatedAt: expectIsoUtc(row[15], "projects.updated_at", cache),
 		};
 	}
 
@@ -723,6 +727,8 @@ function writeMutationBundleStatements(
 			project.areaId,
 			project.internalTargetDate,
 			project.hardDeadline !== null ? JSON.stringify(project.hardDeadline) : null,
+			project.warningLeadDays,
+			project.alertLevel,
 			project.completedAt,
 			project.droppedAt,
 			project.version,
@@ -1031,7 +1037,7 @@ export function dumpAllTables(db: DatabaseSync): DatabaseTableDump {
 			.all() as unknown as AreaRow[],
 		projects: db
 			.prepare(
-				"SELECT id, title, notes, status, area_id, internal_target_date, hard_deadline_json, completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at FROM projects ORDER BY id",
+				"SELECT id, title, notes, status, area_id, internal_target_date, hard_deadline_json, warning_lead_days, alert_level, completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at FROM projects ORDER BY id",
 			)
 			.all() as unknown as ProjectRow[],
 		recurrence_rules: db

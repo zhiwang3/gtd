@@ -753,6 +753,8 @@ export function parseCreateProjectBody(obj: JsonObject): CreateProjectInput {
 		areaId: expectOptionalNullableString(obj, "areaId"),
 		internalTargetDate: expectOptionalNullableString(obj, "internalTargetDate"),
 		hardDeadline: expectOptionalAnchoredDeadlineInput(obj, "hardDeadline"),
+		warningLeadDays: expectOptionalNullableNumber(obj, "warningLeadDays"),
+		alertLevel: expectOptionalEnum(obj, "alertLevel", ALERT_LEVELS),
 	};
 }
 
@@ -765,6 +767,8 @@ export function parseUpdateProjectBody(projectId: string, obj: JsonObject): Upda
 		areaId: expectOptionalNullableString(obj, "areaId"),
 		internalTargetDate: expectOptionalNullableString(obj, "internalTargetDate"),
 		hardDeadline: expectOptionalAnchoredDeadlineInput(obj, "hardDeadline"),
+		warningLeadDays: expectOptionalNullableNumber(obj, "warningLeadDays"),
+		alertLevel: expectOptionalEnum(obj, "alertLevel", ALERT_LEVELS),
 	};
 }
 
@@ -972,6 +976,7 @@ export function parseUpdateRecurrenceBody(
 		anchorDate: expectOptionalString(obj, "anchorDate"),
 		every: expectOptionalNumber(obj, "every"),
 		unit: expectOptionalEnum(obj, "unit", RECURRENCE_UNITS),
+		projectId: expectOptionalNullableString(obj, "projectId"),
 		areaId: expectOptionalNullableString(obj, "areaId"),
 		alertLevel: expectOptionalEnum(obj, "alertLevel", ALERT_LEVELS),
 		active: expectOptionalBoolean(obj, "active"),
@@ -1441,6 +1446,8 @@ function parseProposalProjectCommand(obj: JsonObject, prefix: string): ProjectCo
 					expectOptionalAnchoredDeadlineInput(obj, "hardDeadline", prefix),
 					`${prefix}.hardDeadline`,
 				),
+				warningLeadDays: expectOptionalNullableNumber(obj, "warningLeadDays", prefix),
+				alertLevel: expectOptionalEnum(obj, "alertLevel", ALERT_LEVELS, prefix),
 			};
 		case "UpdateProject":
 			return {
@@ -1464,6 +1471,8 @@ function parseProposalProjectCommand(obj: JsonObject, prefix: string): ProjectCo
 					expectOptionalAnchoredDeadlineInput(obj, "hardDeadline", prefix),
 					`${prefix}.hardDeadline`,
 				),
+				warningLeadDays: expectOptionalNullableNumber(obj, "warningLeadDays", prefix),
+				alertLevel: expectOptionalEnum(obj, "alertLevel", ALERT_LEVELS, prefix),
 			};
 		case "TransitionProject":
 			return {
@@ -1595,6 +1604,11 @@ function parseProposalRecurrenceCommand(obj: JsonObject, prefix: string): Recurr
 					: undefined,
 			every: expectOptionalNumber(obj, "every", prefix),
 			unit: expectOptionalEnum(obj, "unit", RECURRENCE_UNITS, prefix),
+			projectId: parseBrandedOptionalNullable(
+				expectOptionalNullableString(obj, "projectId", prefix),
+				parseProjectId,
+				`${prefix}.projectId`,
+			),
 			areaId: parseBrandedOptionalNullable(
 				expectOptionalNullableString(obj, "areaId", prefix),
 				parseAreaId,

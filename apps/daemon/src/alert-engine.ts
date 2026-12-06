@@ -558,7 +558,7 @@ function getProjectionStatements(db: DatabaseSync): ProjectionStatements {
 			{ returnArrays: true },
 		),
 		selectLiveProjectsArr: db.prepare(
-			`SELECT id, status, area_id
+			`SELECT id, status, area_id, warning_lead_days, alert_level
 			FROM projects
 			WHERE deleted_at IS NULL AND conflict_of IS NULL`,
 			{ returnArrays: true },
@@ -1469,6 +1469,8 @@ export class AlertEngine {
 						areaId: expectCachedAreaId(row[2], "projects.area_id", cache),
 						internalTargetDate: null,
 						hardDeadline: null,
+						warningLeadDays: expectOptionalInt(row[3], "projects.warning_lead_days"),
+						alertLevel: expectEnum(row[4], ALERT_LEVELS, "projects.alert_level"),
 						completedAt: null,
 						droppedAt: null,
 						version: 1,

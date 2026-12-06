@@ -755,7 +755,12 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 				);
 				return {
 					statusCode: 200,
-					body: { project: outcome.project, events: outcome.bundle.events },
+					body: {
+						project: outcome.project,
+						changedTasks: outcome.bundle.changedTasks,
+						changedRecurrenceRules: outcome.bundle.changedRecurrenceRules,
+						events: outcome.bundle.events,
+					},
 				};
 			}
 			if (method === "DELETE") {

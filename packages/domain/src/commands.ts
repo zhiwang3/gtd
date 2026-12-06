@@ -11,6 +11,7 @@ import {
 	isPlainDate,
 	ok,
 	parseTaskId,
+	type AlertLevel,
 	type AnchoredDeadline,
 	type Area,
 	type AreaCommand,
@@ -116,6 +117,35 @@ function emptyBundle(snapshot: DomainSnapshot): MutationBundle {
 	};
 }
 
+function validateWarningLeadDays(warningLeadDays: number | null | undefined): DomainError | null {
+	if (warningLeadDays !== undefined && warningLeadDays !== null) {
+		if (!Number.isInteger(warningLeadDays) || warningLeadDays < 0) {
+			return {
+				code: "INVALID_INPUT",
+				field: "warningLeadDays",
+				message: "warningLeadDays must be a non-negative integer.",
+			};
+		}
+	}
+	return null;
+}
+
+function validateAlertLevel(alertLevel: AlertLevel | undefined): DomainError | null {
+	if (
+		alertLevel !== undefined &&
+		alertLevel !== "Silent" &&
+		alertLevel !== "Nudge" &&
+		alertLevel !== "Critical"
+	) {
+		return {
+			code: "INVALID_INPUT",
+			field: "alertLevel",
+			message: "Invalid alertLevel.",
+		};
+	}
+	return null;
+}
+
 function validateTaskNumbers(
 	estimatedMinutes: number | null | undefined,
 	timeboxCapMinutes: number | null | undefined,
@@ -139,16 +169,7 @@ function validateTaskNumbers(
 			};
 		}
 	}
-	if (warningLeadDays !== undefined && warningLeadDays !== null) {
-		if (!Number.isInteger(warningLeadDays) || warningLeadDays < 0) {
-			return {
-				code: "INVALID_INPUT",
-				field: "warningLeadDays",
-				message: "warningLeadDays must be a non-negative integer.",
-			};
-		}
-	}
-	return null;
+	return validateWarningLeadDays(warningLeadDays);
 }
 
 function findProject(snapshot: DomainSnapshot, projectId: ProjectId): Project | undefined {
@@ -383,6 +404,10 @@ function applyTaskEditableFields(
 	if (numErr !== null) {
 		return err(numErr);
 	}
+	const alertErr = validateAlertLevel(patch.alertLevel);
+	if (alertErr !== null) {
+		return err(alertErr);
+	}
 
 	const nextProjectId = patch.projectId !== undefined ? patch.projectId : base.projectId;
 	const projectCheck = validateProjectForTaskAttachment(snapshot, nextProjectId);
@@ -436,7 +461,12 @@ function applyTaskEditableFields(
 		committedForDate: nextCommittedForDate,
 		hardDeadline: nextHardDeadline,
 		warningLeadDays: nextWarningLeadDays,
-		alertLevel: patch.alertLevel !== undefined ? patch.alertLevel : base.alertLevel,
+		alertLevel:
+			patch.alertLevel !== undefined
+				? patch.alertLevel
+				: patch.projectId !== undefined && projectCheck.value !== null
+					? projectCheck.value.alertLevel
+					: base.alertLevel,
 	};
 
 	return ok({ next, anchorChanged, project: projectCheck.value });
@@ -530,6 +560,10 @@ export function applyTaskCommand(
 			if (numErr !== null) {
 				return err(numErr);
 			}
+			const alertErr = validateAlertLevel(cmd.alertLevel);
+			if (alertErr !== null) {
+				return err(alertErr);
+			}
 			const projectId = cmd.projectId ?? null;
 			const projCheck = validateProjectForTaskAttachment(snapshot, projectId);
 			if (!projCheck.ok) {
@@ -589,7 +623,12 @@ export function applyTaskCommand(
 				committedForDate: cmd.committedForDate ?? null,
 				hardDeadline: cmd.hardDeadline ?? null,
 				warningLeadDays: cmd.warningLeadDays ?? null,
-				alertLevel: cmd.alertLevel ?? snapshot.settings.defaultAlertLevel,
+				alertLevel:
+					cmd.alertLevel !== undefined
+						? cmd.alertLevel
+						: projCheck.value !== null
+							? projCheck.value.alertLevel
+							: snapshot.settings.defaultAlertLevel,
 				alertEpoch: 0,
 				firstStartedAt: null,
 				recurrenceRuleId,
@@ -2194,6 +2233,14 @@ export function applyProjectCommand(
 			if (inv08Err !== null) {
 				return err(inv08Err);
 			}
+			const leadErr = validateWarningLeadDays(cmd.warningLeadDays);
+			if (leadErr !== null) {
+				return err(leadErr);
+			}
+			const alertErr = validateAlertLevel(cmd.alertLevel);
+			if (alertErr !== null) {
+				return err(alertErr);
+			}
 			const created: Project = {
 				id: cmd.id,
 				title,
@@ -2202,6 +2249,8 @@ export function applyProjectCommand(
 				areaId,
 				internalTargetDate,
 				hardDeadline,
+				warningLeadDays: cmd.warningLeadDays ?? null,
+				alertLevel: cmd.alertLevel ?? snapshot.settings.defaultAlertLevel,
 				completedAt: null,
 				droppedAt: null,
 				version: 1,
@@ -2256,6 +2305,17 @@ export function applyProjectCommand(
 			if (inv08Err !== null) {
 				return err(inv08Err);
 			}
+			const leadErr = validateWarningLeadDays(cmd.warningLeadDays);
+			if (leadErr !== null) {
+				return err(leadErr);
+			}
+			const alertErr = validateAlertLevel(cmd.alertLevel);
+			if (alertErr !== null) {
+				return err(alertErr);
+			}
+			const warningLeadDays =
+				cmd.warningLeadDays !== undefined ? cmd.warningLeadDays : existing.warningLeadDays;
+			const alertLevel = cmd.alertLevel !== undefined ? cmd.alertLevel : existing.alertLevel;
 			const updated: Project = {
 				...existing,
 				title,
@@ -2263,13 +2323,65 @@ export function applyProjectCommand(
 				areaId,
 				internalTargetDate,
 				hardDeadline,
+				warningLeadDays,
+				alertLevel,
 				version: existing.version + 1,
 				updatedAt: clock.nowUtc,
 			};
 			const nextProjects = snapshot.projects.slice();
 			nextProjects[idx] = updated;
+			const nextTasks = snapshot.tasks.slice();
+			const nextRules = snapshot.recurrenceRules.slice();
+			const changedTasks: Task[] = [];
+			const changedRecurrenceRules: RecurrenceRule[] = [];
+			if (cmd.alertLevel !== undefined) {
+				for (let i = 0; i < nextTasks.length; i += 1) {
+					const task = nextTasks[i];
+					if (
+						task !== undefined &&
+						task.projectId === existing.id &&
+						task.deletedAt === null &&
+						task.conflictOf === null &&
+						isOpenLifecycleStatus(task.lifecycle.status) &&
+						task.alertLevel !== updated.alertLevel
+					) {
+						const propagatedTask: Task = {
+							...task,
+							alertLevel: updated.alertLevel,
+							version: task.version + 1,
+							updatedAt: clock.nowUtc,
+						};
+						nextTasks[i] = propagatedTask;
+						changedTasks.push(propagatedTask);
+					}
+				}
+				for (let i = 0; i < nextRules.length; i += 1) {
+					const rule = nextRules[i];
+					if (
+						rule !== undefined &&
+						rule.projectId === existing.id &&
+						rule.deletedAt === null &&
+						rule.conflictOf === null &&
+						rule.alertLevel !== updated.alertLevel
+					) {
+						const propagatedRule: RecurrenceRule = {
+							...rule,
+							alertLevel: updated.alertLevel,
+							version: rule.version + 1,
+							updatedAt: clock.nowUtc,
+						};
+						nextRules[i] = propagatedRule;
+						changedRecurrenceRules.push(propagatedRule);
+					}
+				}
+			}
 			return ok({
-				snapshot: { ...snapshot, projects: nextProjects },
+				snapshot: {
+					...snapshot,
+					projects: nextProjects,
+					tasks: nextTasks,
+					recurrenceRules: nextRules,
+				},
 				events: [
 					{
 						entityType: "project",
@@ -2279,10 +2391,10 @@ export function applyProjectCommand(
 						occurredAt: clock.nowUtc,
 					},
 				],
-				changedTasks: [],
+				changedTasks,
 				changedProjects: [updated],
 				changedAreas: [],
-				changedRecurrenceRules: [],
+				changedRecurrenceRules,
 				addedDependencies: [],
 				removedDependencies: [],
 				settingsChanged: false,
@@ -3022,6 +3134,7 @@ export function applyRecurrenceCommand(
 				cmd.anchorDate === undefined &&
 				cmd.every === undefined &&
 				cmd.unit === undefined &&
+				cmd.projectId === undefined &&
 				cmd.areaId === undefined &&
 				cmd.alertLevel === undefined &&
 				cmd.active === undefined
@@ -3095,17 +3208,9 @@ export function applyRecurrenceCommand(
 					message: "Invalid recurrence unit.",
 				});
 			}
-			if (
-				cmd.alertLevel !== undefined &&
-				cmd.alertLevel !== "Silent" &&
-				cmd.alertLevel !== "Nudge" &&
-				cmd.alertLevel !== "Critical"
-			) {
-				return err({
-					code: "INVALID_INPUT",
-					field: "alertLevel",
-					message: "Invalid alertLevel.",
-				});
+			const alertErr = validateAlertLevel(cmd.alertLevel);
+			if (alertErr !== null) {
+				return err(alertErr);
 			}
 			if (cmd.active !== undefined && typeof cmd.active !== "boolean") {
 				return err({
@@ -3115,9 +3220,30 @@ export function applyRecurrenceCommand(
 				});
 			}
 
+			let nextProjectId: ProjectId | null = existing.projectId;
+			let attachedProject: Project | null = null;
+			if (cmd.projectId !== undefined) {
+				const projCheck = validateProjectForTaskAttachment(snapshot, cmd.projectId);
+				if (!projCheck.ok) {
+					return projCheck;
+				}
+				nextProjectId = cmd.projectId;
+				attachedProject = projCheck.value;
+			} else if (nextProjectId !== null) {
+				if (cmd.active === true) {
+					const projCheck = validateProjectForTaskAttachment(snapshot, nextProjectId);
+					if (!projCheck.ok) {
+						return projCheck;
+					}
+					attachedProject = projCheck.value;
+				} else {
+					attachedProject = findProject(snapshot, nextProjectId) ?? null;
+				}
+			}
+
 			// INV-01: areaId is forced null whenever projectId is non-null (mirrors UpdateTask).
 			let nextAreaId: AreaId | null;
-			if (existing.projectId !== null) {
+			if (nextProjectId !== null) {
 				nextAreaId = null;
 			} else if (cmd.areaId !== undefined) {
 				const areaCheck = validateAreaExists(snapshot, cmd.areaId);
@@ -3129,12 +3255,13 @@ export function applyRecurrenceCommand(
 				nextAreaId = existing.areaId;
 			}
 
-			if (cmd.active === true && existing.projectId !== null) {
-				const projCheck = validateProjectForTaskAttachment(snapshot, existing.projectId);
-				if (!projCheck.ok) {
-					return projCheck;
-				}
-			}
+			const nextAlertLevel =
+				cmd.projectId !== undefined && nextProjectId !== null && attachedProject !== null
+					? attachedProject.alertLevel
+					: cmd.alertLevel !== undefined
+						? cmd.alertLevel
+						: existing.alertLevel;
+
 			const updated: RecurrenceRule = {
 				...existing,
 				title: nextTitle,
@@ -3144,8 +3271,9 @@ export function applyRecurrenceCommand(
 				anchorDate: cmd.anchorDate !== undefined ? cmd.anchorDate : existing.anchorDate,
 				every: cmd.every !== undefined ? cmd.every : existing.every,
 				unit: cmd.unit !== undefined ? cmd.unit : existing.unit,
+				projectId: nextProjectId,
 				areaId: nextAreaId,
-				alertLevel: cmd.alertLevel !== undefined ? cmd.alertLevel : existing.alertLevel,
+				alertLevel: nextAlertLevel,
 				active: cmd.active !== undefined ? cmd.active : existing.active,
 				version: existing.version + 1,
 				updatedAt: clock.nowUtc,
@@ -3241,6 +3369,10 @@ export function applyRecurrenceCommand(
 	if (numErr !== null) {
 		return err(numErr);
 	}
+	const alertErr = validateAlertLevel(cmd.alertLevel);
+	if (alertErr !== null) {
+		return err(alertErr);
+	}
 
 	const projectId = cmd.projectId ?? null;
 	const projCheck = validateProjectForTaskAttachment(snapshot, projectId);
@@ -3304,7 +3436,12 @@ export function applyRecurrenceCommand(
 		estimatedMinutes: cmd.estimatedMinutes ?? null,
 		timeboxCapMinutes: cmd.timeboxCapMinutes ?? null,
 		warningLeadDays: cmd.warningLeadDays ?? null,
-		alertLevel: cmd.alertLevel ?? snapshot.settings.defaultAlertLevel,
+		alertLevel:
+			cmd.alertLevel !== undefined
+				? cmd.alertLevel
+				: projCheck.value !== null
+					? projCheck.value.alertLevel
+					: snapshot.settings.defaultAlertLevel,
 		lastOccurrenceIndex: 1,
 		active: true,
 		version: 1,

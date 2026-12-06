@@ -250,6 +250,8 @@ export interface CreateProjectInput {
 	readonly areaId?: string | null | undefined;
 	readonly internalTargetDate?: string | null | undefined;
 	readonly hardDeadline?: AnchoredDeadlineInput | null | undefined;
+	readonly warningLeadDays?: number | null | undefined;
+	readonly alertLevel?: AlertLevel | undefined;
 }
 
 export interface UpdateProjectInput {
@@ -260,6 +262,8 @@ export interface UpdateProjectInput {
 	readonly areaId?: string | null | undefined;
 	readonly internalTargetDate?: string | null | undefined;
 	readonly hardDeadline?: AnchoredDeadlineInput | null | undefined;
+	readonly warningLeadDays?: number | null | undefined;
+	readonly alertLevel?: AlertLevel | undefined;
 }
 
 export interface TransitionProjectInput {
@@ -331,6 +335,7 @@ export interface UpdateRecurrenceRuleInput {
 	readonly anchorDate?: string | undefined;
 	readonly every?: number | undefined;
 	readonly unit?: RecurrenceUnit | undefined;
+	readonly projectId?: string | null | undefined;
 	readonly areaId?: string | null | undefined;
 	readonly alertLevel?: AlertLevel | undefined;
 	readonly active?: boolean | undefined;
@@ -1851,6 +1856,8 @@ export class GtdAppService {
 					areaId: areaIdRes.value,
 					internalTargetDate: targetDateRes.value,
 					hardDeadline: deadlineRes.value,
+					warningLeadDays: input.warningLeadDays,
+					alertLevel: input.alertLevel,
 				},
 				clock,
 			);
@@ -1922,6 +1929,8 @@ export class GtdAppService {
 					areaId: areaIdRes.value,
 					internalTargetDate: targetDateRes.value,
 					hardDeadline: deadlineRes.value,
+					warningLeadDays: input.warningLeadDays,
+					alertLevel: input.alertLevel,
 				},
 				clock,
 			);
@@ -2283,6 +2292,10 @@ export class GtdAppService {
 		if (!anchorDateRes.ok) {
 			return anchorDateRes;
 		}
+		const projectIdRes = parseOptionalNullable(input.projectId, parseProjectId, "projectId");
+		if (!projectIdRes.ok) {
+			return projectIdRes;
+		}
 		const areaIdRes = parseOptionalNullable(input.areaId, parseAreaId, "areaId");
 		if (!areaIdRes.ok) {
 			return areaIdRes;
@@ -2320,6 +2333,7 @@ export class GtdAppService {
 					anchorDate: anchorDateRes.value,
 					every: input.every,
 					unit: input.unit,
+					projectId: projectIdRes.value,
 					areaId: areaIdRes.value,
 					alertLevel: input.alertLevel,
 					active: input.active,

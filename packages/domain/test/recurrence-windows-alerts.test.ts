@@ -1863,3 +1863,236 @@ describe("MECE Review pools, 14d somedayReviewDays, & resetWaitingSince", () => 
 		expect(checkDomainInvariants(snap).ok).toBe(true);
 	});
 });
+
+describe("Project alert properties, inheritance, propagation, and recurrence projectId", () => {
+	it("validates project alertLevel & warningLeadDays and inherits/propagates alertLevel to open tasks and rules", () => {
+		const t0 = createClockContext(must(parseIsoUtc("2026-04-01T09:00:00Z")), UTC);
+		const t1 = createClockContext(must(parseIsoUtc("2026-04-01T10:00:00Z")), UTC);
+		const t2 = createClockContext(must(parseIsoUtc("2026-04-01T11:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+
+		const areaId = must(parseAreaId("area-work"));
+		snap = must(applyAreaCommand(snap, { kind: "CreateArea", id: areaId, name: "Work" }, t0)).snapshot;
+
+		const projDefaultId = must(parseProjectId("p-default"));
+		const projDefaultRes = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: projDefaultId, title: "Default Proj" }, t0),
+		);
+		expect(projDefaultRes.changedProjects[0]!.alertLevel).toBe("Silent");
+		expect(projDefaultRes.changedProjects[0]!.warningLeadDays).toBeNull();
+		snap = projDefaultRes.snapshot;
+
+		const badLeadNeg = applyProjectCommand(
+			snap,
+			{ kind: "CreateProject", id: must(parseProjectId("p-bad")), title: "Bad", warningLeadDays: -1 },
+			t0,
+		);
+		expect(badLeadNeg.ok).toBe(false);
+		if (!badLeadNeg.ok) {
+			expect(badLeadNeg.error.code).toBe("INVALID_INPUT");
+			expect(badLeadNeg.error.field).toBe("warningLeadDays");
+		}
+
+		const badLeadFloat = applyProjectCommand(
+			snap,
+			{ kind: "CreateProject", id: must(parseProjectId("p-bad")), title: "Bad", warningLeadDays: 1.5 },
+			t0,
+		);
+		expect(badLeadFloat.ok).toBe(false);
+		if (!badLeadFloat.ok) {
+			expect(badLeadFloat.error.code).toBe("INVALID_INPUT");
+			expect(badLeadFloat.error.field).toBe("warningLeadDays");
+		}
+
+		const projNudgeId = must(parseProjectId("p-nudge"));
+		const projNudgeRes = must(
+			applyProjectCommand(
+				snap,
+				{
+					kind: "CreateProject",
+					id: projNudgeId,
+					title: "Nudge Proj",
+					alertLevel: "Nudge",
+					warningLeadDays: 5,
+				},
+				t0,
+			),
+		);
+		expect(projNudgeRes.changedProjects[0]!.alertLevel).toBe("Nudge");
+		expect(projNudgeRes.changedProjects[0]!.warningLeadDays).toBe(5);
+		snap = projNudgeRes.snapshot;
+
+		// CaptureTask inside p-nudge inherits Nudge
+		const tInherited = must(parseTaskId("t-inh"));
+		const capRes = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tInherited, title: "Inherited", projectId: projNudgeId }, t0),
+		);
+		expect(capRes.changedTasks[0]!.alertLevel).toBe("Nudge");
+		snap = capRes.snapshot;
+
+		// Standalone task attached via UpdateTask inherits p-nudge's alertLevel and clears areaId
+		const tAttach = must(parseTaskId("t-attach"));
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tAttach, title: "Stand", areaId, alertLevel: "Silent" }, t0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "UpdateTask", taskId: tAttach, projectId: projNudgeId },
+				t0,
+			),
+		).snapshot;
+		expect(snap.tasks.find((t) => t.id === tAttach)!.alertLevel).toBe("Nudge");
+		expect(snap.tasks.find((t) => t.id === tAttach)!.areaId).toBeNull();
+
+		// Closed task in p-nudge should NOT be modified during later UpdateProject propagation
+		const tDone = must(parseTaskId("t-done"));
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: tDone, title: "Done child", projectId: projNudgeId }, t0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tDone, targetStatus: "Active" }, t0),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: tDone, targetStatus: "Done" }, t0),
+		).snapshot;
+
+		// CreateRecurrenceSeries inside p-nudge inherits Nudge on rule + firstTask
+		const rProjId = must(parseRecurrenceRuleId("r-proj"));
+		const rProjFirstId = must(parseTaskId("r-proj-1"));
+		const rCreateRes = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId: rProjId,
+					firstTaskId: rProjFirstId,
+					title: "Weekly",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-04-02")),
+					every: 1,
+					unit: "week",
+					projectId: projNudgeId,
+				},
+				t0,
+			),
+		);
+		expect(rCreateRes.changedRecurrenceRules[0]!.alertLevel).toBe("Nudge");
+		expect(rCreateRes.changedTasks[0]!.alertLevel).toBe("Nudge");
+		snap = rCreateRes.snapshot;
+
+		// Unrelated task outside project stays Silent
+		const tOther = must(parseTaskId("t-other"));
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: tOther, title: "Other" }, t0)).snapshot;
+
+		// UpdateProject to Critical propagates to open child tasks and non-deleted non-conflict rules
+		const updProjRes = must(
+			applyProjectCommand(
+				snap,
+				{
+					kind: "UpdateProject",
+					projectId: projNudgeId,
+					alertLevel: "Critical",
+					warningLeadDays: 2,
+				},
+				t1,
+			),
+		);
+		expect(updProjRes.changedProjects[0]!.alertLevel).toBe("Critical");
+		expect(updProjRes.changedProjects[0]!.warningLeadDays).toBe(2);
+		expect(updProjRes.changedTasks.map((t) => t.id).sort()).toEqual(
+			[rProjFirstId, tAttach, tInherited].sort(),
+		);
+		for (const ct of updProjRes.changedTasks) {
+			expect(ct.alertLevel).toBe("Critical");
+			expect(ct.updatedAt).toBe(t1.nowUtc);
+		}
+		expect(updProjRes.changedRecurrenceRules.map((r) => r.id)).toEqual([rProjId]);
+		expect(updProjRes.changedRecurrenceRules[0]!.alertLevel).toBe("Critical");
+		expect(updProjRes.changedRecurrenceRules[0]!.version).toBe(2);
+		expect(updProjRes.changedRecurrenceRules[0]!.updatedAt).toBe(t1.nowUtc);
+		snap = updProjRes.snapshot;
+		expect(snap.tasks.find((t) => t.id === tDone)!.alertLevel).toBe("Nudge");
+		expect(snap.tasks.find((t) => t.id === tOther)!.alertLevel).toBe("Silent");
+
+		// UpdateRecurrenceRule attaching standalone rule to p-nudge forces INV-01 & inherits Critical
+		const rStandaloneId = must(parseRecurrenceRuleId("r-standalone"));
+		const rStandalone1 = must(parseTaskId("r-standalone-1"));
+		const rStandalone2 = must(parseTaskId("r-standalone-2"));
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId: rStandaloneId,
+					firstTaskId: rStandalone1,
+					title: "Standalone",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-04-05")),
+					every: 1,
+					unit: "week",
+					areaId,
+					alertLevel: "Silent",
+				},
+				t1,
+			),
+		).snapshot;
+
+		const attachRuleRes = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "UpdateRecurrenceRule",
+					ruleId: rStandaloneId,
+					projectId: projNudgeId,
+					areaId,
+				},
+				t2,
+			),
+		);
+		expect(attachRuleRes.changedRecurrenceRules[0]!.projectId).toBe(projNudgeId);
+		expect(attachRuleRes.changedRecurrenceRules[0]!.areaId).toBeNull();
+		expect(attachRuleRes.changedRecurrenceRules[0]!.alertLevel).toBe("Critical");
+		snap = attachRuleRes.snapshot;
+
+		// Completing occurrence #1 generates occurrence #2 carrying rule's new projectId, null areaId, Critical alertLevel
+		const completeRes = must(
+			applyTaskCommand(
+				snap,
+				{
+					kind: "TransitionTask",
+					taskId: rStandalone1,
+					targetStatus: "Done",
+					nextOccurrenceTaskId: rStandalone2,
+				},
+				t2,
+			),
+		);
+		const occ2 = completeRes.changedTasks.find((t) => t.id === rStandalone2)!;
+		expect(occ2.projectId).toBe(projNudgeId);
+		expect(occ2.areaId).toBeNull();
+		expect(occ2.alertLevel).toBe("Critical");
+		snap = completeRes.snapshot;
+
+		// Detaching projectId: null restores independent areaId and alertLevel edits
+		const detachRes = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "UpdateRecurrenceRule",
+					ruleId: rStandaloneId,
+					projectId: null,
+					areaId,
+					alertLevel: "Silent",
+				},
+				t2,
+			),
+		);
+		expect(detachRes.changedRecurrenceRules[0]!.projectId).toBeNull();
+		expect(detachRes.changedRecurrenceRules[0]!.areaId).toBe(areaId);
+		expect(detachRes.changedRecurrenceRules[0]!.alertLevel).toBe("Silent");
+		expect(checkDomainInvariants(detachRes.snapshot).ok).toBe(true);
+	});
+});
