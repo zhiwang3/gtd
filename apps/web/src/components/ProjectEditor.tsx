@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
 	isOpenLifecycleStatus,
 	type AlertLevel,
@@ -116,21 +116,16 @@ export function ProjectEditor({
 	const [recDisp, setRecDisp] = useState<ProjectRecurrenceDisposition>("end_series");
 
 	const [confirmDelete, setConfirmDelete] = useState(false);
-	const [delChildDisp, setDelChildDisp] = useState<ProjectChildDisposition>("drop_remaining");
-	const [delRecDisp, setDelRecDisp] = useState<ProjectRecurrenceDisposition>("end_series");
 
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
 	const projectId = project?.id ?? null;
 	const projectVersion = project?.version ?? 0;
 	const projectStatus = project?.status ?? null;
-	const prevProjectIdRef = useRef<ProjectId | null>(null);
 
 	useEffect(() => {
 		if (project === null) {
-			prevProjectIdRef.current = null;
 			return;
 		}
 		setTitle(project.title);
@@ -143,13 +138,7 @@ export function ProjectEditor({
 		setChildDisp("complete_remaining");
 		setRecDisp("end_series");
 		setConfirmDelete(false);
-		setDelChildDisp("drop_remaining");
-		setDelRecDisp("end_series");
 		setError(null);
-		if (prevProjectIdRef.current !== projectId) {
-			setSavedMessage(null);
-			prevProjectIdRef.current = projectId;
-		}
 	}, [projectId, projectVersion, projectStatus]);
 
 	const openChildrenCount = useMemo(() => {
@@ -188,8 +177,6 @@ export function ProjectEditor({
 		(selectedStatus === "Completed" || selectedStatus === "Dropped") &&
 		selectedStatus !== project.status &&
 		(openChildrenCount > 0 || activeRulesCount > 0);
-	const needsDeleteDisposition =
-		!isTerminalClosed && project.deletedAt === null && (openChildrenCount > 0 || activeRulesCount > 0);
 
 	async function handleSave(e: FormEvent): Promise<void> {
 		e.preventDefault();
@@ -240,7 +227,6 @@ export function ProjectEditor({
 			titleChanged || notesChanged || areaChanged || alertChanged || deadlineChanged || leadChanged;
 
 		setError(null);
-		setSavedMessage(null);
 		setBusy(true);
 		let didMutate = false;
 		try {
@@ -277,7 +263,7 @@ export function ProjectEditor({
 				didMutate = true;
 			}
 
-			setSavedMessage(t.projectEditor.savedNotice);
+			onClose();
 		} catch (err) {
 			if (didMutate && onRefresh !== undefined) {
 				try {
@@ -295,13 +281,16 @@ export function ProjectEditor({
 	async function handleDeleteProject(): Promise<void> {
 		if (project === null) return;
 		setError(null);
-		setSavedMessage(null);
 		setBusy(true);
 		try {
 			await onSoftDeleteProject(project.id, {
 				expectedVersion: project.version,
-				...(!isTerminalClosed && openChildrenCount > 0 ? { childDisposition: delChildDisp } : {}),
-				...(!isTerminalClosed && activeRulesCount > 0 ? { recurrenceDisposition: delRecDisp } : {}),
+				...(openChildrenCount > 0 || activeRulesCount > 0
+					? {
+							childDisposition: "drop_remaining",
+							recurrenceDisposition: "end_series",
+						}
+					: {}),
 			});
 			onClose();
 		} catch (err) {
@@ -322,32 +311,21 @@ export function ProjectEditor({
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="modal-header">
-					<div>
-						<div className="task-title-line">
-							<h2
-								id="project-editor-heading"
-								data-i18n-key={import.meta.env.DEV ? "projectEditor.heading" : undefined}
-							>
-								{t.projectEditor.heading}
-							</h2>
-							<UiBadge
-								category="entityType"
-								i18nKey="projectEditor.entityBadge"
-								className="badge badge-neutral"
-								testId="project-editor-entity-badge"
-							>
-								{t.projectEditor.entityBadge}
-							</UiBadge>
-						</div>
-						<div className="task-meta-line mono">
-							<span>
-								{t.common.idPrefix} {project.id}
-							</span>
-							<span>
-								{t.projectEditor.versionLabel} {t.common.versionPrefix}
-								{project.version}
-							</span>
-						</div>
+					<div className="task-title-line">
+						<h2
+							id="project-editor-heading"
+							data-i18n-key={import.meta.env.DEV ? "projectEditor.heading" : undefined}
+						>
+							{t.projectEditor.heading}
+						</h2>
+						<UiBadge
+							category="entityType"
+							i18nKey="projectEditor.entityBadge"
+							className="badge badge-neutral"
+							testId="project-editor-entity-badge"
+						>
+							{t.projectEditor.entityBadge}
+						</UiBadge>
 					</div>
 					<button
 						type="button"
@@ -402,11 +380,6 @@ export function ProjectEditor({
 				{error !== null ? (
 					<div className="alert-inline alert-danger" role="alert">
 						{error}
-					</div>
-				) : null}
-				{savedMessage !== null ? (
-					<div className="alert-inline alert-success" role="status">
-						{savedMessage}
 					</div>
 				) : null}
 
@@ -580,7 +553,47 @@ export function ProjectEditor({
 						</div>
 					) : null}
 
-					<div className="span-2 btn-row-end">
+					<div className="span-2 editor-footer-actions divider-top">
+						{project.deletedAt === null ? (
+							<div className="btn-row" data-testid="project-editor-delete-zone">
+								{!confirmDelete ? (
+									<button
+										type="button"
+										className="btn btn-ghost text-danger"
+										disabled={busy}
+										data-testid="project-editor-delete"
+										data-i18n-key={import.meta.env.DEV ? "sharedActions.delete" : undefined}
+										onClick={() => setConfirmDelete(true)}
+									>
+										{t.projectEditor.deleteProject}
+									</button>
+								) : (
+									<>
+										<button
+											type="button"
+											className="btn btn-ghost text-danger"
+											disabled={busy}
+											data-testid="project-editor-confirm-delete"
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.confirm" : undefined}
+											onClick={() => void handleDeleteProject()}
+										>
+											{t.common.confirm}
+										</button>
+										<button
+											type="button"
+											className="btn btn-ghost"
+											disabled={busy}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
+											onClick={() => setConfirmDelete(false)}
+										>
+											{t.common.cancel}
+										</button>
+									</>
+								)}
+							</div>
+						) : (
+							<div />
+						)}
 						<button
 							type="submit"
 							className="btn btn-primary"
@@ -592,89 +605,6 @@ export function ProjectEditor({
 						</button>
 					</div>
 				</form>
-
-				{project.deletedAt === null ? (
-					<div className="stack-md divider-top" data-testid="project-editor-delete-zone">
-						{!confirmDelete ? (
-							<div className="btn-row">
-								<button
-									type="button"
-									className="btn btn-ghost btn-sm text-danger"
-									disabled={busy}
-									data-testid="project-editor-delete"
-									data-i18n-key={import.meta.env.DEV ? "sharedActions.delete" : undefined}
-									onClick={() => {
-										setDelChildDisp("drop_remaining");
-										setDelRecDisp("end_series");
-										setConfirmDelete(true);
-									}}
-								>
-									{t.projectEditor.deleteProject}
-								</button>
-							</div>
-						) : (
-							<div className="batch-box" data-testid="project-editor-delete-prompt">
-								<strong className="text-danger">{t.projectEditor.confirmDeletePrompt}</strong>
-								{needsDeleteDisposition ? (
-									<div className="detail-grid">
-										{openChildrenCount > 0 ? (
-											<div>
-												<label htmlFor="pe-del-child-disp" className="field-label">
-													{t.projectEditor.childDisposition}
-												</label>
-												<select
-													id="pe-del-child-disp"
-													value={delChildDisp}
-													onChange={(e) => setDelChildDisp(e.target.value as ProjectChildDisposition)}
-												>
-													<option value="complete_remaining">{t.childDisposition.complete_remaining}</option>
-													<option value="drop_remaining">{t.childDisposition.drop_remaining}</option>
-													<option value="detach">{t.childDisposition.detach}</option>
-												</select>
-											</div>
-										) : null}
-										{activeRulesCount > 0 ? (
-											<div>
-												<label htmlFor="pe-del-rec-disp" className="field-label">
-													{t.projectEditor.recurrenceDisposition}
-												</label>
-												<select
-													id="pe-del-rec-disp"
-													value={delRecDisp}
-													onChange={(e) => setDelRecDisp(e.target.value as ProjectRecurrenceDisposition)}
-												>
-													<option value="end_series">{t.recurrenceDisposition.end_series}</option>
-													<option value="detach">{t.recurrenceDisposition.detach}</option>
-												</select>
-											</div>
-										) : null}
-									</div>
-								) : null}
-								<div className="btn-row">
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm text-danger"
-										disabled={busy}
-										data-testid="project-editor-confirm-delete"
-										data-i18n-key={import.meta.env.DEV ? "sharedActions.confirmDelete" : undefined}
-										onClick={() => void handleDeleteProject()}
-									>
-										{t.projectEditor.confirmDelete}
-									</button>
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm"
-										disabled={busy}
-										data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
-										onClick={() => setConfirmDelete(false)}
-									>
-										{t.common.cancel}
-									</button>
-								</div>
-							</div>
-						)}
-					</div>
-				) : null}
 			</div>
 		</div>
 	);

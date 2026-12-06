@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type {
-	AlertLevel,
 	AreaId,
 	ClockContext,
 	PlainDate,
@@ -60,15 +59,12 @@ export function RecurrenceEditor({
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
 	const ruleId = rule?.id ?? null;
 	const ruleVersion = rule?.version ?? 0;
-	const prevRuleIdRef = useRef<RecurrenceRuleId | null>(null);
 
 	useEffect(() => {
 		if (rule === null) {
-			prevRuleIdRef.current = null;
 			return;
 		}
 		const boundProj =
@@ -85,10 +81,6 @@ export function RecurrenceEditor({
 		setActive(rule.active);
 		setConfirmDelete(false);
 		setError(null);
-		if (prevRuleIdRef.current !== ruleId) {
-			setSavedMessage(null);
-			prevRuleIdRef.current = ruleId;
-		}
 	}, [ruleId, ruleVersion]);
 
 	const openProjects = useMemo(
@@ -144,7 +136,6 @@ export function RecurrenceEditor({
 		const projectChanged = nextProjectId !== rule.projectId;
 
 		setError(null);
-		setSavedMessage(null);
 		setBusy(true);
 		try {
 			await onUpdateRecurrence(rule.id, {
@@ -160,7 +151,7 @@ export function RecurrenceEditor({
 				...(!isProjectBound ? { areaId, alertLevel: popupAlert ? "Critical" : "Nudge" } : {}),
 				active,
 			});
-			setSavedMessage(t.recurrenceEditor.savedNotice);
+			onClose();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to update recurrence rule.");
 		} finally {
@@ -193,32 +184,21 @@ export function RecurrenceEditor({
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="modal-header">
-					<div>
-						<div className="task-title-line">
-							<h2
-								id="recurrence-editor-heading"
-								data-i18n-key={import.meta.env.DEV ? "recurrenceEditor.heading" : undefined}
-							>
-								{t.recurrenceEditor.heading}
-							</h2>
-							<UiBadge
-								category="entityType"
-								i18nKey="recurrenceEditor.entityBadge"
-								className="badge badge-neutral"
-								testId="recurrence-editor-entity-badge"
-							>
-								{t.recurrenceEditor.entityBadge}
-							</UiBadge>
-						</div>
-						<div className="task-meta-line mono">
-							<span>
-								{t.common.idPrefix} {rule.id}
-							</span>
-							<span>
-								{t.recurrenceEditor.versionLabel} {t.common.versionPrefix}
-								{rule.version}
-							</span>
-						</div>
+					<div className="task-title-line">
+						<h2
+							id="recurrence-editor-heading"
+							data-i18n-key={import.meta.env.DEV ? "recurrenceEditor.heading" : undefined}
+						>
+							{t.recurrenceEditor.heading}
+						</h2>
+						<UiBadge
+							category="entityType"
+							i18nKey="recurrenceEditor.entityBadge"
+							className="badge badge-neutral"
+							testId="recurrence-editor-entity-badge"
+						>
+							{t.recurrenceEditor.entityBadge}
+						</UiBadge>
 					</div>
 					<button
 						type="button"
@@ -267,11 +247,6 @@ export function RecurrenceEditor({
 				{error !== null ? (
 					<div className="alert-inline alert-danger" role="alert">
 						{error}
-					</div>
-				) : null}
-				{savedMessage !== null ? (
-					<div className="alert-inline alert-success" role="status">
-						{savedMessage}
 					</div>
 				) : null}
 
@@ -463,7 +438,47 @@ export function RecurrenceEditor({
 						</div>
 					</div>
 
-					<div className="span-2 btn-row-end">
+					<div className="span-2 editor-footer-actions divider-top">
+						{!isDeleted ? (
+							<div className="btn-row" data-testid="recurrence-editor-delete-zone">
+								{!confirmDelete ? (
+									<button
+										type="button"
+										className="btn btn-ghost text-danger"
+										disabled={busy}
+										data-testid="recurrence-editor-delete"
+										data-i18n-key={import.meta.env.DEV ? "sharedActions.delete" : undefined}
+										onClick={() => setConfirmDelete(true)}
+									>
+										{t.recurrenceEditor.deleteRule}
+									</button>
+								) : (
+									<>
+										<button
+											type="button"
+											className="btn btn-ghost text-danger"
+											disabled={busy}
+											data-testid="recurrence-editor-confirm-delete"
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.confirm" : undefined}
+											onClick={() => void handleDelete()}
+										>
+											{t.common.confirm}
+										</button>
+										<button
+											type="button"
+											className="btn btn-ghost"
+											disabled={busy}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
+											onClick={() => setConfirmDelete(false)}
+										>
+											{t.common.cancel}
+										</button>
+									</>
+								)}
+							</div>
+						) : (
+							<div />
+						)}
 						<button
 							type="submit"
 							className="btn btn-primary"
@@ -475,48 +490,6 @@ export function RecurrenceEditor({
 						</button>
 					</div>
 				</form>
-
-				{!isDeleted ? (
-					<div className="btn-row-between divider-top" data-testid="recurrence-editor-delete-zone">
-						{!confirmDelete ? (
-							<button
-								type="button"
-								className="btn btn-ghost btn-sm text-danger"
-								disabled={busy}
-								data-testid="recurrence-editor-delete"
-								data-i18n-key={import.meta.env.DEV ? "sharedActions.delete" : undefined}
-								onClick={() => setConfirmDelete(true)}
-							>
-								{t.recurrenceEditor.deleteRule}
-							</button>
-						) : (
-							<div className="btn-row">
-								<span className="muted-text text-danger">
-									{t.recurrenceEditor.confirmDeletePrompt}
-								</span>
-								<button
-									type="button"
-									className="btn btn-ghost btn-sm text-danger"
-									disabled={busy}
-									data-testid="recurrence-editor-confirm-delete"
-									data-i18n-key={import.meta.env.DEV ? "sharedActions.confirmDelete" : undefined}
-									onClick={() => void handleDelete()}
-								>
-									{t.recurrenceEditor.confirmDelete}
-								</button>
-								<button
-									type="button"
-									className="btn btn-ghost btn-sm"
-									disabled={busy}
-									data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
-									onClick={() => setConfirmDelete(false)}
-								>
-									{t.common.cancel}
-								</button>
-							</div>
-						)}
-					</div>
-				) : null}
 			</div>
 		</div>
 	);

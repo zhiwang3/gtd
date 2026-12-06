@@ -1,4 +1,15 @@
 {
-	"hiddenHints": [],
-	"hiddenBadgeCategories": []
+	"hiddenHints": [
+		"inbox.subtitle",
+		"review.reviewDate",
+		"review.waitingProjectsSubtitle",
+		"taskEditor.areaDerived",
+		"today.localDate",
+		"today.overdueSubtitle"
+	],
+	"hiddenBadgeCategories": [
+		"area",
+		"status",
+		"warning"
+	]
 }

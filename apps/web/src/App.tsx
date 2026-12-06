@@ -482,18 +482,9 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						>
 							{t.common.gtdMark}
 						</span>
-						<div>
-							<h1 data-i18n-key={import.meta.env.DEV ? "common.appTitle" : undefined}>
-								{t.common.appTitle}
-							</h1>
-							<span className="muted-mono">
-								{health !== null
-									? t.header.daemonOnline(health.port)
-									: offlineMessage !== null
-										? t.header.daemonOffline
-										: t.header.connecting}
-							</span>
-						</div>
+						<h1 data-i18n-key={import.meta.env.DEV ? "common.appTitle" : undefined}>
+							{t.common.appTitle}
+						</h1>
 					</div>
 
 					<div className="header-controls">
@@ -561,7 +552,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 								aria-current={isActive ? "page" : undefined}
 								onClick={() => switchTab(tab.id)}
 							>
-								<span className="kbd-hint">{tab.shortcut}</span>
 								<span>{t.tabs[tab.id]}</span>
 								{badgeCount !== null ? (
 									<UiBadge

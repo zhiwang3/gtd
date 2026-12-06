@@ -358,12 +358,6 @@ export function ProjectsDagView({
 		<section className="stack-lg" data-testid="projects-view">
 			{/* Top Browse Toolbar & 5 Sub-tabs */}
 			<div className="panel">
-				<div className="panel-header">
-					<h2 data-i18n-key={import.meta.env.DEV ? "projects.browseTitle" : undefined}>
-						{t.projects.browseTitle}
-					</h2>
-				</div>
-
 				<div className="browse-toolbar">
 					<input
 						type="search"
@@ -444,10 +438,6 @@ export function ProjectsDagView({
 			{subTab === "projects" ? (
 				<div className="project-master-detail" data-testid="browse-projects-panel">
 					<div className="panel" data-testid="projects-list-panel">
-						<div className="panel-header">
-							<h3>{t.projects.projectsHeading(openProjects.length)}</h3>
-						</div>
-
 						<PaginatedList
 							items={openProjects}
 							emptyText={t.projects.projectsEmpty}
@@ -695,10 +685,6 @@ export function ProjectsDagView({
 			{/* 2. Standalone Open Tasks Sub-tab */}
 			{subTab === "tasks" ? (
 				<div className="panel" data-testid="browse-tasks-panel">
-					<div className="panel-header">
-						<h3>{t.projects.explorerHeading(openStandaloneTasks.length)}</h3>
-					</div>
-
 					<PaginatedList
 						items={openStandaloneTasks}
 						emptyText={t.projects.standaloneTasksEmpty}
@@ -780,10 +766,6 @@ export function ProjectsDagView({
 			{/* 3. Recurrence Rules Sub-tab */}
 			{subTab === "recurrences" ? (
 				<div className="panel" data-testid="browse-recurrences-panel">
-					<div className="panel-header">
-						<h3>{t.projects.recurrenceRulesHeading(filteredRules.length)}</h3>
-					</div>
-
 					<PaginatedList
 						items={filteredRules}
 						emptyText={t.projects.recurrenceRulesEmpty}
@@ -863,10 +845,6 @@ export function ProjectsDagView({
 			{/* 4. Closed Items Sub-tab */}
 			{subTab === "closed" ? (
 				<div className="panel" data-testid="browse-closed-panel">
-					<div className="panel-header">
-						<h3>{t.projects.subtabClosed(closedItems.length)}</h3>
-					</div>
-
 					<PaginatedList
 						items={closedItems}
 						emptyText={t.projects.closedEmpty}
@@ -1026,36 +1004,37 @@ export function ProjectsDagView({
 			{/* 5. Trash Sub-tab */}
 			{subTab === "trash" ? (
 				<div className="panel" data-testid="browse-trash-panel">
-					<div className="panel-header">
-						<div>
-							<h3>{t.projects.subtabTrash(totalDeletedCount)}</h3>
-							<UiHint
-								id="projects.trashSubtitle"
-								i18nKey="projects.trashSubtitle"
-								as="p"
-								className="muted-text"
-							>
-								{t.projects.trashSubtitle}
-							</UiHint>
-						</div>
-						{totalDeletedCount > 0 ? (
-							<div className="btn-row">
-								<UiBadge category="count" className="badge badge-neutral">
-									{t.projects.trashTasksCount(deletedTasks.length)}
-								</UiBadge>
-								{deletedProjects.length > 0 ? (
-									<UiBadge category="count" className="badge badge-neutral">
-										{t.projects.trashProjectsCount(deletedProjects.length)}
-									</UiBadge>
-								) : null}
-								{deletedRules.length > 0 ? (
-									<UiBadge category="count" className="badge badge-neutral">
-										{t.projects.trashRulesCount(deletedRules.length)}
-									</UiBadge>
-								) : null}
+					{t.projects.trashSubtitle || totalDeletedCount > 0 ? (
+						<div className="panel-header">
+							<div>
+								<UiHint
+									id="projects.trashSubtitle"
+									i18nKey="projects.trashSubtitle"
+									as="p"
+									className="muted-text"
+								>
+									{t.projects.trashSubtitle}
+								</UiHint>
 							</div>
-						) : null}
-					</div>
+							{totalDeletedCount > 0 ? (
+								<div className="btn-row">
+									<UiBadge category="count" className="badge badge-neutral">
+										{t.projects.trashTasksCount(deletedTasks.length)}
+									</UiBadge>
+									{deletedProjects.length > 0 ? (
+										<UiBadge category="count" className="badge badge-neutral">
+											{t.projects.trashProjectsCount(deletedProjects.length)}
+										</UiBadge>
+									) : null}
+									{deletedRules.length > 0 ? (
+										<UiBadge category="count" className="badge badge-neutral">
+											{t.projects.trashRulesCount(deletedRules.length)}
+										</UiBadge>
+									) : null}
+								</div>
+							) : null}
+						</div>
+					) : null}
 
 					{trashError !== null ? (
 						<div className="alert-inline alert-danger" role="alert">

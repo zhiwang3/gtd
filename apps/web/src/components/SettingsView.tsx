@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { AlertLevel, UserSettings } from "@gtd/domain";
+import type { UserSettings } from "@gtd/domain";
 import type { UpdateSettingsPayload } from "../api.js";
-import { formatAlertLevelLabel, useI18n } from "../i18n.js";
+import { useI18n } from "../i18n.js";
 import {
 	settingsToDraft,
 	validateSettingsDraft,
@@ -131,27 +131,6 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 
 						<div>
 							<label
-								htmlFor="set-wip-cap"
-								className="field-label"
-								data-i18n-key={import.meta.env.DEV ? "settings.todayWipCap" : undefined}
-							>
-								{t.settings.todayWipCap}
-							</label>
-							<input
-								id="set-wip-cap"
-								type="number"
-								value={draft.todayWipCap}
-								onChange={(e) => setDraft({ ...draft, todayWipCap: e.target.value })}
-							/>
-							{fieldErrors.todayWipCap ? (
-								<div className="field-error" role="alert" data-testid="settings-error-todayWipCap">
-									{fieldErrors.todayWipCap}
-								</div>
-							) : null}
-						</div>
-
-						<div>
-							<label
 								htmlFor="set-lookahead"
 								className="field-label"
 								data-i18n-key={import.meta.env.DEV ? "settings.lookaheadHorizonDays" : undefined}
@@ -230,48 +209,6 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 							{fieldErrors.somedayReviewDays ? (
 								<div className="field-error" role="alert" data-testid="settings-error-somedayReviewDays">
 									{fieldErrors.somedayReviewDays}
-								</div>
-							) : null}
-						</div>
-
-						<div>
-							<label
-								htmlFor="set-default-alert"
-								className="field-label"
-								data-i18n-key={import.meta.env.DEV ? "settings.defaultAlertLevel" : undefined}
-							>
-								{t.settings.defaultAlertLevel}
-							</label>
-							<select
-								id="set-default-alert"
-								value={draft.defaultAlertLevel}
-								onChange={(e) =>
-									setDraft({ ...draft, defaultAlertLevel: e.target.value as AlertLevel })
-								}
-							>
-								<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-								<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-								<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
-							</select>
-						</div>
-
-						<div className="span-2">
-							<label
-								htmlFor="set-tick-ms"
-								className="field-label"
-								data-i18n-key={import.meta.env.DEV ? "settings.alertTickIntervalMs" : undefined}
-							>
-								{t.settings.alertTickIntervalMs}
-							</label>
-							<input
-								id="set-tick-ms"
-								type="number"
-								value={draft.alertTickIntervalMs}
-								onChange={(e) => setDraft({ ...draft, alertTickIntervalMs: e.target.value })}
-							/>
-							{fieldErrors.alertTickIntervalMs ? (
-								<div className="field-error" role="alert" data-testid="settings-error-alertTickIntervalMs">
-									{fieldErrors.alertTickIntervalMs}
 								</div>
 							) : null}
 						</div>

@@ -22,22 +22,34 @@ export interface AlertColorBarProps {
 
 export function AlertColorBar({ alertLevel, hasDate, className }: AlertColorBarProps) {
 	const t = useT();
-	if (!hasDate) {
-		return null;
-	}
-	const isPopup = alertLevel === "Critical";
-	const label = isPopup ? t.alerts.popupAlertLabel : t.alerts.viewAlertLabel;
-	const variantClass = isPopup ? "alert-color-bar-popup" : "alert-color-bar-view";
+	const isPopup = hasDate && alertLevel === "Critical";
+	const isViewAlert = hasDate && !isPopup;
+	const label = isPopup
+		? t.alerts.popupAlertLabel
+		: isViewAlert
+			? t.alerts.viewAlertLabel
+			: t.alertLevel.Silent;
+	const variantClass = isPopup ? "alert-color-bar-popup" : "alert-color-bar-subtle";
 	const fullClass = className ? `alert-color-bar ${variantClass} ${className}` : `alert-color-bar ${variantClass}`;
+	const testId = isPopup
+		? "alert-color-bar-popup"
+		: isViewAlert
+			? "alert-color-bar-view"
+			: "alert-color-bar-none";
+	const i18nKey = isPopup
+		? "alerts.popupAlertLabel"
+		: isViewAlert
+			? "alerts.viewAlertLabel"
+			: "alertLevel.Silent";
 
 	return (
 		<UiBadge
 			category="alertBar"
-			i18nKey={isPopup ? "alerts.popupAlertLabel" : "alerts.viewAlertLabel"}
+			i18nKey={i18nKey}
 			className={fullClass}
-			title={label}
-			ariaLabel={label}
-			testId={isPopup ? "alert-color-bar-popup" : "alert-color-bar-view"}
+			title={hasDate ? label : undefined}
+			ariaLabel={hasDate ? label : undefined}
+			testId={testId}
 		/>
 	);
 }

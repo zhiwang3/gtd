@@ -20,8 +20,6 @@ import {
 import type { BatchOverdueTriagePayloadItem, TransitionTaskPayload } from "../api.js";
 import { DEFAULT_BEIJING_TZ, DEFAULT_WAITING_ON, FIXED_AREAS, getAreaLabel } from "../areas.js";
 import {
-	formatDateTime,
-	formatDeadline,
 	formatLocalDate,
 	useI18n,
 } from "../i18n.js";
@@ -581,14 +579,46 @@ export function TodayView({
 		<section className="stack-lg" data-testid="today-view">
 			{/* WIP Meter + Filter Strip */}
 			<div className="panel">
+				<UiHint id="today.localDate" as="p" className="muted-text">
+					{t.today.localDateLine(formatLocalDate(today.localDate, lang))}
+				</UiHint>
 				<div className="panel-header">
-					<div>
-						<h2 data-i18n-key={import.meta.env.DEV ? "today.title" : undefined}>
-							{t.today.title}
-						</h2>
-						<UiHint id="today.localDate" as="p" className="muted-text">
-							{t.today.localDateLine(formatLocalDate(today.localDate, lang))}
-						</UiHint>
+					<div className="filter-bar">
+						<div className="chip-group" role="group" aria-label={t.today.areaFilterAria}>
+							<button
+								type="button"
+								className={`chip ${areaFilter === "__all__" ? "chip-active" : ""}`}
+								data-i18n-key={import.meta.env.DEV ? "today.allAreas" : undefined}
+								onClick={() => setAreaFilter("__all__")}
+							>
+								{t.today.allAreas}
+							</button>
+							{today.activeAreaId !== null ? (
+								<button
+									type="button"
+									className={`chip ${areaFilter === "__focus__" ? "chip-active" : ""}`}
+									onClick={() => setAreaFilter("__focus__")}
+								>
+									{t.today.activeFocus(
+										getAreaLabel(
+											today.activeAreaId,
+											lang,
+											areaById.get(today.activeAreaId)?.name,
+										),
+									)}
+								</button>
+							) : null}
+							{FIXED_AREAS.map((area) => (
+								<button
+									key={area.id}
+									type="button"
+									className={`chip ${areaFilter === area.id ? "chip-active" : ""}`}
+									onClick={() => setAreaFilter(area.id)}
+								>
+									{area[lang]}
+								</button>
+							))}
+						</div>
 					</div>
 					<div className="wip-meter" data-testid="wip-meter">
 						<div className="wip-meter-labels">
@@ -613,44 +643,6 @@ export function TodayView({
 						<strong>{t.today.wipWarning(today.wipCount, today.wipCap)}</strong>
 					</div>
 				) : null}
-
-				<div className="filter-bar">
-					<div className="chip-group" role="group" aria-label={t.today.areaFilterAria}>
-						<button
-							type="button"
-							className={`chip ${areaFilter === "__all__" ? "chip-active" : ""}`}
-							data-i18n-key={import.meta.env.DEV ? "today.allAreas" : undefined}
-							onClick={() => setAreaFilter("__all__")}
-						>
-							{t.today.allAreas}
-						</button>
-						{today.activeAreaId !== null ? (
-							<button
-								type="button"
-								className={`chip ${areaFilter === "__focus__" ? "chip-active" : ""}`}
-								onClick={() => setAreaFilter("__focus__")}
-							>
-								{t.today.activeFocus(
-									getAreaLabel(
-										today.activeAreaId,
-										lang,
-										areaById.get(today.activeAreaId)?.name,
-									),
-								)}
-							</button>
-						) : null}
-						{FIXED_AREAS.map((area) => (
-							<button
-								key={area.id}
-								type="button"
-								className={`chip ${areaFilter === area.id ? "chip-active" : ""}`}
-								onClick={() => setAreaFilter(area.id)}
-							>
-								{area[lang]}
-							</button>
-						))}
-					</div>
-				</div>
 
 				{actionError !== null ? (
 					<div className="alert-inline alert-danger" role="alert">
@@ -723,24 +715,6 @@ export function TodayView({
 												</UiBadge>
 											) : null}
 											{renderTodayTaskMeta(task, item.effectiveAreaId)}
-										</div>
-										<div className="task-meta-line">
-											{task.committedForDate !== null ? (
-												<span>
-													{t.today.committedLabel}: {formatLocalDate(task.committedForDate, lang)}
-												</span>
-											) : null}
-											{task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null ? (
-												<span>
-													{t.today.followUpLabel}:{" "}
-													{formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
-												</span>
-											) : null}
-											{task.hardDeadline !== null ? (
-												<span>
-													{t.today.dueLabel}: {formatDeadline(task.hardDeadline, clock, lang)}
-												</span>
-											) : null}
 										</div>
 									</div>
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
@@ -882,24 +856,6 @@ export function TodayView({
 												</UiBadge>
 											) : null}
 											{renderTodayTaskMeta(task, item.effectiveAreaId)}
-										</div>
-										<div className="task-meta-line">
-											{task.scheduled !== null ? (
-												<span>
-													{t.today.scheduledLabel}: {formatLocalDate(task.scheduled, lang)}
-												</span>
-											) : null}
-											{task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null ? (
-												<span>
-													{t.today.followUpLabel}:{" "}
-													{formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
-												</span>
-											) : null}
-											{task.hardDeadline !== null ? (
-												<span>
-													{t.today.dueLabel}: {formatDeadline(task.hardDeadline, clock, lang)}
-												</span>
-											) : null}
 										</div>
 									</div>
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
@@ -1151,27 +1107,6 @@ export function TodayView({
 													{t.today.daysOverdue(item.daysOverdue)}
 												</UiBadge>
 												{renderTodayTaskMeta(task, item.effectiveAreaId)}
-											</div>
-											<div className="task-meta-line">
-												{overdueKind === "waitingFollowUp" &&
-												task.lifecycle.status === "Waiting" &&
-												task.lifecycle.followUpAt !== null ? (
-													<span>
-														{t.today.followUpLabel}:{" "}
-														{formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
-													</span>
-												) : overdueKind === "hardDeadline" && task.hardDeadline !== null ? (
-													<span>
-														{t.today.dueLabel}: {formatDeadline(task.hardDeadline, clock, lang)}
-													</span>
-												) : (
-													<span>
-														{t.today.committedLabel}: {formatLocalDate(item.committedForDate, lang)}
-													</span>
-												)}
-												<span>
-													{t.today.statusLabel}: {t.taskStatus[task.lifecycle.status]}
-												</span>
 											</div>
 										</div>
 									</div>

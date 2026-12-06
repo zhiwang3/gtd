@@ -912,8 +912,8 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 			todayCommitClear: sa.removeFromToday,
 			sendToActive: sa.setActive,
 			inboxListHeading: isZh
-				? (count) => `收集箱待整理 (${count})`
-				: (count) => `Unprocessed Tasks (${count})`,
+				? (count) => `收集箱 (${count})`
+				: (count) => `Inbox (${count})`,
 			selectItemAria: (title) => (isZh ? `选择 ${title}` : `Select ${title}`),
 			selectAll: isZh ? (count) => `全选 (${count})` : (count) => `Select all (${count})`,
 			clearCount: isZh
@@ -948,14 +948,14 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 				? (name) => `当前聚焦 (${name})`
 				: (name) => `Active Focus (${name})`,
 			committedHeading: isZh
-				? (count) => `今日承诺 (${count})`
-				: (count) => `Committed for Today (${count})`,
+				? (count) => `今日任务 (${count})`
+				: (count) => `Today Tasks (${count})`,
 			scheduledHeading: isZh
 				? (count) => `到期 (${count})`
 				: (count) => `Due Today (${count})`,
 			overdueHeading: isZh
-				? (count) => `温和逾期清理 (${count})`
-				: (count) => `Gentle Overdue Triage (${count})`,
+				? (count) => `逾期 (${count})`
+				: (count) => `Overdue (${count})`,
 			advanceCommitment: isZh
 				? (dateStr) => `提前承诺 (${dateStr})`
 				: (dateStr) => `Advance Commitment (${dateStr})`,
@@ -991,17 +991,17 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 				? (remDays, refDate) => `剩余 ${remDays} 天（基准 ${refDate}）`
 				: (remDays, refDate) => `${remDays}d remaining (anchor ${refDate})`,
 			warningsHeading: isZh
-				? (count) => `提前预警窗口 (${count})`
-				: (count) => `Warning Lead Window (${count})`,
+				? (count) => `近期预警 (${count})`
+				: (count) => `Upcoming Warnings (${count})`,
 			deadlinesHeading: isZh
-				? (count) => `截止日期 (${count})`
-				: (count) => `Deadlines (${count})`,
+				? (count) => `近期截止 (${count})`
+				: (count) => `Upcoming Deadlines (${count})`,
 			scheduledHeading: isZh
 				? (count) => `近期开始 (${count})`
 				: (count) => `Start Dates (${count})`,
 			followUpsHeading: isZh
-				? (count) => `等待跟进 (${count})`
-				: (count) => `Waiting Follow-Ups (${count})`,
+				? (count) => `近期跟进 (${count})`
+				: (count) => `Upcoming Follow-Ups (${count})`,
 		},
 		review: {
 			...json.review,
@@ -1043,21 +1043,21 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 				? (count) => `停滞项目 (${count})`
 				: (count) => `Stalled Projects (${count})`,
 			activeTasksHeading: isZh
-				? (count) => `未进时间轴的活跃任务 (${count})`
-				: (count) => `Unscheduled / Horizon Active Tasks (${count})`,
+				? (count) => `任务 (${count})`
+				: (count) => `Tasks (${count})`,
 			activeProjectsHeading: isZh
-				? (count) => `活跃项目 (${count})`
-				: (count) => `Active Projects (${count})`,
+				? (count) => `项目 (${count})`
+				: (count) => `Projects (${count})`,
 			agingBadge: isZh ? (days) => `已老化 ${days} 天` : (days) => `Aging ${days}d`,
 			waitingProjectsHeading: isZh
-				? (count) => `仅剩等待项目 (${count})`
-				: (count) => `Waiting-Only Projects (${count})`,
+				? (count) => `项目 (${count})`
+				: (count) => `Projects (${count})`,
 			waitingOnlyBadge: isZh
 				? (count) => `仅剩等待 (${count})`
 				: (count) => `Waiting Only (${count})`,
 			waitingTasksHeading: isZh
-				? (count) => `未进时间轴的等待任务 (${count})`
-				: (count) => `Waiting Tasks (${count})`,
+				? (count) => `任务 (${count})`
+				: (count) => `Tasks (${count})`,
 			inactiveTasksHeading: isZh
 				? (count) => `非活跃任务 (${count})`
 				: (count) => `Inactive Tasks (${count})`,
@@ -1065,8 +1065,8 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 				? (count) => `非活跃项目 (${count})`
 				: (count) => `Inactive Projects (${count})`,
 			inactiveRecurrencesHeading: isZh
-				? (count) => `非活跃循环规则 (${count})`
-				: (count) => `Inactive Recurrence Rules (${count})`,
+				? (count) => `非活跃周期任务 (${count})`
+				: (count) => `Inactive Recurring Tasks (${count})`,
 		},
 		projects: {
 			...json.projects,
@@ -1086,8 +1086,8 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 			subtabProjects: isZh ? (count) => `项目 (${count})` : (count) => `Projects (${count})`,
 			subtabTasks: isZh ? (count) => `任务 (${count})` : (count) => `Tasks (${count})`,
 			subtabRecurrences: isZh
-				? (count) => `循环 (${count})`
-				: (count) => `Recurrences (${count})`,
+				? (count) => `周期任务 (${count})`
+				: (count) => `Recurring Tasks (${count})`,
 			subtabClosed: isZh ? (count) => `已结束 (${count})` : (count) => `Closed (${count})`,
 			subtabTrash: isZh ? (count) => `回收站 (${count})` : (count) => `Trash (${count})`,
 			projectsHeading: isZh
@@ -1098,8 +1098,8 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 				: (title, status) => `Closing "${title}" → ${status}`,
 			confirmClose: isZh ? (status) => `确认设为${status}` : (status) => `Confirm ${status}`,
 			recurrenceRulesHeading: isZh
-				? (count) => `重复规则 (${count})`
-				: (count) => `Recurrence Rules (${count})`,
+				? (count) => `周期任务 (${count})`
+				: (count) => `Recurring Tasks (${count})`,
 			everyInterval: isZh
 				? (every, unit) => `每 ${every} ${unit}`
 				: (every, unit) => `Every ${every} ${unit}`,
@@ -1119,8 +1119,8 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 				? (count) => `已删除项目 ${count}`
 				: (count) => `Deleted projects: ${count}`,
 			trashRulesCount: isZh
-				? (count) => `已删除重复规则 ${count}`
-				: (count) => `Deleted rules: ${count}`,
+				? (count) => `已删除周期任务 ${count}`
+				: (count) => `Deleted recurring tasks: ${count}`,
 		},
 		settings: {
 			...json.settings,

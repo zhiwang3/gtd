@@ -547,6 +547,21 @@ h4 {
 	gap: 8px;
 }
 
+.editor-footer-actions {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 0.75rem;
+	flex-wrap: wrap;
+}
+
+.editor-footer-actions .btn {
+	min-width: 88px;
+	height: 36px;
+	padding: 0 14px;
+	line-height: 1;
+}
+
 .btn-row-end {
 	display: flex;
 	justify-content: flex-end;
@@ -1255,8 +1270,9 @@ textarea {
 	flex-shrink: 0;
 }
 
+.alert-color-bar-subtle,
 .alert-color-bar-view {
-	background: #0d9488;
+	background: transparent;
 }
 
 .alert-color-bar-popup {

@@ -362,17 +362,10 @@ export function InboxView({
 	return (
 		<section className="stack-lg" data-testid="inbox-view">
 			<div className="panel">
-				<div className="panel-header">
-					<div>
-						<h2 data-i18n-key={import.meta.env.DEV ? "inbox.title" : undefined}>
-							{t.inbox.title}
-						</h2>
-						<UiHint id="inbox.subtitle" i18nKey="inbox.subtitlePrefix" as="p" className="muted-text">
-							{t.inbox.subtitlePrefix}{" "}
-							<span className="mono">{formatAlertLevelLabel(defaultAlertLevel, lang)}</span>
-						</UiHint>
-					</div>
-				</div>
+				<UiHint id="inbox.subtitle" i18nKey="inbox.subtitlePrefix" as="p" className="muted-text">
+					{t.inbox.subtitlePrefix}{" "}
+					<span className="mono">{formatAlertLevelLabel(defaultAlertLevel, lang)}</span>
+				</UiHint>
 
 				<div className="subtab-bar" role="tablist" aria-label={t.inbox.title}>
 					<button

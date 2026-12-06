@@ -13,7 +13,6 @@ import { DEFAULT_BEIJING_TZ } from "../areas.js";
 import {
 	formatDeadline,
 	formatLocalDate,
-	formatProjectBuffer,
 	formatUtcLocalized,
 	useI18n,
 } from "../i18n.js";
@@ -53,19 +52,12 @@ export function LookaheadView({
 	return (
 		<section className="stack-lg" data-testid="lookahead-view">
 			<div className="panel">
-				<div className="panel-header">
-					<div>
-						<h2 data-i18n-key={import.meta.env.DEV ? "lookahead.title" : undefined}>
-							{t.lookahead.title}
-						</h2>
-						<UiHint id="lookahead.windowSummary" as="p" className="muted-text">
-							{t.lookahead.windowSummary(
-								formatLocalDate(lookahead.localDate, lang),
-								formatLocalDate(lookahead.horizonEndDate, lang),
-							)}
-						</UiHint>
-					</div>
-				</div>
+				<UiHint id="lookahead.windowSummary" as="p" className="muted-text">
+					{t.lookahead.windowSummary(
+						formatLocalDate(lookahead.localDate, lang),
+						formatLocalDate(lookahead.horizonEndDate, lang),
+					)}
+				</UiHint>
 			</div>
 
 			{/* Project Buffers */}
@@ -79,13 +71,6 @@ export function LookaheadView({
 					getKey={(b) => b.projectId}
 					renderItem={(buffer: ProjectBuffer) => {
 						const proj = projectById.get(buffer.projectId);
-						const planned = buffer.plannedBufferDays ?? 0;
-						const pct =
-							planned > 0
-								? Math.max(0, Math.min(100, Math.round((buffer.remainingBufferDays / planned) * 100)))
-								: buffer.isOverdue
-									? 0
-									: 100;
 
 						return (
 							<div
@@ -124,25 +109,11 @@ export function LookaheadView({
 											)}
 										</div>
 										<div className="task-meta-line">
-											<span>{formatProjectBuffer(buffer, lang)}</span>
 											<span>
 												{t.lookahead.hardDeadlineAnchorLabel}{" "}
 												{formatLocalDate(buffer.anchorDeadlineDate, lang)}
 											</span>
 										</div>
-									</div>
-									<div className="buffer-gauge">
-										<div className="wip-bar-track">
-											<div
-												className={`wip-bar-fill ${
-													buffer.isOverdue || buffer.isBufferConsumed ? "wip-bar-exceeded" : ""
-												}`}
-												style={{ width: `${pct}%` }}
-											/>
-										</div>
-										<span className="mono">
-											{t.lookahead.daysRemainingShort(buffer.remainingBufferDays)}
-										</span>
 									</div>
 								</div>
 							</div>

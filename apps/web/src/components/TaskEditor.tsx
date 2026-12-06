@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
 	computeAvailability,
 	isOpenLifecycleStatus,
@@ -141,16 +141,13 @@ export function TaskEditor({
 
 	// Delete confirmation
 	const [confirmDelete, setConfirmDelete] = useState(false);
-	const [deleteSeriesAction, setDeleteSeriesAction] = useState<SeriesEndAction>("advance_next");
 
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
 	const taskId = task?.id ?? null;
 	const taskVersion = task?.version ?? 0;
 	const taskStatus = task?.lifecycle.status ?? null;
-	const prevTaskIdRef = useRef<TaskId | null>(null);
 
 	const hasOpenRecurringSuccessor = useMemo(() => {
 		if (task === null || task.recurrenceRuleId === null) {
@@ -168,7 +165,6 @@ export function TaskEditor({
 
 	useEffect(() => {
 		if (task === null) {
-			prevTaskIdRef.current = null;
 			return;
 		}
 		setTitle(task.title);
@@ -186,12 +182,7 @@ export function TaskEditor({
 		setSeriesAction("advance_next");
 		setSupersedeSuccessor(hasOpenRecurringSuccessor);
 		setConfirmDelete(false);
-		setDeleteSeriesAction("advance_next");
 		setError(null);
-		if (prevTaskIdRef.current !== taskId) {
-			setSavedMessage(null);
-			prevTaskIdRef.current = taskId;
-		}
 	}, [taskId, taskVersion, taskStatus]);
 
 	if (task === null) {
@@ -311,7 +302,6 @@ export function TaskEditor({
 			followUpChanged;
 
 		setError(null);
-		setSavedMessage(null);
 		setBusy(true);
 		let didMutate = false;
 		try {
@@ -383,7 +373,7 @@ export function TaskEditor({
 				didMutate = true;
 			}
 
-			setSavedMessage(t.taskEditor.savedNotice);
+			onClose();
 		} catch (err) {
 			if (err instanceof TaskConflictError) {
 				onClose();
@@ -409,7 +399,7 @@ export function TaskEditor({
 		try {
 			await onSoftDeleteTask(task.id, {
 				expectedVersion: task.version,
-				...(needsSeriesAction ? { seriesAction: deleteSeriesAction } : {}),
+				...(needsSeriesAction ? { seriesAction: "end_series" as const } : {}),
 			});
 			onClose();
 		} catch (err) {
@@ -434,32 +424,21 @@ export function TaskEditor({
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="modal-header">
-					<div>
-						<div className="task-title-line">
-							<h2
-								id="task-editor-heading"
-								data-i18n-key={import.meta.env.DEV ? "taskEditor.heading" : undefined}
-							>
-								{t.taskEditor.heading}
-							</h2>
-							<UiBadge
-								category="entityType"
-								i18nKey="taskEditor.entityBadge"
-								className="badge badge-neutral"
-								testId="task-editor-entity-badge"
-							>
-								{t.taskEditor.entityBadge}
-							</UiBadge>
-						</div>
-						<div className="task-meta-line mono">
-							<span>
-								{t.common.idPrefix} {task.id}
-							</span>
-							<span>
-								{t.taskEditor.versionLabel} {t.common.versionPrefix}
-								{task.version}
-							</span>
-						</div>
+					<div className="task-title-line">
+						<h2
+							id="task-editor-heading"
+							data-i18n-key={import.meta.env.DEV ? "taskEditor.heading" : undefined}
+						>
+							{t.taskEditor.heading}
+						</h2>
+						<UiBadge
+							category="entityType"
+							i18nKey="taskEditor.entityBadge"
+							className="badge badge-neutral"
+							testId="task-editor-entity-badge"
+						>
+							{t.taskEditor.entityBadge}
+						</UiBadge>
 					</div>
 					<button
 						type="button"
@@ -514,15 +493,6 @@ export function TaskEditor({
 						) : null}
 					</div>
 
-					<div className="task-meta-line">
-						<span>
-							{t.taskEditor.createdAtLabel}: {formatDateTime(task.createdAt, DEFAULT_BEIJING_TZ, lang)}
-						</span>
-						<span>
-							{t.taskEditor.updatedAtLabel}: {formatDateTime(task.updatedAt, DEFAULT_BEIJING_TZ, lang)}
-						</span>
-					</div>
-
 					{task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null ? (
 						<div className="task-meta-line">
 							<span>
@@ -569,15 +539,9 @@ export function TaskEditor({
 						{error}
 					</div>
 				) : null}
-				{savedMessage !== null ? (
-					<div className="alert-inline alert-success" role="status">
-						{savedMessage}
-					</div>
-				) : null}
 
 				{!isConflictCopy ? (
-					<>
-						<form onSubmit={(e) => void handleSave(e)} className="detail-grid" data-testid="task-editor-form">
+					<form onSubmit={(e) => void handleSave(e)} className="detail-grid" data-testid="task-editor-form">
 							<div className="span-2">
 								<label
 									htmlFor="te-title"
@@ -777,7 +741,43 @@ export function TaskEditor({
 								</div>
 							) : null}
 
-							<div className="span-2 btn-row-end">
+							<div className="span-2 editor-footer-actions divider-top">
+								<div className="btn-row" data-testid="task-editor-delete-zone">
+									{!confirmDelete ? (
+										<button
+											type="button"
+											className="btn btn-ghost text-danger"
+											disabled={task.deletedAt !== null || busy}
+											data-testid="task-editor-delete"
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.delete" : undefined}
+											onClick={() => setConfirmDelete(true)}
+										>
+											{t.taskEditor.deleteTask}
+										</button>
+									) : (
+										<>
+											<button
+												type="button"
+												className="btn btn-ghost text-danger"
+												disabled={busy}
+												data-testid="task-editor-confirm-delete"
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.confirm" : undefined}
+												onClick={() => void handleDelete()}
+											>
+												{t.common.confirm}
+											</button>
+											<button
+												type="button"
+												className="btn btn-ghost"
+												disabled={busy}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
+												onClick={() => setConfirmDelete(false)}
+											>
+												{t.common.cancel}
+											</button>
+										</>
+									)}
+								</div>
 								<button
 									type="submit"
 									className="btn btn-primary"
@@ -789,56 +789,6 @@ export function TaskEditor({
 								</button>
 							</div>
 						</form>
-
-						{/* Soft Delete */}
-						<div className="btn-row-between divider-top" data-testid="task-editor-delete-zone">
-							{!confirmDelete ? (
-								<button
-									type="button"
-									className="btn btn-ghost btn-sm text-danger"
-									disabled={task.deletedAt !== null || busy}
-									data-testid="task-editor-delete"
-									data-i18n-key={import.meta.env.DEV ? "sharedActions.delete" : undefined}
-									onClick={() => setConfirmDelete(true)}
-								>
-									{t.taskEditor.deleteTask}
-								</button>
-							) : (
-								<div className="btn-row">
-									<span className="muted-text text-danger">{t.taskEditor.confirmDeletePrompt}</span>
-									{needsSeriesAction ? (
-										<select
-											aria-label={t.taskEditor.seriesAction}
-											value={deleteSeriesAction}
-											onChange={(e) => setDeleteSeriesAction(e.target.value as SeriesEndAction)}
-										>
-											<option value="advance_next">{t.seriesAction.advance_next}</option>
-											<option value="end_series">{t.seriesAction.end_series}</option>
-										</select>
-									) : null}
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm text-danger"
-										disabled={busy}
-										data-testid="task-editor-confirm-delete"
-										data-i18n-key={import.meta.env.DEV ? "sharedActions.confirmDelete" : undefined}
-										onClick={() => void handleDelete()}
-									>
-										{t.taskEditor.confirmDelete}
-									</button>
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm"
-										disabled={busy}
-										data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
-										onClick={() => setConfirmDelete(false)}
-									>
-										{t.common.cancel}
-									</button>
-								</div>
-							)}
-						</div>
-					</>
 				) : null}
 			</div>
 		</div>

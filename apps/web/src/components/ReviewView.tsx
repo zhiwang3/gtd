@@ -362,9 +362,6 @@ export function ReviewView({
 			<div className="panel">
 				<div className="panel-header">
 					<div>
-						<h2 data-i18n-key={import.meta.env.DEV ? "review.title" : undefined}>
-							{t.review.title}
-						</h2>
 						<UiHint id="review.reviewDate" as="p" className="muted-text">
 							{t.review.reviewDateLine(formatLocalDate(review.localDate, lang))}
 						</UiHint>

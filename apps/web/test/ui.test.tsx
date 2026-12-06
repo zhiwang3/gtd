@@ -437,8 +437,12 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		expect(screen.queryByTestId("edit-task-inb-a")).toBeNull();
 		expect(screen.queryByTestId("inbox-recycle-bin")).toBeNull();
 		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("新建");
-		expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("新建");
-		expect(card).toHaveTextContent("工作");
+		expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+		expect(document.querySelector(".kbd-hint")).toBeNull();
+		expect(document.querySelector(".brand-cluster .muted-mono")).toBeNull();
+		expect(screen.getByTestId("inbox-tasks-section")).toHaveTextContent("收集箱 (1)");
+		expect(screen.queryByText(/收集箱待整理/)).toBeNull();
+		expect(card).toHaveTextContent("Draft proposal");
 		expect(card).not.toHaveTextContent(/重要|普通|不急|P1|P2|P3/);
 
 		// Clicking star toggles P1 without opening TaskEditor
@@ -761,22 +765,23 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			expect(screen.getByTestId("wip-meter")).toHaveTextContent("3 / 5");
 		});
 
-		// InProgress section, Start/Pause buttons, and dropReason selects are completely removed
+		// InProgress section, Start/Pause buttons, h2 title, and Today card meta-line are removed
 		expect(screen.queryByTestId("today-inprogress-section")).toBeNull();
+		expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+		expect(screen.getByTestId("today-view").querySelector(".task-meta-line")).toBeNull();
 		expect(screen.queryByRole("button", { name: "开始" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "暂停" })).toBeNull();
 		expect(screen.queryByTestId("edit-task-today-1")).toBeNull();
 		expect(screen.queryByRole("group", { name: zh.today.tagFilterAria })).toBeNull();
-		expect(screen.getByTestId("today-view")).not.toHaveTextContent(/America\/New_York|Asia\/Shanghai|普通|重要|不急|正在进行|InProgress|就绪|Ready|计划/);
+		expect(screen.getByTestId("today-view")).not.toHaveTextContent(/America\/New_York|Asia\/Shanghai|普通|重要|不急|正在进行|InProgress|就绪|Ready|计划|今日承诺|温和逾期清理/);
 
-		// Committed section combines legacy InProgress, Active, and Waiting items without Ready badge
+		// Committed section ("今日任务 (3)") combines legacy InProgress, Active, and Waiting items
 		const committedSection = screen.getByTestId("today-committed-section");
+		expect(committedSection).toHaveTextContent("今日任务 (3)");
 		expect(within(committedSection).getByTestId("today-item-today-ip")).toBeInTheDocument();
 		expect(within(committedSection).getByTestId("today-item-today-1")).toBeInTheDocument();
-		expect(within(committedSection).getByTestId("today-item-today-1")).toHaveTextContent("活跃");
 		expect(committedSection).not.toHaveTextContent(/就绪|Ready/);
 		const committedWaitingRow = within(committedSection).getByTestId("today-item-today-wait");
-		expect(committedWaitingRow).toHaveTextContent("等待");
 		// Committed Waiting item shows Set Active button and hides Wait button
 		expect(within(committedWaitingRow).queryByRole("button", { name: zh.today.wait })).toBeNull();
 		fireEvent.click(within(committedWaitingRow).getByTestId("today-activate-today-wait"));
@@ -794,19 +799,20 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			payload: { targetStatus: "Dropped", expectedVersion: 3, dropReason: "cancelled" },
 		});
 
-		// Due Today section ("到期 (3)") renders dueKind badges ("开始到期") and Waiting -> Active button
+		// Due Today section ("到期 (3)") renders dueKind badges ("到期" / "等待到期") and Waiting -> Active button
 		const dueSection = screen.getByTestId("today-scheduled-section");
 		expect(dueSection).toHaveTextContent("到期 (3)");
-		expect(within(dueSection).getByTestId("due-kind-badge-sched-1")).toHaveTextContent("开始到期");
-		expect(within(dueSection).getByTestId("due-kind-badge-due-dl-1")).toHaveTextContent("截止到期");
+		expect(within(dueSection).getByTestId("due-kind-badge-sched-1")).toHaveTextContent("到期");
+		expect(within(dueSection).getByTestId("due-kind-badge-due-dl-1")).toHaveTextContent("到期");
 		expect(within(dueSection).getByTestId("due-kind-badge-due-fu-1")).toHaveTextContent("等待到期");
 		expect(within(dueSection).getByTestId("due-activate-due-fu-1")).toHaveTextContent("转为活跃");
 
-		// Overdue section: check 3 distinct category badges ("开始日期逾期") + tailored actions
+		// Overdue section ("逾期 (3)"): check 3 distinct category badges + tailored actions
 		const overdueSection = screen.getByTestId("today-overdue-section");
+		expect(overdueSection).toHaveTextContent("逾期 (3)");
 		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-sched")).toHaveTextContent("开始日期逾期");
 		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-dl")).toHaveTextContent("截止日期逾期");
-		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-fu")).toHaveTextContent("等待跟进逾期");
+		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-fu")).toHaveTextContent("跟进日期逾期");
 
 		// waitingFollowUp overdue has NO Wait button
 		const fuRow = within(overdueSection).getByTestId("overdue-item-overdue-fu");
@@ -1179,12 +1185,16 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		fireEvent.click(await screen.findByTestId("today-item-task-edit-1"));
 
 		const editor = await screen.findByTestId("task-editor-modal");
-		// Removed controls & unified form checks
+		// Removed metadata & unified form checks (Round 8: no ID/version/created/updated, same-row footer)
 		expect(within(editor).queryByTestId("task-editor-transition-form")).toBeNull();
 		expect(within(editor).queryByTestId("task-editor-add-today")).toBeNull();
 		expect(within(editor).queryByLabelText(zh.taskEditor.projectLabel)).toBeNull();
 		expect(within(editor).queryByLabelText(zh.taskEditor.deferUntilLabel)).toBeNull();
-		expect(editor).not.toHaveTextContent(/就绪|Ready/);
+		expect(editor).not.toHaveTextContent(/就绪|Ready|ID:|创建时间|更新时间|v7/);
+		const taskFooter = editor.querySelector(".editor-footer-actions") as HTMLElement;
+		expect(taskFooter).not.toBeNull();
+		expect(within(taskFooter).getByTestId("task-editor-delete")).not.toHaveClass("btn-sm");
+		expect(within(taskFooter).getByTestId("task-editor-save")).not.toHaveClass("btn-sm");
 
 		const statusSelect = within(editor).getByTestId("task-editor-status") as HTMLSelectElement;
 		expect([...statusSelect.options].map((o) => o.value)).toEqual([
@@ -1233,7 +1243,8 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			target: { value: "Edited from Today" },
 		});
 		fireEvent.submit(within(editor).getByTestId("task-editor-form"));
-		await within(editor).findByText(zh.taskEditor.savedNotice);
+		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).toBeNull());
+		expect(screen.queryByText(zh.taskEditor.savedNotice)).toBeNull();
 		expect(updateCalls).toHaveLength(1);
 		expect(updateCalls[0]).toEqual({
 			id: "task-edit-1",
@@ -1245,12 +1256,14 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(updateCalls[0]?.payload.areaId).toBeUndefined();
 		expect(updateCalls[0]?.payload.alertLevel).toBeUndefined();
 
-		// Transition to Waiting with follow-up in unified form -> sends transitionTask with waitingOn: "外部"
-		fireEvent.change(within(editor).getByTestId("task-editor-status"), {
+		// Reopen TaskEditor and transition to Waiting with follow-up -> auto-closes on Save
+		fireEvent.click(await screen.findByTestId("today-item-task-edit-1"));
+		const editor2 = await screen.findByTestId("task-editor-modal");
+		fireEvent.change(within(editor2).getByTestId("task-editor-status"), {
 			target: { value: "Waiting" },
 		});
-		fireEvent.click(within(editor).getByRole("button", { name: zh.dateTimePicker.tomorrowNine }));
-		fireEvent.submit(within(editor).getByTestId("task-editor-form"));
+		fireEvent.click(within(editor2).getByRole("button", { name: zh.dateTimePicker.tomorrowNine }));
+		fireEvent.submit(within(editor2).getByTestId("task-editor-form"));
 		await waitFor(() => expect(transitionCalls).toHaveLength(1));
 		expect(transitionCalls[0]).toEqual({
 			id: "task-edit-1",
@@ -1261,11 +1274,16 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 				followUpAt: "2026-04-11T01:00:00.000Z",
 			},
 		});
-		await waitFor(() => expect(within(editor).queryByTestId("task-editor-save")).not.toBeDisabled());
+		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).toBeNull());
 
-		// Soft delete
-		fireEvent.click(within(editor).getByRole("button", { name: zh.taskEditor.deleteTask }));
-		fireEvent.click(within(editor).getByTestId("task-editor-confirm-delete"));
+		// Reopen and Soft delete with minimal Confirm/Cancel (no prompt text)
+		fireEvent.click(await screen.findByTestId("today-item-task-edit-1"));
+		const editor3 = await screen.findByTestId("task-editor-modal");
+		fireEvent.click(within(editor3).getByRole("button", { name: zh.taskEditor.deleteTask }));
+		expect(within(editor3).queryByText(zh.taskEditor.confirmDeletePrompt)).toBeNull();
+		expect(within(editor3).getByTestId("task-editor-confirm-delete")).toHaveTextContent("确认");
+		expect(within(editor3).getByRole("button", { name: zh.common.cancel })).toBeInTheDocument();
+		fireEvent.click(within(editor3).getByTestId("task-editor-confirm-delete"));
 		await waitFor(() => expect(deleteCalls).toHaveLength(1));
 		expect(deleteCalls[0]).toEqual({ id: "task-edit-1", expectedVersion: 9 });
 		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).not.toBeInTheDocument());
@@ -1413,13 +1431,25 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 
 		render(<App api={api} initialTab="lookahead" pollAlertsMs={0} />);
 
-		// 1) Click Project Buffer in Lookahead -> hides internalTargetDate & anchorTz, opens ProjectEditor
+		// 1) Click Project Buffer in Lookahead -> hides h2, internalTargetDate, anchorTz, buffer-gauge, and formatProjectBuffer text; opens ProjectEditor
 		const bufferCard = await screen.findByTestId("project-buffer-proj-act");
+		expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+		expect(screen.getByTestId("lookahead-warnings-section")).toHaveTextContent("近期预警 (0)");
+		expect(screen.getByTestId("lookahead-deadlines-section")).toHaveTextContent("近期截止 (0)");
+		expect(screen.getByTestId("lookahead-followups-section")).toHaveTextContent("近期跟进 (0)");
 		expect(bufferCard).not.toHaveTextContent("America/New_York");
 		expect(bufferCard).not.toHaveTextContent("2026年4月12日");
+		expect(bufferCard).not.toHaveTextContent(/基准|剩余 \d+ 天/);
+		expect(bufferCard.querySelector(".buffer-gauge")).toBeNull();
+		expect(bufferCard.querySelector(".wip-bar-track")).toBeNull();
 		fireEvent.click(bufferCard);
 
 		const projModal = await screen.findByTestId("project-editor-modal");
+		expect(projModal).not.toHaveTextContent(/ID:|v3/);
+		const projFooter = projModal.querySelector(".editor-footer-actions") as HTMLElement;
+		expect(projFooter).not.toBeNull();
+		expect(within(projFooter).getByTestId("project-editor-delete")).not.toHaveClass("btn-sm");
+		expect(within(projFooter).getByTestId("project-editor-save")).not.toHaveClass("btn-sm");
 		expect(within(projModal).queryByLabelText(/内部目标日期|Internal target date/)).toBeNull();
 		expect((within(projModal).getByTestId("pe-area-area-study") as HTMLInputElement).checked).toBe(true);
 		fireEvent.change(within(projModal).getByLabelText(zh.projectEditor.titleLabel), {
@@ -1436,15 +1466,25 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			}),
 		});
 		expect((updateProjectCalls[0]?.payload as Record<string, unknown>)["internalTargetDate"]).toBeUndefined();
+		await waitFor(() => expect(screen.queryByTestId("project-editor-modal")).toBeNull());
 
-		// Soft-delete open project with childDisposition prompt
-		fireEvent.click(within(projModal).getByTestId("project-editor-delete"));
-		expect(within(projModal).getByLabelText(zh.projectEditor.childDisposition)).toBeInTheDocument();
-		fireEvent.click(within(projModal).getByTestId("project-editor-confirm-delete"));
+		// Reopen and soft-delete open project with minimal Confirm/Cancel (no dropdowns or prompt text)
+		fireEvent.click(await screen.findByTestId("project-buffer-proj-act"));
+		const projModalDel = await screen.findByTestId("project-editor-modal");
+		fireEvent.click(within(projModalDel).getByTestId("project-editor-delete"));
+		expect(within(projModalDel).queryByLabelText(zh.projectEditor.childDisposition)).toBeNull();
+		expect(within(projModalDel).queryByLabelText(zh.projectEditor.recurrenceDisposition)).toBeNull();
+		expect(within(projModalDel).queryByText(zh.projectEditor.confirmDeletePrompt)).toBeNull();
+		expect(within(projModalDel).getByTestId("project-editor-confirm-delete")).toHaveTextContent("确认");
+		fireEvent.click(within(projModalDel).getByTestId("project-editor-confirm-delete"));
 		await waitFor(() => expect(deleteProjectCalls).toHaveLength(1));
 		expect(deleteProjectCalls[0]).toEqual({
 			id: "proj-act",
-			payload: { expectedVersion: 3, childDisposition: "drop_remaining" },
+			payload: {
+				expectedVersion: 3,
+				childDisposition: "drop_remaining",
+				recurrenceDisposition: "end_series",
+			},
 		});
 		await waitFor(() => expect(screen.queryByTestId("project-editor-modal")).toBeNull());
 
@@ -1491,6 +1531,52 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			id: "proj-closed",
 			payload: { targetStatus: "Active", expectedVersion: 5 },
 		});
+	});
+
+	it("silently sends seriesAction='end_series' when confirming recurring task deletion in TaskEditor without dropdown or prompt text", async () => {
+		const deleteCalls: Array<{ id: string; payload: unknown }> = [];
+		const recTask = makeTask({
+			id: tid("rec-del-1"),
+			title: "Recurring Task To Delete",
+			lifecycle: { status: "Active" },
+			recurrenceRuleId: rid("rule-del-1"),
+			recurrenceIndex: 2,
+			scheduled: TEST_DATE,
+			version: 4,
+		});
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				tasks: [recTask],
+			}),
+			softDeleteTask: async (id, payload) => {
+				deleteCalls.push({ id, payload });
+				return { status: "applied", task: { ...recTask, deletedAt: TEST_NOW_UTC }, changedTasks: [recTask] };
+			},
+		});
+
+		render(<App api={api} initialTab="projects" pollAlertsMs={0} />);
+		fireEvent.click(await screen.findByTestId("browse-subtab-tasks"));
+		fireEvent.click(await screen.findByTestId("browse-task-rec-del-1"));
+
+		const modal = await screen.findByTestId("task-editor-modal");
+		fireEvent.click(within(modal).getByTestId("task-editor-delete"));
+		expect(within(modal).queryByLabelText(zh.taskEditor.seriesAction)).toBeNull();
+		expect(within(modal).queryByText(zh.taskEditor.confirmDeletePrompt)).toBeNull();
+		const confirmBtn = within(modal).getByTestId("task-editor-confirm-delete");
+		expect(confirmBtn).toHaveTextContent("确认");
+		expect(within(modal).getByRole("button", { name: zh.common.cancel })).toBeInTheDocument();
+		expect(confirmBtn).not.toHaveClass("btn-sm");
+
+		fireEvent.click(confirmBtn);
+		await waitFor(() => expect(deleteCalls).toHaveLength(1));
+		expect(deleteCalls[0]).toEqual({
+			id: "rec-del-1",
+			payload: { expectedVersion: 4, seriesAction: "end_series" },
+		});
+		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).toBeNull());
 	});
 });
 
@@ -1631,16 +1717,18 @@ describe("Browse Hub (ProjectsDagView), RecurrenceEditor, Search & Sort, Closed 
 
 		render(<App api={api} initialTab="projects" pollAlertsMs={0} />);
 
-		// Browse tab title & sub-tabs
+		// Browse tab title & sub-tabs (Round 8: no h2, no redundant subtab h3, "全部", "周期任务")
 		await screen.findByTestId("projects-view");
-		expect(screen.getByTestId("tab-projects")).toHaveTextContent("浏览");
+		expect(screen.getByTestId("tab-projects")).toHaveTextContent("全部");
+		expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
 		expect(screen.getByTestId("projects-view")).not.toHaveTextContent(/就绪|Ready/);
 		expect(screen.queryByTestId("dag-section")).toBeNull();
 		expect(screen.getByTestId("browse-subtab-projects")).toHaveTextContent("项目 (2)");
 		expect(screen.getByTestId("browse-subtab-tasks")).toHaveTextContent("任务 (1)");
-		expect(screen.getByTestId("browse-subtab-recurrences")).toHaveTextContent("循环 (2)");
+		expect(screen.getByTestId("browse-subtab-recurrences")).toHaveTextContent("周期任务 (2)");
 		expect(screen.getByTestId("browse-subtab-closed")).toHaveTextContent("已结束 (4)");
 		expect(screen.getByTestId("browse-subtab-trash")).toHaveTextContent("回收站 (2)");
+		expect(within(screen.getByTestId("projects-list-panel")).queryByRole("heading", { level: 3 })).toBeNull();
 
 		// Default sort is createdAt desc (Alpha Project created 04-05 before Beta Project 04-02)
 		const projList = screen.getByTestId("projects-list-panel");
@@ -1676,17 +1764,24 @@ describe("Browse Hub (ProjectsDagView), RecurrenceEditor, Search & Sort, Closed 
 		expect(captureCalls[0]).toEqual({ title: "Direct project subtask", projectId: "proj-open" });
 		await waitFor(() => expect(triageCalls).toHaveLength(1));
 
-		// Tasks sub-tab shows standalone open tasks without Ready badge
+		// Tasks sub-tab shows standalone open tasks without Ready badge or redundant h3
 		fireEvent.click(screen.getByTestId("browse-subtab-tasks"));
 		const tasksPanel = await screen.findByTestId("browse-tasks-panel");
-		expect(within(tasksPanel).getByTestId("browse-task-st-open")).toHaveTextContent("活跃");
+		expect(within(tasksPanel).queryByRole("heading", { level: 3 })).toBeNull();
+		expect(within(tasksPanel).getByTestId("browse-task-st-open")).toHaveTextContent("Standalone Task A");
 		expect(tasksPanel).not.toHaveTextContent(/就绪|Ready/);
 
 		// Recurrences sub-tab: clicking opens RecurrenceEditor & updates/deletes via PATCH/DELETE /recurrence/:id
 		fireEvent.click(screen.getByTestId("browse-subtab-recurrences"));
 		const recPanel = await screen.findByTestId("browse-recurrences-panel");
+		expect(within(recPanel).queryByRole("heading", { level: 3 })).toBeNull();
 		fireEvent.click(within(recPanel).getByTestId("recurrence-rule-rule-1"));
 		const recModal = await screen.findByTestId("recurrence-editor-modal");
+		expect(recModal).not.toHaveTextContent(/ID:|v2/);
+		const recFooter = recModal.querySelector(".editor-footer-actions") as HTMLElement;
+		expect(recFooter).not.toBeNull();
+		expect(within(recFooter).getByTestId("recurrence-editor-delete")).not.toHaveClass("btn-sm");
+		expect(within(recFooter).getByTestId("recurrence-editor-save")).not.toHaveClass("btn-sm");
 		expect((within(recModal).getByTestId("re-area-area-work") as HTMLInputElement).disabled).toBe(true);
 		fireEvent.change(within(recModal).getByLabelText(zh.recurrenceEditor.titleLabel), {
 			target: { value: "Weekly Sync Updated" },
@@ -1705,25 +1800,33 @@ describe("Browse Hub (ProjectsDagView), RecurrenceEditor, Search & Sort, Closed 
 			}),
 		});
 		expect(updateRecCalls[0]?.payload.areaId).toBeUndefined();
+		await waitFor(() => expect(screen.queryByTestId("recurrence-editor-modal")).toBeNull());
 
-		fireEvent.click(within(recModal).getByTestId("recurrence-editor-delete"));
-		fireEvent.click(within(recModal).getByTestId("recurrence-editor-confirm-delete"));
+		// Reopen RecurrenceEditor and test minimal Confirm/Cancel delete
+		fireEvent.click(within(recPanel).getByTestId("recurrence-rule-rule-1"));
+		const recModalDel = await screen.findByTestId("recurrence-editor-modal");
+		fireEvent.click(within(recModalDel).getByTestId("recurrence-editor-delete"));
+		expect(within(recModalDel).queryByText(zh.recurrenceEditor.confirmDeletePrompt)).toBeNull();
+		expect(within(recModalDel).getByTestId("recurrence-editor-confirm-delete")).toHaveTextContent("确认");
+		fireEvent.click(within(recModalDel).getByTestId("recurrence-editor-confirm-delete"));
 		await waitFor(() => expect(deleteRecCalls).toHaveLength(1));
 		expect(deleteRecCalls[0]).toEqual({ id: "rule-1", expectedVersion: 2 });
 		await waitFor(() => expect(screen.queryByTestId("recurrence-editor-modal")).toBeNull());
 
-		// Closed sub-tab lists closed tasks, closed projects, and inactive recurrence rules
+		// Closed sub-tab lists closed tasks, closed projects, and inactive recurrence rules (with 周期任务 type badge)
 		fireEvent.click(screen.getByTestId("browse-subtab-closed"));
 		const closedPanel = await screen.findByTestId("browse-closed-panel");
+		expect(within(closedPanel).queryByRole("heading", { level: 3 })).toBeNull();
 		expect(within(closedPanel).getByTestId("closed-task-pt-done")).toBeInTheDocument();
 		expect(within(closedPanel).getByTestId("closed-task-st-closed")).toBeInTheDocument();
 		expect(within(closedPanel).getByTestId("closed-project-proj-done")).toBeInTheDocument();
-		expect(within(closedPanel).getByTestId("closed-rule-rule-inactive")).toBeInTheDocument();
+		expect(within(closedPanel).getByTestId("closed-rule-rule-inactive")).toHaveTextContent("周期任务");
 
 		// Trash sub-tab recalls deleted tasks to New Task and handles SUCCESSOR_CONFLICT
 		fireEvent.click(screen.getByTestId("browse-subtab-trash"));
 		const trashPanel = await screen.findByTestId("browse-trash-panel");
-		expect(within(trashPanel).getByTestId("trash-task-del-1")).toHaveTextContent("已放弃");
+		expect(within(trashPanel).queryByRole("heading", { level: 3 })).toBeNull();
+		expect(within(trashPanel).getByTestId("trash-task-del-1")).toHaveTextContent("Deleted note");
 		fireEvent.click(within(trashPanel).getByTestId("recall-task-del-1"));
 		await waitFor(() => expect(restoreCalls).toHaveLength(1));
 		expect(restoreCalls[0]).toEqual({
@@ -2027,9 +2130,12 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		expect(screen.getByTestId("review-stat-waiting-pool")).toHaveTextContent("3");
 		expect(screen.getByTestId("review-stat-inactive-pool")).toHaveTextContent("2");
 		expect(screen.queryByTestId("review-conflicts-section")).toBeNull();
+		expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
 
 		// Active Pool: aging badge ONLY when isAging === true, NO Mark Reviewed button, quick actions work
 		const activeSection = screen.getByTestId("review-active-pool-section");
+		expect(within(activeSection).getByTestId("review-active-tasks-list")).toHaveTextContent("任务 (2)");
+		expect(within(activeSection).getByTestId("review-active-projects-list")).toHaveTextContent("项目 (1)");
 		expect(within(activeSection).getByTestId("aging-badge-ap-aging")).toHaveTextContent("已老化 9 天");
 		expect(within(activeSection).queryByTestId("aging-badge-ap-fresh")).toBeNull();
 		expect(within(activeSection).queryByRole("button", { name: /已重审|Mark Reviewed/ })).toBeNull();
@@ -2076,6 +2182,8 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 
 		// Waiting Pool: waitingOnlyProject + waitingPoolTasks with Reset Aging + Move to Inactive + Add to Today
 		const waitingSection = screen.getByTestId("review-waiting-pool-section");
+		expect(within(waitingSection).getByTestId("review-waiting-projects-section")).toHaveTextContent("项目 (1)");
+		expect(within(waitingSection).getByTestId("review-waiting-tasks-list")).toHaveTextContent("任务 (2)");
 		expect(within(waitingSection).getByTestId("aging-waiting-project-badge-wp-proj")).toHaveTextContent(
 			"已老化 10 天",
 		);
@@ -2143,8 +2251,12 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		expect(await screen.findByTestId("project-editor-modal")).toBeInTheDocument();
 		fireEvent.keyDown(window, { key: "Escape" });
 
-		// Switch to English and check "Aging 9d" / "Aging 12d" / "Reset Aging" / "Inactive Pool (2)"
+		// Switch to English and check Round 8 Review headings, "Aging 9d" / "Aging 12d" / "Reset Aging" / "Inactive Pool (2)"
 		fireEvent.click(screen.getByTestId("header-lang-en"));
+		expect(within(activeSection).getByTestId("review-active-tasks-list")).toHaveTextContent("Tasks (2)");
+		expect(within(activeSection).getByTestId("review-active-projects-list")).toHaveTextContent("Projects (1)");
+		expect(within(waitingSection).getByTestId("review-waiting-projects-section")).toHaveTextContent("Projects (1)");
+		expect(within(waitingSection).getByTestId("review-waiting-tasks-list")).toHaveTextContent("Tasks (2)");
 		expect(within(activeSection).getByTestId("aging-badge-ap-aging")).toHaveTextContent("Aging 9d");
 		expect(within(waitingSection).getByTestId("aging-waiting-badge-wp-aging")).toHaveTextContent("Aging 12d");
 		expect(within(waitingSection).getByTestId("review-reset-aging-wp-aging")).toHaveTextContent("Reset Aging");
@@ -2260,9 +2372,9 @@ describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 la
 
 		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
 
-		expect(await screen.findByTestId("tab-projects")).toHaveTextContent("Browse");
+		expect(await screen.findByTestId("tab-projects")).toHaveTextContent("All");
 		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("Create");
-		expect(screen.getByTestId("today-committed-section")).toHaveTextContent("Committed for Today");
+		expect(screen.getByTestId("today-committed-section")).toHaveTextContent("Today Tasks");
 		expect(screen.getByTestId("today-committed-section")).not.toHaveTextContent("Ready");
 
 		// Open TaskEditor from Today row -> Waiting strictly filters ALLOWED_TASK_TRANSITIONS
@@ -2292,16 +2404,18 @@ describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 la
 			id: "wait-en-1",
 			payload: { targetStatus: "Active", expectedVersion: 5 },
 		});
-		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).toBeNull());
 
-		// Switch to Browse tab to inspect English labels across sub-tabs
+		// Switch to All tab to inspect English labels across sub-tabs
 		fireEvent.keyDown(document.body, { key: "5" });
 		const projList = await screen.findByTestId("projects-list-panel");
-		expect(within(projList).getByTestId("project-card-proj-hold-en")).toHaveTextContent("Inactive");
+		expect(screen.getByTestId("browse-subtab-recurrences")).toHaveTextContent("Recurring Tasks");
+		expect(within(projList).getByTestId("project-card-proj-hold-en")).toHaveTextContent("Paused Initiative");
 		fireEvent.click(screen.getByTestId("browse-subtab-closed"));
-		expect(await screen.findByTestId("closed-project-proj-drop-en")).toHaveTextContent("Abandoned");
+		expect(await screen.findByTestId("closed-project-proj-drop-en")).toHaveTextContent("Cancelled Initiative");
 		fireEvent.click(screen.getByTestId("browse-subtab-tasks"));
-		expect(await screen.findByTestId("browse-task-someday-en-1")).toHaveTextContent("Inactive");
+		expect(await screen.findByTestId("browse-task-someday-en-1")).toHaveTextContent("Future idea");
+		expect(within(screen.getByTestId("browse-task-someday-en-1")).getByTestId("alert-color-bar-none")).toBeInTheDocument();
 	});
 });
 
@@ -2342,38 +2456,41 @@ describe("Settings removes Vacation Mode, enables Aging Days label, hides area C
 		expect(screen.getByTestId("settings-area-area-study")).toBeInTheDocument();
 		expect(screen.getByTestId("settings-area-area-other")).toBeInTheDocument();
 
+		// Round 8: todayWipCap, defaultAlertLevel, and alertTickIntervalMs are hidden in SettingsView
+		expect(form.querySelector("#set-wip-cap")).toBeNull();
+		expect(form.querySelector("#set-default-alert")).toBeNull();
+		expect(form.querySelector("#set-tick-ms")).toBeNull();
+		expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+
 		// Switch language to English via Settings switcher
 		fireEvent.click(screen.getByTestId("lang-btn-en"));
 		expect(localStorage.getItem(LANG_STORAGE_KEY)).toBe("en");
-		expect(within(form).getByLabelText(en.settings.todayWipCap)).toBeInTheDocument();
+		expect(within(form).queryByLabelText(en.settings.todayWipCap)).toBeNull();
 		expect(within(form).getByLabelText("Aging Days")).toBeInTheDocument();
+		expect(within(form).getByText("All Areas")).toBeInTheDocument();
+		expect(within(form).getByRole("button", { name: "Save" })).toBeInTheDocument();
 
-		// Set negative WIP cap, invalid Aging Days, and below-min tick interval
-		fireEvent.change(within(form).getByLabelText(en.settings.todayWipCap), {
-			target: { value: "-3" },
+		// Set invalid Lookahead Horizon Days and Aging Days
+		fireEvent.change(within(form).getByLabelText(en.settings.lookaheadHorizonDays), {
+			target: { value: "0" },
 		});
 		fireEvent.change(within(form).getByLabelText(en.settings.inProgressAgingDays), {
 			target: { value: "0" },
 		});
-		fireEvent.change(within(form).getByLabelText(en.settings.alertTickIntervalMs), {
-			target: { value: "50" },
-		});
 
 		fireEvent.submit(form);
 
-		expect(await screen.findByTestId("settings-error-todayWipCap")).toHaveTextContent(">= 1");
+		expect(await screen.findByTestId("settings-error-lookaheadHorizonDays")).toHaveTextContent(">= 1");
 		expect(screen.getByTestId("settings-error-inProgressAgingDays")).toHaveTextContent(">= 1");
-		expect(screen.getByTestId("settings-error-alertTickIntervalMs")).toHaveTextContent(">= 100");
 		expect(updateSettingsSpy).not.toHaveBeenCalled();
 
-		// Fix inputs, choose Work focus radio, and submit
+		// Fix inputs, choose Work focus radio, and submit — hidden fields remain silently preserved
 		fireEvent.click(screen.getByTestId("settings-area-area-work"));
-		fireEvent.change(within(form).getByLabelText(en.settings.todayWipCap), { target: { value: "7" } });
+		fireEvent.change(within(form).getByLabelText(en.settings.lookaheadHorizonDays), {
+			target: { value: "21" },
+		});
 		fireEvent.change(within(form).getByLabelText(en.settings.inProgressAgingDays), {
 			target: { value: "10" },
-		});
-		fireEvent.change(within(form).getByLabelText(en.settings.alertTickIntervalMs), {
-			target: { value: "5000" },
 		});
 		fireEvent.submit(form);
 
@@ -2384,9 +2501,11 @@ describe("Settings removes Vacation Mode, enables Aging Days label, hides area C
 			expect.objectContaining({
 				activeAreaId: "area-work",
 				vacationMode: false,
-				todayWipCap: 7,
+				todayWipCap: TEST_SETTINGS.todayWipCap,
+				lookaheadHorizonDays: 21,
 				inProgressAgingDays: 10,
-				alertTickIntervalMs: 5000,
+				defaultAlertLevel: TEST_SETTINGS.defaultAlertLevel,
+				alertTickIntervalMs: TEST_SETTINGS.alertTickIntervalMs,
 			}),
 		);
 	});
@@ -2895,13 +3014,15 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 
 		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
 
-		// Today rows render view color bar for dated Nudge task and popup color bar for dated Critical task
+		// Today rows render subtle color bar for dated Nudge task and popup color bar for dated Critical task
 		const viewRow = await screen.findByTestId("today-item-r7-view");
-		expect(within(viewRow).getByTestId("alert-color-bar-view")).toBeInTheDocument();
+		const viewBar = within(viewRow).getByTestId("alert-color-bar-view");
+		expect(viewBar).toHaveClass("alert-color-bar", "alert-color-bar-subtle");
 		const popupRow = screen.getByTestId("today-item-r7-popup");
-		expect(within(popupRow).getByTestId("alert-color-bar-popup")).toBeInTheDocument();
+		const popupBar = within(popupRow).getByTestId("alert-color-bar-popup");
+		expect(popupBar).toHaveClass("alert-color-bar", "alert-color-bar-popup");
 
-		// TaskEditor on standalone datedViewTask toggles PopupAlertDotToggle ON -> sends Critical
+		// TaskEditor on standalone datedViewTask toggles PopupAlertDotToggle ON -> sends Critical and auto-closes
 		fireEvent.click(viewRow);
 		const te = await screen.findByTestId("task-editor-modal");
 		const teDot = within(te).getByTestId("task-editor-alert");
@@ -2911,21 +3032,25 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 		fireEvent.submit(within(te).getByTestId("task-editor-form"));
 		await waitFor(() => expect(updateTaskCalls).toHaveLength(1));
 		expect(updateTaskCalls[0]?.payload.alertLevel).toBe("Critical");
-		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).toBeNull());
 
-		// Undated task in Browse -> Standalone Tasks has NO AlertColorBar & hides TaskEditor dot toggle (saves Silent)
+		// Undated task in Browse -> Standalone Tasks renders transparent alignment AlertColorBar (alert-color-bar-none) & hides TaskEditor dot toggle (saves Silent)
 		fireEvent.keyDown(document.body, { key: "5" });
 		fireEvent.click(await screen.findByTestId("browse-subtab-tasks"));
 		const undatedCard = await screen.findByTestId("browse-task-r7-undated");
 		expect(within(undatedCard).queryByTestId("alert-color-bar-view")).toBeNull();
 		expect(within(undatedCard).queryByTestId("alert-color-bar-popup")).toBeNull();
+		expect(within(undatedCard).getByTestId("alert-color-bar-none")).toHaveClass(
+			"alert-color-bar",
+			"alert-color-bar-subtle",
+		);
 		fireEvent.click(undatedCard);
 		const teUndated = await screen.findByTestId("task-editor-modal");
 		expect(within(teUndated).queryByTestId("task-editor-alert")).toBeNull();
 		fireEvent.submit(within(teUndated).getByTestId("task-editor-form"));
 		await waitFor(() => expect(updateTaskCalls).toHaveLength(2));
 		expect(updateTaskCalls[1]?.payload.alertLevel).toBe("Silent");
-		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).toBeNull());
 
 		// Dated bound task shows disabled inherited dot in TaskEditor
 		fireEvent.click(screen.getByTestId("browse-subtab-projects"));
@@ -2939,7 +3064,7 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 		expect(boundDot).toHaveAttribute("aria-checked", "true");
 		fireEvent.keyDown(window, { key: "Escape" });
 
-		// ProjectEditor toggles dot OFF -> saves Nudge; clearing deadline hides dot -> saves Silent
+		// ProjectEditor toggles dot OFF -> saves Nudge & auto-closes; reopening and clearing deadline hides dot -> saves Silent
 		fireEvent.click(await screen.findByTestId("open-project-editor-r7-proj-popup"));
 		const pe = await screen.findByTestId("project-editor-modal");
 		const peDot = within(pe).getByTestId("project-editor-alert");
@@ -2949,12 +3074,16 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 		fireEvent.submit(within(pe).getByTestId("project-editor-form"));
 		await waitFor(() => expect(updateProjCalls).toHaveLength(1));
 		expect(updateProjCalls[0]?.payload.alertLevel).toBe("Nudge");
-		fireEvent.change(within(pe).getByLabelText(zh.deadline.label), { target: { value: "none" } });
-		expect(within(pe).queryByTestId("project-editor-alert")).toBeNull();
-		fireEvent.submit(within(pe).getByTestId("project-editor-form"));
+		await waitFor(() => expect(screen.queryByTestId("project-editor-modal")).toBeNull());
+
+		fireEvent.click(await screen.findByTestId("open-project-editor-r7-proj-popup"));
+		const pe2 = await screen.findByTestId("project-editor-modal");
+		fireEvent.change(within(pe2).getByLabelText(zh.deadline.label), { target: { value: "none" } });
+		expect(within(pe2).queryByTestId("project-editor-alert")).toBeNull();
+		fireEvent.submit(within(pe2).getByTestId("project-editor-form"));
 		await waitFor(() => expect(updateProjCalls).toHaveLength(2));
 		expect(updateProjCalls[1]?.payload.alertLevel).toBe("Silent");
-		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByTestId("project-editor-modal")).toBeNull());
 
 		// Create tab: picking Start Date reveals inline-qc-alert; picking Deadline on Project reveals proj-create-alert
 		fireEvent.keyDown(document.body, { key: "1" });

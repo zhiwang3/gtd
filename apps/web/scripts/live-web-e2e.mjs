@@ -197,12 +197,16 @@ try {
 	await page.goto(webUrl, { waitUntil: "domcontentloaded" });
 	await page.waitForSelector('main[data-ready="today"]');
 
-	// Assert default zh language, zero native date/time inputs, hidden timezone, hidden InProgress/Ready, and seeded 4 fixed areas
+	// Assert default zh language, zero native date/time inputs, hidden timezone, hidden InProgress/Ready, Round 8 header cleanup, and seeded 4 fixed areas
 	assert.equal(await page.evaluate(() => document.documentElement.lang), "zh-CN");
 	assert.equal(await page.locator('input[type="date"], input[type="datetime-local"], input[type="time"]').count(), 0);
 	assert.equal(await page.locator('[data-testid="today-inprogress-section"]').count(), 0);
-	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "1新建");
-	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "5浏览");
+	assert.equal(await page.locator('[data-testid="today-view"] h2').count(), 0);
+	assert.equal(await page.locator('[data-testid="today-view"] .task-meta-line').count(), 0);
+	assert.equal(await page.locator(".kbd-hint").count(), 0);
+	assert.equal(await page.locator(".brand-cluster .muted-mono").count(), 0);
+	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "新建");
+	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "全部");
 	assert.equal(await page.locator('[data-testid="open-quick-capture-btn"]').count(), 0);
 	const headerText = await page.locator("header").textContent();
 	assert.ok(headerText && !headerText.includes(daemonTz) && !headerText.includes("Asia/Shanghai"), `Header must hide timezone, got: ${headerText}`);
@@ -245,23 +249,29 @@ try {
 	await page.waitForSelector('main[data-ready="lookahead"]');
 	assert.equal(await page.locator('text="Inbox Isolation Probe"').count(), 0);
 
-	// 2. Settings ('6'): verify area CRUD, nudge window, & vacationMode are hidden, #set-ip-aging labeled "老化天数", set todayWipCap = 2
+	// 2. Settings ('6'): verify hidden h2, area CRUD, nudge window, vacationMode, & 3 hidden fields (#set-wip-cap, #set-default-alert, #set-tick-ms), set todayWipCap = 2 via daemon and verify Save preserves it
+	const wipPatchRes = await daemonHttpJson(portInfo, "PATCH", "/settings", { todayWipCap: 2 });
+	assert.equal(wipPatchRes.status, 200);
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
+	assert.equal(await page.locator('[data-testid="settings-view"] h2').count(), 0);
 	assert.equal(await page.locator('[data-testid="create-area-form"]').count(), 0);
 	assert.equal(await page.locator("#set-nudge-start, #set-nudge-end, #set-vacation").count(), 0);
+	assert.equal(await page.locator("#set-wip-cap, #set-default-alert, #set-tick-ms").count(), 0);
 	assert.equal(await page.locator('label[for="set-ip-aging"]').textContent(), "老化天数");
 	assert.equal(await page.locator("#set-ip-aging").inputValue(), "7");
 	assert.equal(await page.locator("#set-someday-days").inputValue(), "14");
 	assert.equal(await page.locator('[data-testid^="settings-area-"]').count(), 5);
-	await page.fill("#set-wip-cap", "2");
 	await page.click('[data-testid="settings-form"] button[type="submit"]');
 	await page.waitForSelector('text="设置已保存。"');
+	const snapAfterSettingsSave = await daemonHttpJson(portInfo, "GET", "/snapshot");
+	assert.equal(snapAfterSettingsSave.data.settings.todayWipCap, 2);
 
-	// 3. Switch to Create ('1'): verify title "新建", 3 creation tabs (任务/项目/周期任务), no quick-capture button, no Recycle Bin
+	// 3. Switch to Create ('1'): verify no h2, "收集箱" heading, 3 creation tabs (任务/项目/周期任务), no quick-capture button, no Recycle Bin
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
-	assert.equal(await page.locator('[data-testid="inbox-view"] h2').textContent(), "新建");
+	assert.equal(await page.locator('[data-testid="inbox-view"] h2').count(), 0);
+	assert.ok((await page.locator('[data-testid="inbox-tasks-section"] h3').textContent())?.startsWith("收集箱 ("));
 	assert.equal(await page.locator('[data-testid="inbox-open-quick-capture"]').count(), 0);
 	await page.waitForSelector('text="Live Alpha"');
 	await page.waitForSelector('text="Live Beta"');
@@ -277,11 +287,22 @@ try {
 	const taskEditor = page.locator('[data-testid="task-editor-modal"]');
 	await taskEditor.waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator('[data-testid="task-editor-entity-badge"]').textContent(), "任务");
+	const taskEditorText = await taskEditor.textContent();
+	assert.ok(taskEditorText && !/ID:|创建时间|更新时间/.test(taskEditorText), `Unexpected metadata in TaskEditor: ${taskEditorText}`);
+	assert.equal(await taskEditor.locator(".editor-footer-actions .btn-sm").count(), 0);
+	const taskFooterBtns = await taskEditor.locator(".editor-footer-actions button").evaluateAll((els) =>
+		els.map((el) => Math.round(el.getBoundingClientRect().height)),
+	);
+	assert.equal(taskFooterBtns.length, 2);
+	assert.equal(taskFooterBtns[0], taskFooterBtns[1]);
 	assert.equal(await taskEditor.locator('[data-testid="task-editor-transition-form"]').count(), 0);
 	assert.equal(await taskEditor.locator('#te-status option[value="InProgress"], #te-status option[value="Skipped"], #te-status option[value="Done"]').count(), 0);
 	// Inbox status hides scheduled, deadline, leadDays, followUp
 	assert.equal(await taskEditor.locator("#te-scheduled, #te-dl-kind, #te-lead, #te-follow-up").count(), 0);
 	await taskEditor.locator('[data-testid="task-editor-delete"]').click();
+	assert.equal(await taskEditor.locator('[data-testid="task-editor-delete-zone"] select').count(), 0);
+	assert.equal(await taskEditor.locator('[data-testid="task-editor-confirm-delete"]').textContent(), "确认");
+	assert.equal(await taskEditor.locator('[data-testid="task-editor-delete-zone"] button').count(), 2);
 	await taskEditor.locator('[data-testid="task-editor-confirm-delete"]').click();
 	await taskEditor.waitFor({ state: "detached" });
 	await probeCard.waitFor({ state: "detached" });
@@ -296,7 +317,7 @@ try {
 	await trashProbeRow.locator('[data-testid^="recall-task-"]').click();
 	await trashProbeRow.waitFor({ state: "detached" });
 
-	// Clean up probe back in New Task ('1') by abandoning via unified Status selector + Save
+	// Clean up probe back in New Task ('1') by abandoning via unified Status selector + Save (auto-closes)
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
 	await probeCard.waitFor({ state: "visible" });
@@ -305,12 +326,16 @@ try {
 	assert.equal(await taskEditor.locator("#te-trans-drop-reason").count(), 0);
 	await taskEditor.locator("#te-status").selectOption("Dropped");
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
-	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 	await probeCard.waitFor({ state: "detached" });
 
-	// Click Live Alpha bar -> switch status to Active -> verify conditional Start Date & Hard Deadline appear (leadDays hidden until deadline set) -> single atomic Save
+	// Click Live Alpha bar -> switch status to Active -> verify conditional Start Date & Hard Deadline appear (leadDays hidden until deadline set) -> Save auto-closes
 	const alphaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Alpha" });
+	await alphaCard.locator('[data-testid="alert-color-bar-none"]').waitFor({ state: "visible" });
+	const noneBarBg = await alphaCard
+		.locator('[data-testid="alert-color-bar-none"]')
+		.evaluate((el) => getComputedStyle(el).backgroundColor);
+	assert.equal(noneBarBg, "rgba(0, 0, 0, 0)");
 	await alphaCard.click();
 	await taskEditor.waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator('[data-testid="task-editor-add-today"], #te-project, #te-priority, #te-tags, #te-defer').count(), 0);
@@ -323,20 +348,16 @@ try {
 	assert.equal(await taskEditor.locator("#te-lead").count(), 0);
 	await pickCalendarDate(page, "#te-scheduled", todayLocal);
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
-	await taskEditor.locator('text="任务修改已保存。"').waitFor({ state: "visible" });
-	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 	await alphaCard.waitFor({ state: "detached" });
 
-	// Click Live Beta bar -> switch status to Active + set scheduled = todayLocal -> single atomic Save
+	// Click Live Beta bar -> switch status to Active + set scheduled = todayLocal -> Save auto-closes
 	const betaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Beta" });
 	await betaCard.click();
 	await taskEditor.waitFor({ state: "visible" });
 	await taskEditor.locator("#te-status").selectOption("Active");
 	await pickCalendarDate(page, "#te-scheduled", todayLocal);
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
-	await taskEditor.locator('text="任务修改已保存。"').waitFor({ state: "visible" });
-	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 	await betaCard.waitFor({ state: "detached" });
 
@@ -375,17 +396,20 @@ try {
 		targetStatus: "Active",
 	});
 
-	// 4. Today ('2'): verify "到期" section shows "开始到期", hidden Ready, pull Alpha, Beta, Gamma -> triggers Soft WIP 3 / 2, and Focus sync
+	// 4. Today ('2'): verify Round 8 headings ("今日任务", "到期"), hidden h2 & .task-meta-line, hidden Ready, pull Alpha, Beta, Gamma -> triggers Soft WIP 3 / 2, and Focus sync
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	assert.equal(await page.locator('[data-testid="today-inprogress-section"]').count(), 0);
+	assert.equal(await page.locator('[data-testid="today-view"] h2').count(), 0);
+	assert.equal(await page.locator('[data-testid="today-view"] .task-meta-line').count(), 0);
 	assert.equal(await page.locator('button:has-text("开始"), button:has-text("暂停")').count(), 0);
 	assert.equal(await page.locator('[data-testid^="edit-task-"]').count(), 0);
+	assert.ok((await page.locator('[data-testid="today-committed-section"] h3').textContent())?.startsWith("今日任务 ("));
 
 	const dueSection = page.locator('[data-testid="today-scheduled-section"]');
 	assert.ok((await dueSection.locator("h3").textContent())?.startsWith("到期"));
-	await dueSection.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Live Alpha" }).locator('[data-testid^="due-kind-badge-"]').filter({ hasText: "开始到期" }).waitFor({ state: "visible" });
-	await dueSection.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Today Hard Deadline Candidate" }).locator('[data-testid^="due-kind-badge-"]').filter({ hasText: "截止到期" }).waitFor({ state: "visible" });
+	await dueSection.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Live Alpha" }).locator('[data-testid^="due-kind-badge-"]').filter({ hasText: "到期" }).waitFor({ state: "visible" });
+	await dueSection.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Today Hard Deadline Candidate" }).locator('[data-testid^="due-kind-badge-"]').filter({ hasText: "到期" }).waitFor({ state: "visible" });
 
 	for (const title of ["Live Alpha", "Live Beta", "Live Gamma"]) {
 		const cand = page.locator('[data-testid^="scheduled-candidate-"]', { hasText: title });
@@ -396,7 +420,7 @@ try {
 	const wipBannerText = await wipBanner.textContent();
 	assert.ok(wipBannerText && wipBannerText.includes("3 / 2"), `Expected WIP 3 / 2 in banner, got: ${wipBannerText}`);
 	const todayMainInitial = await page.locator("main").textContent();
-	assert.ok(todayMainInitial && !/就绪|Ready|计划/.test(todayMainInitial), `Today must hide Ready and 计划, got: ${todayMainInitial}`);
+	assert.ok(todayMainInitial && !/就绪|Ready|计划|今日承诺/.test(todayMainInitial), `Today must hide Ready/计划/今日承诺, got: ${todayMainInitial}`);
 
 	// Test header Focus auto-filtering in TodayView
 	await page.selectOption(".header-select", "area-work");
@@ -408,14 +432,12 @@ try {
 	await page.selectOption(".header-select", "");
 	await page.locator('[data-testid="today-committed-section"]', { hasText: "Live Alpha" }).waitFor({ state: "visible" });
 
-	// Click Live Alpha bar in Today -> edit notes in TaskEditor
+	// Click Live Alpha bar in Today -> edit notes in TaskEditor (auto-closes on Save)
 	const alphaTodayRow = page.locator('[data-testid^="today-item-"]', { hasText: "Live Alpha" });
 	await alphaTodayRow.click();
 	await taskEditor.waitFor({ state: "visible" });
 	await taskEditor.locator("#te-notes").fill("Updated in TaskEditor");
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
-	await taskEditor.locator('text="任务修改已保存。"').waitFor({ state: "visible" });
-	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 
 	// Transition Live Gamma to Waiting in Today without waitingOn input -> verifies waitingOn === "外部" and Waiting->Active button appears
@@ -469,6 +491,8 @@ try {
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	assert.equal(await page.locator('#overdue-action-kind option[value="defer"]').count(), 0);
+	assert.ok((await page.locator('[data-testid="today-overdue-section"] h3').textContent())?.startsWith("逾期 ("));
+	assert.equal(await page.locator('[data-testid="today-view"] .task-meta-line').count(), 0);
 
 	// 5a) Scheduled overdue -> batch Add to Today
 	const overdueSchedRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Expense Report" });
@@ -491,7 +515,7 @@ try {
 
 	// 5c) WaitingFollowUp overdue -> verify NO Wait button, click Add to Today -> enters Committed & becomes Active!
 	const overdueFuRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Vendor FollowUp" });
-	await overdueFuRow.locator('[data-testid^="overdue-kind-badge-"]').filter({ hasText: "等待跟进逾期" }).waitFor({ state: "visible" });
+	await overdueFuRow.locator('[data-testid^="overdue-kind-badge-"]').filter({ hasText: "跟进日期逾期" }).waitFor({ state: "visible" });
 	assert.equal(await overdueFuRow.locator('[data-testid^="overdue-wait-"]').count(), 0);
 	await overdueFuRow.locator('[data-testid^="overdue-today-"]').click();
 	await overdueFuRow.waitFor({ state: "detached" });
@@ -552,34 +576,49 @@ try {
 	await page.click('[data-testid="create-project-form"] button[type="submit"]');
 	await page.locator('text="项目已创建。"').waitFor({ state: "visible" });
 
-	// 6c) Switch to Browse ('5') -> verify 5 sub-tabs, Search & Sort, RecurrenceEditor, Projects, Closed, Trash
+	// 6c) Switch to Browse ('5') -> verify Round 8 no h2, no redundant subtab h3, "周期任务" subtab, Search & Sort, RecurrenceEditor, Projects, Closed, Trash
 	await page.keyboard.press("5");
 	await page.waitForSelector('main[data-ready="projects"]');
+	assert.equal(await page.locator('[data-testid="projects-view"] h2').count(), 0);
+	assert.equal(await page.locator('[data-testid="projects-list-panel"] h3').count(), 0);
+	assert.ok((await page.locator('[data-testid="browse-subtab-recurrences"]').textContent())?.startsWith("周期任务 ("));
 	assert.equal(await page.locator('[data-testid="dag-section"], [data-testid="add-dependency-form"], #proj-target').count(), 0);
 	assert.equal(await page.locator('[data-testid^="edit-project-"], [data-testid^="edit-task-"]').count(), 0);
 	const browseTextInitial = await page.locator("main").textContent();
 	assert.ok(browseTextInitial && !/就绪|Ready/.test(browseTextInitial), `Browse must hide Ready, got: ${browseTextInitial}`);
 
-	// Recurrences sub-tab: open RecurrenceEditor, toggle active->inactive->active, delete Disposable Rule
+	// Recurrences sub-tab: open RecurrenceEditor, toggle active->inactive->active (auto-close), delete Disposable Rule
 	await page.click('[data-testid="browse-subtab-recurrences"]');
 	const recPanel = page.locator('[data-testid="browse-recurrences-panel"]');
 	await recPanel.waitFor({ state: "visible" });
+	assert.equal(await recPanel.locator("h3").count(), 0);
 	const recRuleCard = recPanel.locator('[data-testid^="recurrence-rule-"]', { hasText: "Daily Filter Check" });
 	await recRuleCard.waitFor({ state: "visible" });
 	await recRuleCard.click();
 	const recEditor = page.locator('[data-testid="recurrence-editor-modal"]');
 	await recEditor.waitFor({ state: "visible" });
 	assert.equal(await recEditor.locator('[data-testid="recurrence-editor-entity-badge"]').textContent(), "周期任务");
+	const recEditorText = await recEditor.textContent();
+	assert.ok(recEditorText && !/ID:/.test(recEditorText), `Unexpected metadata in RecurrenceEditor: ${recEditorText}`);
+	assert.equal(await recEditor.locator(".editor-footer-actions .btn-sm").count(), 0);
 	assert.equal(await recEditor.locator("#re-mode").count(), 0);
 	await recEditor.locator('[data-testid="recurrence-editor-active"]').selectOption("false");
 	await recEditor.locator('[data-testid="recurrence-editor-save"]').click();
-	await recEditor.locator('text="周期任务修改已保存。"').waitFor({ state: "visible" });
-	await page.keyboard.press("Escape");
 	await recEditor.waitFor({ state: "detached" });
-	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "非活跃" }).waitFor({ state: "visible" });
+	await waitFor(
+		async () => {
+			const snap = await daemonHttpJson(portInfo, "GET", "/snapshot");
+			const rule = snap.data.recurrenceRules.find((r) => r.title === "Daily Filter Check");
+			return rule && rule.active === false;
+		},
+		4000,
+		80,
+		"Daily Filter Check toggled inactive",
+	);
 
-	// Verify inactive rule also appears in Closed sub-tab
+	// Verify inactive rule also appears in Closed sub-tab (no redundant h3)
 	await page.click('[data-testid="browse-subtab-closed"]');
+	assert.equal(await page.locator('[data-testid="browse-closed-panel"] h3').count(), 0);
 	await page.locator('[data-testid="browse-closed-panel"] [data-testid^="closed-rule-"]', { hasText: "Daily Filter Check" }).waitFor({ state: "visible" });
 
 	await page.click('[data-testid="browse-subtab-recurrences"]');
@@ -587,22 +626,32 @@ try {
 	await recEditor.waitFor({ state: "visible" });
 	await recEditor.locator('[data-testid="recurrence-editor-active"]').selectOption("true");
 	await recEditor.locator('[data-testid="recurrence-editor-save"]').click();
-	await recEditor.locator('text="周期任务修改已保存。"').waitFor({ state: "visible" });
-	await page.keyboard.press("Escape");
 	await recEditor.waitFor({ state: "detached" });
-	await recRuleCard.locator('[data-testid^="rule-status-"]').filter({ hasText: "活跃" }).waitFor({ state: "visible" });
+	await waitFor(
+		async () => {
+			const snap = await daemonHttpJson(portInfo, "GET", "/snapshot");
+			const rule = snap.data.recurrenceRules.find((r) => r.title === "Daily Filter Check");
+			return rule && rule.active === true;
+		},
+		4000,
+		80,
+		"Daily Filter Check toggled active",
+	);
 
 	const dispRuleCard = recPanel.locator('[data-testid^="recurrence-rule-"]', { hasText: "Disposable Rule" });
 	await dispRuleCard.waitFor({ state: "visible" });
 	await dispRuleCard.click();
 	await recEditor.waitFor({ state: "visible" });
 	await recEditor.locator('[data-testid="recurrence-editor-delete"]').click();
+	assert.equal(await recEditor.locator('[data-testid="recurrence-editor-confirm-delete"]').textContent(), "确认");
+	assert.equal(await recEditor.locator('[data-testid="recurrence-editor-delete-zone"] button').count(), 2);
 	await recEditor.locator('[data-testid="recurrence-editor-confirm-delete"]').click();
 	await recEditor.waitFor({ state: "detached" });
 	await dispRuleCard.waitFor({ state: "detached" });
 
-	// Tasks sub-tab: search & complete occurrence #1 via TaskEditor -> occurrence #2 generated
+	// Tasks sub-tab: search & complete occurrence #1 via TaskEditor (auto-close) -> occurrence #2 generated
 	await page.click('[data-testid="browse-subtab-tasks"]');
+	assert.equal(await page.locator('[data-testid="browse-tasks-panel"] h3').count(), 0);
 	await page.fill('[data-testid="browse-search-input"]', "Daily Filter Check");
 	const occ1Row = page.locator('[data-testid^="browse-task-"]', {
 		hasText: "Daily Filter Check",
@@ -612,7 +661,6 @@ try {
 	await taskEditor.waitFor({ state: "visible" });
 	await taskEditor.locator("#te-status").selectOption("Done");
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
-	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
 
 	const occ2Row = page.locator('[data-testid^="browse-task-"]', {
@@ -621,7 +669,7 @@ try {
 	await occ2Row.waitFor({ state: "visible" });
 	await page.fill('[data-testid="browse-search-input"]', "");
 
-	// Projects sub-tab: select Buffer Launch, add Launch Task 1, complete via TaskEditor (verify read-only & reopen unlock), rename project, delete Disposable Project
+	// Projects sub-tab: select Buffer Launch, add Launch Task 1, complete via TaskEditor (auto-close, reopen verify read-only & unlock), rename project, delete Disposable Project
 	await page.click('[data-testid="browse-subtab-projects"]');
 	await page.selectOption('[data-testid="browse-sort-select"]', "name");
 	const projCard = page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch" });
@@ -639,9 +687,13 @@ try {
 	assert.equal(await taskEditor.locator('[data-testid="te-area-area-work"]').isDisabled(), true);
 	await taskEditor.locator("#te-status").selectOption("Done");
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
+	await taskEditor.waitFor({ state: "detached" });
+
+	// Reopen completed task from project task list -> verify read-only, switch Status to Active to verify unlock, then press Escape (leaves task Done so Buffer Launch stays stalled for Review check)
+	await projTaskRow.click();
+	await taskEditor.waitFor({ state: "visible" });
 	await taskEditor.locator('[data-testid="task-editor-readonly-notice"]').waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator("#te-title").isDisabled(), true);
-	// Switching Status selector to Active unlocks title field!
 	await taskEditor.locator("#te-status").selectOption("Active");
 	assert.equal(await taskEditor.locator("#te-title").isDisabled(), false);
 	await page.keyboard.press("Escape");
@@ -651,30 +703,34 @@ try {
 		hasText: "Launch Task 1",
 	}).waitFor({ state: "visible" });
 
-	// Open ProjectEditor from selected project bar -> rename to Buffer Launch v2 (no #pe-target)
+	// Open ProjectEditor from selected project bar -> rename to Buffer Launch v2 (no #pe-target, auto-closes on Save)
 	await page.click('[data-testid^="open-project-editor-"]');
 	const projectEditor = page.locator('[data-testid="project-editor-modal"]');
 	await projectEditor.waitFor({ state: "visible" });
+	const projEditorText = await projectEditor.textContent();
+	assert.ok(projEditorText && !/ID:/.test(projEditorText), `Unexpected metadata in ProjectEditor: ${projEditorText}`);
+	assert.equal(await projectEditor.locator(".editor-footer-actions .btn-sm").count(), 0);
 	assert.equal(await projectEditor.locator("#pe-target").count(), 0);
 	await projectEditor.locator("#pe-title").fill("Buffer Launch v2");
 	await projectEditor.locator('[data-testid="project-editor-save"]').click();
-	await projectEditor.locator('text="项目修改已保存。"').waitFor({ state: "visible" });
-	await page.keyboard.press("Escape");
 	await projectEditor.waitFor({ state: "detached" });
 	await page.locator('[data-testid^="project-card-"]', { hasText: "Buffer Launch v2" }).waitFor({ state: "visible" });
 
-	// Soft-delete Disposable Project
+	// Soft-delete Disposable Project with minimal Confirm/Cancel
 	const dispProjCard = page.locator('[data-testid^="project-card-"]', { hasText: "Disposable Project" });
 	await dispProjCard.waitFor({ state: "visible" });
 	await dispProjCard.click();
 	await page.click('[data-testid^="open-project-editor-"]', { timeout: 3000 });
 	await projectEditor.waitFor({ state: "visible" });
 	await projectEditor.locator('[data-testid="project-editor-delete"]').click();
+	assert.equal(await projectEditor.locator('[data-testid="project-editor-delete-zone"] select').count(), 0);
+	assert.equal(await projectEditor.locator('[data-testid="project-editor-confirm-delete"]').textContent(), "确认");
+	assert.equal(await projectEditor.locator('[data-testid="project-editor-delete-zone"] button').count(), 2);
 	await projectEditor.locator('[data-testid="project-editor-confirm-delete"]').click();
 	await projectEditor.waitFor({ state: "detached" });
 	await dispProjCard.waitFor({ state: "detached" });
 
-	// 7. Lookahead ('3'): verify Buffer Launch v2 buffer (no internalTargetDate, no daemonTz), Overdue Filing Deadline moved here, and Waiting confined to follow-ups
+	// 7. Lookahead ('3'): verify Round 8 no h2, renamed headings, Buffer Launch v2 buffer (no gauge/reference line/daemonTz), Overdue Filing Deadline moved here, and Waiting confined to follow-ups
 	const waitNonFollowUpRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
 		title: "Waiting Scheduled No FollowUp",
 		scheduled: targetDate,
@@ -688,14 +744,19 @@ try {
 
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
+	assert.equal(await page.locator('[data-testid="lookahead-view"] h2').count(), 0);
+	assert.ok((await page.locator('[data-testid="lookahead-warnings-section"] h3').textContent())?.startsWith("近期预警 ("));
+	assert.ok((await page.locator('[data-testid="lookahead-deadlines-section"] h3').textContent())?.startsWith("近期截止 ("));
+	assert.ok((await page.locator('[data-testid="lookahead-followups-section"] h3').textContent())?.startsWith("近期跟进 ("));
 	assert.equal(await page.locator('[data-testid="lookahead-scheduled-section"]', { hasText: "Waiting Scheduled No FollowUp" }).count(), 0);
 	assert.equal(await page.locator('[data-testid="lookahead-scheduled-section"]', { hasText: "Live Alpha" }).count(), 0);
 	await page.locator('[data-testid="lookahead-deadlines-section"]', { hasText: "Overdue Filing Deadline" }).waitFor({ state: "visible" });
 
 	const bufferRow = page.locator('[data-testid^="project-buffer-"]', { hasText: "Buffer Launch v2" });
 	await bufferRow.waitFor({ state: "visible" });
+	assert.equal(await bufferRow.locator(".buffer-gauge, .wip-bar-track").count(), 0);
 	const bufferTextZh = await bufferRow.textContent();
-	assert.ok(bufferTextZh && /剩余 \d+ 天/.test(bufferTextZh) && !bufferTextZh.includes(daemonTz), `Unexpected Lookahead buffer text: ${bufferTextZh}`);
+	assert.ok(bufferTextZh && bufferTextZh.includes("截止日期：") && !/基准|剩余 \d+ 天/.test(bufferTextZh) && !bufferTextZh.includes(daemonTz), `Unexpected Lookahead buffer text: ${bufferTextZh}`);
 	await bufferRow.click();
 	await projectEditor.waitFor({ state: "visible" });
 	await page.keyboard.press("Escape");
@@ -780,10 +841,15 @@ try {
 
 	await page.keyboard.press("4");
 	await page.waitForSelector('main[data-ready="review"]');
+	assert.equal(await page.locator('[data-testid="review-view"] h2').count(), 0);
 	await page.waitForSelector('[data-testid="review-exceptions-section"]');
 	await page.waitForSelector('[data-testid="review-active-pool-section"]');
 	await page.waitForSelector('[data-testid="review-waiting-pool-section"]');
 	await page.waitForSelector('[data-testid="review-inactive-pool-section"]');
+	assert.ok((await page.locator('[data-testid="review-active-tasks-list"] h3').textContent())?.startsWith("任务 ("));
+	assert.ok((await page.locator('[data-testid="review-active-projects-list"] h3').textContent())?.startsWith("项目 ("));
+	assert.ok((await page.locator('[data-testid="review-waiting-projects-section"] h3').textContent())?.startsWith("项目 ("));
+	assert.ok((await page.locator('[data-testid="review-waiting-tasks-list"] h3').textContent())?.startsWith("任务 ("));
 
 	// Conflict panel is red at top when > 0 conflicts, then completely hides once resolved
 	const conflictSection = page.locator('[data-testid="review-conflicts-section"]');
@@ -886,18 +952,25 @@ try {
 	assert.equal(await projectEditor.locator("#pe-lead").inputValue(), "3");
 	await projectEditor.locator("#pe-status").selectOption("Completed");
 	await projectEditor.locator('[data-testid="project-editor-save"]').click();
+	await projectEditor.waitFor({ state: "detached" });
+
+	// 8b. Browse Closed reopen verify read-only & unlock back to Active, plus Browse Trash one-click restore
+	await page.keyboard.press("5");
+	await page.waitForSelector('main[data-ready="projects"]');
+	await page.click('[data-testid="browse-subtab-closed"]');
+	const closedProjRow = page.locator('[data-testid="browse-closed-panel"] [data-testid^="closed-project-"]', {
+		hasText: "Buffer Launch v2",
+	});
+	await closedProjRow.waitFor({ state: "visible" });
+	await closedProjRow.click();
+	await projectEditor.waitFor({ state: "visible" });
 	await projectEditor.locator('[data-testid="project-editor-readonly-notice"]').waitFor({ state: "visible" });
 	assert.equal(await projectEditor.locator("#pe-title").isDisabled(), true);
 	await projectEditor.locator("#pe-status").selectOption("Active");
 	assert.equal(await projectEditor.locator("#pe-title").isDisabled(), false);
 	await projectEditor.locator('[data-testid="project-editor-save"]').click();
-	await projectEditor.locator('[data-testid="project-editor-readonly-notice"]').waitFor({ state: "detached" });
-	await page.keyboard.press("Escape");
 	await projectEditor.waitFor({ state: "detached" });
 
-	// 8b. Browse Trash one-click restore for soft-deleted Project ("Disposable Project") & Recurrence Rule ("Disposable Rule")
-	await page.keyboard.press("5");
-	await page.waitForSelector('main[data-ready="projects"]');
 	await page.click('[data-testid="browse-subtab-trash"]');
 	const trashPanel = page.locator('[data-testid="browse-trash-panel"]');
 	await trashPanel.waitFor({ state: "visible" });
@@ -948,13 +1021,13 @@ try {
 	const ackedRow = alertsAfterAck.data.states.find((s) => s.taskId === critTask.id);
 	assert.ok(ackedRow && ackedRow.ackedAt !== null, "Expected ackedAt persisted in daemon DB");
 
-	// 10. Switch language to English -> assert ZERO 年|月|日, ZERO Ready, ZERO Vacation Mode, and Aging Days label
+	// 10. Switch language to English -> assert Round 8 EN parity, ZERO 年|月|日, ZERO Ready, ZERO Vacation Mode, and Aging Days label
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
 	await page.click('[data-testid="lang-btn-en"]');
 	assert.equal(await page.evaluate(() => localStorage.getItem("gtd.lang")), "en");
-	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "1Create");
-	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "5Browse");
+	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "Create");
+	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "All");
 	assert.equal(await page.locator('label[for="set-ip-aging"]').textContent(), "Aging Days");
 	assert.equal(await page.locator('text=/Vacation/i').count(), 0);
 
@@ -962,16 +1035,23 @@ try {
 	await page.waitForSelector('main[data-ready="today"]');
 	const todayMainText = await page.locator("main").textContent();
 	assert.ok(todayMainText && !/[年月日]/.test(todayMainText), `Unexpected CJK date char in Today EN: ${todayMainText}`);
-	assert.ok(todayMainText && !/\bReady\b|Scheduled/.test(todayMainText), `Unexpected Ready/Scheduled in Today EN: ${todayMainText}`);
-	assert.ok(todayMainText.includes("Committed for Today") && todayMainText.includes("Due Today"), `Missing Today EN headings: ${todayMainText}`);
+	assert.ok(todayMainText && !/\bReady\b|Scheduled|Committed for Today/.test(todayMainText), `Unexpected Ready/Scheduled/old heading in Today EN: ${todayMainText}`);
+	assert.ok(todayMainText.includes("Today Tasks") && todayMainText.includes("Due Today") && todayMainText.includes("Overdue"), `Missing Today EN headings: ${todayMainText}`);
 
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
 	const lookaheadMainText = await page.locator("main").textContent();
 	assert.ok(lookaheadMainText && !/[年月日]/.test(lookaheadMainText), `Unexpected CJK date char in Lookahead EN: ${lookaheadMainText}`);
+	assert.ok(
+		lookaheadMainText.includes("Upcoming Warnings") &&
+			lookaheadMainText.includes("Upcoming Deadlines") &&
+			lookaheadMainText.includes("Upcoming Follow-Ups"),
+		`Missing Round 8 Lookahead EN headings: ${lookaheadMainText}`,
+	);
 	const bufferRowEn = page.locator('[data-testid^="project-buffer-"]', { hasText: "Buffer Launch v2" });
+	assert.equal(await bufferRowEn.locator(".buffer-gauge, .wip-bar-track").count(), 0);
 	const bufferTextEn = await bufferRowEn.textContent();
-	assert.ok(bufferTextEn && /\d+d remaining/.test(bufferTextEn) && !/\/\d+d remaining/.test(bufferTextEn), `Unexpected Lookahead EN buffer text: ${bufferTextEn}`);
+	assert.ok(bufferTextEn && bufferTextEn.includes("Deadline:") && !/remaining|anchor/i.test(bufferTextEn), `Unexpected Lookahead EN buffer text: ${bufferTextEn}`);
 
 	// 11. Reload page and assert persisted English language, persisted data, & 0 errors
 	await page.reload({ waitUntil: "domcontentloaded" });
@@ -993,20 +1073,24 @@ try {
 	const reviewMainText = await page.locator("main").textContent();
 	assert.ok(reviewMainText && !/[年月日]/.test(reviewMainText), `Unexpected CJK date char in Review EN: ${reviewMainText}`);
 	assert.ok(reviewMainText.includes("Exceptions") && reviewMainText.includes("Active Pool") && reviewMainText.includes("Waiting Pool") && reviewMainText.includes("Inactive Pool"));
+	assert.ok((await page.locator('[data-testid="review-active-tasks-list"] h3').textContent())?.startsWith("Tasks ("));
+	assert.ok((await page.locator('[data-testid="review-active-projects-list"] h3').textContent())?.startsWith("Projects ("));
+	assert.ok((await page.locator('[data-testid="review-waiting-projects-section"] h3').textContent())?.startsWith("Projects ("));
+	assert.ok((await page.locator('[data-testid="review-waiting-tasks-list"] h3').textContent())?.startsWith("Tasks ("));
 
 	await page.keyboard.press("5");
 	await page.waitForSelector('main[data-ready="projects"]');
+	assert.ok((await page.locator('[data-testid="browse-subtab-recurrences"]').textContent())?.startsWith("Recurring Tasks ("));
 	await page.click('[data-testid="browse-subtab-tasks"]');
 	await page.locator('[data-testid^="browse-task-"]', { hasText: "Daily Filter Check" }).filter({ hasText: "occ #2" }).waitFor({ state: "visible" });
 
-	// 11b. DevUiCalibrator end-to-end persistence in Vite dev server: rename copy, hide UiHint, hide UiBadge category, reload and verify disk persistence
+	// 11b. DevUiCalibrator end-to-end persistence in Vite dev server: rename copy, hide visible UiHint, hide visible UiBadge category, reload and verify disk persistence
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
-	await page.locator('[data-ui-hint="today.localDate"]').waitFor({ state: "visible" });
-	const statusBadgeCountBefore = await page
-		.locator('[data-testid="today-committed-section"] [data-ui-badge-category="status"]')
+	const dueKindBadgeCountBefore = await page
+		.locator('[data-testid="today-scheduled-section"] [data-ui-badge-category="dueKind"]')
 		.count();
-	assert.ok(statusBadgeCountBefore > 0, "Expected visible status badges in Today before calibration");
+	assert.ok(dueKindBadgeCountBefore > 0, "Expected visible dueKind badges in Today before calibration");
 
 	await page.click('[data-testid="dev-calibrator-toggle"]');
 	await page.locator('[data-testid="dev-calibrator-panel"]').waitFor({ state: "visible" });
@@ -1027,24 +1111,27 @@ try {
 		state: "visible",
 	});
 
-	// Pick Mode: click UiHint today.localDate and hide it
-	await page.click('[data-ui-hint="today.localDate"]');
+	// Switch to Lookahead via hotkey '3', click visible UiHint lookahead.windowSummary in Pick Mode and hide it
+	await page.keyboard.press("3");
+	await page.waitForSelector('main[data-ready="lookahead"]');
+	await page.locator('[data-ui-hint="lookahead.windowSummary"]').waitFor({ state: "visible" });
+	await page.click('[data-ui-hint="lookahead.windowSummary"]');
 	const hintConfigPostPromise = page.waitForResponse(
 		(res) => res.url().includes("/__dev-ui-calibrator/config") && res.status() === 200,
 	);
 	await page.click('[data-testid="dev-calibrator-toggle-hint"]');
 	await hintConfigPostPromise;
 	assert.ok(
-		(await page.locator('[data-ui-hint="today.localDate"]').getAttribute("class"))?.includes(
+		(await page.locator('[data-ui-hint="lookahead.windowSummary"]').getAttribute("class"))?.includes(
 			"ui-calibrator-hidden-preview",
 		),
 	);
 
-	// Hide entire "status" badge category
+	// Hide entire "dueKind" badge category
 	const badgeConfigPostPromise = page.waitForResponse(
 		(res) => res.url().includes("/__dev-ui-calibrator/config") && res.status() === 200,
 	);
-	await page.click('[data-testid="dev-calibrator-badge-status"]');
+	await page.click('[data-testid="dev-calibrator-badge-dueKind"]');
 	await badgeConfigPostPromise;
 
 	// Reload page and verify all 3 changes persisted from disk (calibrationMode resets to false)
@@ -1053,13 +1140,17 @@ try {
 	await page.locator('[data-testid="tab-today"]', { hasText: "Today Calibrated" }).waitFor({
 		state: "visible",
 	});
-	assert.equal(await page.locator('[data-ui-hint="today.localDate"]').count(), 0);
 	assert.equal(
 		await page
-			.locator('[data-testid="today-committed-section"] [data-ui-badge-category="status"]')
+			.locator('[data-testid="today-scheduled-section"] [data-ui-badge-category="dueKind"]')
 			.count(),
 		0,
 	);
+	await page.keyboard.press("3");
+	await page.waitForSelector('main[data-ready="lookahead"]');
+	assert.equal(await page.locator('[data-ui-hint="lookahead.windowSummary"]').count(), 0);
+	await page.keyboard.press("2");
+	await page.waitForSelector('main[data-ready="today"]');
 
 	assert.equal(await page.locator('input[type="date"], input[type="datetime-local"], input[type="time"]').count(), 0);
 	assert.equal(consoleErrors.length, 0, `Console errors detected: ${consoleErrors.join(" | ")} (HTTP: ${http4xx5xx.join(" | ")})`);
