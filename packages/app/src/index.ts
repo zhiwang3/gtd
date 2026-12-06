@@ -30,6 +30,8 @@ export {
 	type ResolveConflictOutcome,
 	type ResolveTaskConflictInput,
 	type ResolveTimeZoneOptions,
+	type RestoreProjectInput,
+	type RestoreRecurrenceRuleInput,
 	type RestoreTaskInput,
 	type ReviewSomedayTaskInput,
 	type SettingsOutcome,

@@ -1020,4 +1020,191 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		expect(propProj.status).toBe(200);
 		expect((propProj.data["changedTasks"] as Array<Record<string, unknown>>)[0]!["alertLevel"]).toBe("Nudge");
 	});
+
+	it("supports POST /projects/:id/restore, POST /recurrence/:id/restore, and restore proposals (200, 404, 405, 409)", async () => {
+		const dir = makeTempDir();
+		const nowIso = "2026-05-10T09:00:00.000Z";
+		const clockProvider = (): ClockContext =>
+			createClockContext(must(parseIsoUtc(nowIso)), UTC);
+
+		const daemon = await startDaemon({
+			dataDir: dir,
+			port: 0,
+			alertTickIntervalMs: 60_000,
+			env: { GTD_TZ: "UTC" },
+			clockProvider,
+			runInitialTick: false,
+		});
+		runningDaemons.push(daemon);
+		const auth = daemon.authToken;
+		const authed = (method: string, route: string, body?: unknown) =>
+			reqJson(daemon.baseUrl, method, route, body, auth);
+
+		// Method not allowed (405) with Allow: POST
+		const projWrongMethod = await fetch(`${daemon.baseUrl}/projects/p-res/restore`, {
+			method: "GET",
+			headers: { Authorization: `Bearer ${auth}` },
+		});
+		expect(projWrongMethod.status).toBe(405);
+		expect(projWrongMethod.headers.get("allow")).toBe("POST");
+
+		const recWrongMethod = await fetch(`${daemon.baseUrl}/recurrence/r-res/restore`, {
+			method: "GET",
+			headers: { Authorization: `Bearer ${auth}` },
+		});
+		expect(recWrongMethod.status).toBe(405);
+		expect(recWrongMethod.headers.get("allow")).toBe("POST");
+
+		// Not found (404)
+		expect((await authed("POST", "/projects/missing-proj/restore", {})).status).toBe(404);
+		expect((await authed("POST", "/recurrence/missing-rule/restore", {})).status).toBe(404);
+
+		// Setup project + child task + recurrence rules
+		expect((await authed("POST", "/projects", { id: "p-res", title: "Restorable" })).status).toBe(201);
+		expect(
+			(await authed("POST", "/tasks", { id: "t-res-child", title: "Child", projectId: "p-res" })).status,
+		).toBe(201);
+		expect(
+			(
+				await authed("POST", "/recurrence", {
+					ruleId: "r-res",
+					firstTaskId: "r-res-1",
+					title: "Restorable Rule",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-05-11",
+					every: 1,
+					unit: "week",
+					projectId: "p-res",
+				})
+			).status,
+		).toBe(201);
+		expect(
+			(
+				await authed("POST", "/recurrence", {
+					ruleId: "r-res-prop",
+					firstTaskId: "r-res-prop-1",
+					title: "Proposal Rule",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-05-12",
+					every: 1,
+					unit: "day",
+				})
+			).status,
+		).toBe(201);
+
+		// Soft-delete r-res, then soft-delete p-res
+		expect((await authed("DELETE", "/recurrence/r-res", { expectedVersion: 1 })).status).toBe(200);
+		expect(
+			(
+				await authed("DELETE", "/projects/p-res", {
+					expectedVersion: 1,
+					childDisposition: "drop_remaining",
+					recurrenceDisposition: "end_series",
+				})
+			).status,
+		).toBe(200);
+
+		// Stale expectedVersion -> 409 CONFLICT
+		expect(
+			(await authed("POST", "/projects/p-res/restore", { expectedVersion: 1 })).status,
+		).toBe(409);
+		expect(
+			(await authed("POST", "/recurrence/r-res/restore", { expectedVersion: 1 })).status,
+		).toBe(409);
+
+		// Valid POST /projects/:id/restore -> 200
+		const projRestoreRes = await authed("POST", "/projects/p-res/restore", { expectedVersion: 3 });
+		expect(projRestoreRes.status).toBe(200);
+		const restoredProj = projRestoreRes.data["project"] as Record<string, unknown>;
+		expect(restoredProj["status"]).toBe("Active");
+		expect(restoredProj["deletedAt"]).toBeNull();
+		expect(restoredProj["droppedAt"]).toBeNull();
+		expect(restoredProj["completedAt"]).toBeNull();
+		expect(restoredProj["version"]).toBe(4);
+		expect(
+			(projRestoreRes.data["events"] as Array<Record<string, unknown>>).map((e) => e["eventType"]),
+		).toEqual(["ProjectRestored"]);
+
+		// Valid POST /recurrence/:id/restore -> 200 (also tests empty body without JSON payload)
+		const recRestoreRes = await fetch(`${daemon.baseUrl}/recurrence/r-res/restore`, {
+			method: "POST",
+			headers: { Authorization: `Bearer ${auth}` },
+		});
+		expect(recRestoreRes.status).toBe(200);
+		const recRestoreData = (await recRestoreRes.json()) as Record<string, unknown>;
+		const restoredRule = recRestoreData["rule"] as Record<string, unknown>;
+		expect(restoredRule["active"]).toBe(true);
+		expect(restoredRule["deletedAt"]).toBeNull();
+		expect(restoredRule["projectId"]).toBe("p-res");
+		expect(restoredRule["version"]).toBe(3);
+		expect(
+			(recRestoreData["events"] as Array<Record<string, unknown>>).map((e) => e["eventType"]),
+		).toEqual(["RecurrenceRuleRestored"]);
+
+		// Idempotent repeat restore -> 200 with empty events
+		const idemProjRes = await authed("POST", "/projects/p-res/restore");
+		expect(idemProjRes.status).toBe(200);
+		expect((idemProjRes.data["events"] as Array<unknown>)).toHaveLength(0);
+
+		const idemRecRes = await authed("POST", "/recurrence/r-res/restore", {});
+		expect(idemRecRes.status).toBe(200);
+		expect((idemRecRes.data["events"] as Array<unknown>)).toHaveLength(0);
+
+		// Confirm proposals for RestoreProject and RestoreRecurrenceRule
+		expect(
+			(
+				await authed("DELETE", "/projects/p-res", {
+					childDisposition: "drop_remaining",
+					recurrenceDisposition: "end_series",
+				})
+			).status,
+		).toBe(200);
+		expect((await authed("DELETE", "/recurrence/r-res-prop")).status).toBe(200);
+
+		const restoreProjProposal = createCommandProposal({
+			id: "prop-restore-proj-1",
+			proposedBy: "ai",
+			summary: "Restore project p-res",
+			command: {
+				target: "project",
+				command: {
+					kind: "RestoreProject",
+					projectId: must(parseProjectId("p-res")),
+				},
+			},
+			clock: clockProvider(),
+		});
+		const propProjRes = await authed("POST", "/proposals/confirm", {
+			proposal: restoreProjProposal,
+			approval: { confirmedByUser: true },
+		});
+		expect(propProjRes.status).toBe(200);
+		expect(
+			((propProjRes.data["changedProjects"] as Array<Record<string, unknown>>)[0]!)["status"],
+		).toBe("Active");
+
+		const restoreRecProposal = createCommandProposal({
+			id: "prop-restore-rec-1",
+			proposedBy: "ai",
+			summary: "Restore recurrence r-res-prop",
+			command: {
+				target: "recurrence",
+				command: {
+					kind: "RestoreRecurrenceRule",
+					ruleId: must(parseRecurrenceRuleId("r-res-prop")),
+				},
+			},
+			clock: clockProvider(),
+		});
+		const propRecRes = await authed("POST", "/proposals/confirm", {
+			proposal: restoreRecProposal,
+			approval: { confirmedByUser: true },
+		});
+		expect(propRecRes.status).toBe(200);
+		expect(
+			((propRecRes.data["changedRecurrenceRules"] as Array<Record<string, unknown>>)[0]!)["active"],
+		).toBe(true);
+	});
 });

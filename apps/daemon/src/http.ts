@@ -22,6 +22,8 @@ import {
 	parseExtendTimeboxBody,
 	parseListEventsQuery,
 	parseResolveConflictBody,
+	parseRestoreProjectBody,
+	parseRestoreRecurrenceBody,
 	parseRestoreTaskBody,
 	parseReviewSomedayBody,
 	parseSnoozeAlertBody,
@@ -803,6 +805,28 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 			};
 		}
 
+		if (segments.length === 3 && segments[0] === "projects" && segments[2] === "restore") {
+			if (method !== "POST") {
+				return {
+					statusCode: 405,
+					body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use POST /projects/:id/restore." } },
+					headers: { Allow: "POST" },
+				};
+			}
+			const projectId = segments[1]!;
+			const body = await readJsonBody(req, maxBodyBytes, true);
+			const outcome = unwrapDomainResult(
+				app.restoreProject(parseRestoreProjectBody(projectId, body.object)),
+			);
+			return {
+				statusCode: 200,
+				body: {
+					project: outcome.project,
+					events: outcome.bundle.events,
+				},
+			};
+		}
+
 		if (segments.length === 1 && segments[0] === "areas") {
 			if (method !== "POST") {
 				return { statusCode: 405, body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use POST /areas." } }, headers: { Allow: "POST" } };
@@ -892,6 +916,30 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 				statusCode: 405,
 				body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use PATCH or DELETE /recurrence/:id." } },
 				headers: { Allow: "PATCH, DELETE" },
+			};
+		}
+
+		if (segments.length === 3 && segments[0] === "recurrence" && segments[2] === "restore") {
+			if (method !== "POST") {
+				return {
+					statusCode: 405,
+					body: {
+						error: { code: "METHOD_NOT_ALLOWED", message: "Use POST /recurrence/:id/restore." },
+					},
+					headers: { Allow: "POST" },
+				};
+			}
+			const ruleId = segments[1]!;
+			const body = await readJsonBody(req, maxBodyBytes, true);
+			const outcome = unwrapDomainResult(
+				app.restoreRecurrenceRule(parseRestoreRecurrenceBody(ruleId, body.object)),
+			);
+			return {
+				statusCode: 200,
+				body: {
+					rule: outcome.rule,
+					events: outcome.bundle.events,
+				},
 			};
 		}
 

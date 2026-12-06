@@ -2793,6 +2793,55 @@ export function applyProjectCommand(
 				settingsChanged: false,
 			});
 		}
+
+		case "RestoreProject": {
+			const idx = snapshot.projects.findIndex((p) => p.id === cmd.projectId);
+			const existing = idx !== -1 ? snapshot.projects[idx] : undefined;
+			if (existing === undefined || existing.conflictOf !== null) {
+				return err({ code: "NOT_FOUND", message: `Project ${cmd.projectId} not found.` });
+			}
+			if (existing.deletedAt === null) {
+				return ok(emptyBundle(snapshot));
+			}
+
+			let effectiveAreaId = existing.areaId;
+			if (effectiveAreaId !== null && !validateAreaExists(snapshot, effectiveAreaId).ok) {
+				effectiveAreaId = null;
+			}
+
+			const restored: Project = {
+				...existing,
+				status: "Active",
+				areaId: effectiveAreaId,
+				completedAt: null,
+				droppedAt: null,
+				deletedAt: null,
+				version: existing.version + 1,
+				updatedAt: clock.nowUtc,
+			};
+			const nextProjects = snapshot.projects.slice();
+			nextProjects[idx] = restored;
+
+			return ok({
+				snapshot: { ...snapshot, projects: nextProjects },
+				events: [
+					{
+						entityType: "project",
+						entityId: restored.id,
+						eventType: "ProjectRestored",
+						payload: {},
+						occurredAt: clock.nowUtc,
+					},
+				],
+				changedTasks: [],
+				changedProjects: [restored],
+				changedAreas: [],
+				changedRecurrenceRules: [],
+				addedDependencies: [],
+				removedDependencies: [],
+				settingsChanged: false,
+			});
+		}
 	}
 }
 
@@ -3338,6 +3387,71 @@ export function applyRecurrenceCommand(
 				changedProjects: [],
 				changedAreas: [],
 				changedRecurrenceRules: [deletedRule],
+				addedDependencies: [],
+				removedDependencies: [],
+				settingsChanged: false,
+			});
+		}
+
+		case "RestoreRecurrenceRule": {
+			const idx = snapshot.recurrenceRules.findIndex((r) => r.id === cmd.ruleId);
+			const existing = idx !== -1 ? snapshot.recurrenceRules[idx] : undefined;
+			if (existing === undefined || existing.conflictOf !== null) {
+				return err({
+					code: "NOT_FOUND",
+					field: "ruleId",
+					message: `RecurrenceRule ${cmd.ruleId} not found.`,
+				});
+			}
+			if (existing.deletedAt === null) {
+				return ok(emptyBundle(snapshot));
+			}
+
+			let effectiveProjectId = existing.projectId;
+			let effectiveProject: Project | null = null;
+			if (effectiveProjectId !== null) {
+				const projCheck = validateProjectForTaskAttachment(snapshot, effectiveProjectId);
+				if (projCheck.ok) {
+					effectiveProject = projCheck.value;
+				} else {
+					effectiveProjectId = null;
+				}
+			}
+
+			// INV-01: areaId is forced null whenever projectId is non-null; otherwise validate existing areaId.
+			let effectiveAreaId: AreaId | null = effectiveProjectId !== null ? null : existing.areaId;
+			if (effectiveAreaId !== null && !validateAreaExists(snapshot, effectiveAreaId).ok) {
+				effectiveAreaId = null;
+			}
+
+			const restored: RecurrenceRule = {
+				...existing,
+				projectId: effectiveProjectId,
+				areaId: effectiveAreaId,
+				alertLevel: effectiveProject?.alertLevel ?? existing.alertLevel,
+				active: true,
+				deletedAt: null,
+				version: existing.version + 1,
+				updatedAt: clock.nowUtc,
+			};
+			const nextRules = snapshot.recurrenceRules.slice();
+			nextRules[idx] = restored;
+
+			return ok({
+				snapshot: { ...snapshot, recurrenceRules: nextRules },
+				events: [
+					{
+						entityType: "recurrence_rule",
+						entityId: restored.id,
+						eventType: "RecurrenceRuleRestored",
+						payload: {},
+						occurredAt: clock.nowUtc,
+					},
+				],
+				changedTasks: [],
+				changedProjects: [],
+				changedAreas: [],
+				changedRecurrenceRules: [restored],
 				addedDependencies: [],
 				removedDependencies: [],
 				settingsChanged: false,

@@ -14,6 +14,8 @@ import type {
 	OverdueTriageItemInput,
 	RecurrenceDeadlineSpecInput,
 	ResolveTaskConflictInput,
+	RestoreProjectInput,
+	RestoreRecurrenceRuleInput,
 	RestoreTaskInput,
 	ReviewSomedayTaskInput,
 	SoftDeleteAreaInput,
@@ -835,6 +837,13 @@ export function parseSoftDeleteProjectInput(
 	};
 }
 
+export function parseRestoreProjectBody(projectId: string, obj: JsonObject): RestoreProjectInput {
+	return {
+		projectId,
+		expectedVersion: expectOptionalNumber(obj, "expectedVersion"),
+	};
+}
+
 export function parseCreateAreaBody(obj: JsonObject): CreateAreaInput {
 	return {
 		id: expectOptionalString(obj, "id"),
@@ -1000,6 +1009,16 @@ export function parseSoftDeleteRecurrenceInput(
 		}
 		return { ruleId, expectedVersion };
 	}
+	return {
+		ruleId,
+		expectedVersion: expectOptionalNumber(obj, "expectedVersion"),
+	};
+}
+
+export function parseRestoreRecurrenceBody(
+	ruleId: string,
+	obj: JsonObject,
+): RestoreRecurrenceRuleInput {
 	return {
 		ruleId,
 		expectedVersion: expectOptionalNumber(obj, "expectedVersion"),
@@ -1421,7 +1440,13 @@ function parseProposalProjectCommand(obj: JsonObject, prefix: string): ProjectCo
 	const kind = expectRequiredEnum(
 		obj,
 		"kind",
-		["CreateProject", "UpdateProject", "TransitionProject", "SoftDeleteProject"] as const,
+		[
+			"CreateProject",
+			"UpdateProject",
+			"TransitionProject",
+			"SoftDeleteProject",
+			"RestoreProject",
+		] as const,
 		prefix,
 	);
 	switch (kind) {
@@ -1513,6 +1538,13 @@ function parseProposalProjectCommand(obj: JsonObject, prefix: string): ProjectCo
 					prefix,
 				),
 			};
+		case "RestoreProject":
+			return {
+				kind: "RestoreProject",
+				projectId: expectDomain(
+					parseProjectId(expectRequiredString(obj, "projectId", prefix), `${prefix}.projectId`),
+				),
+			};
 	}
 }
 
@@ -1584,7 +1616,12 @@ function parseProposalRecurrenceCommand(obj: JsonObject, prefix: string): Recurr
 	const kind = expectRequiredEnum(
 		obj,
 		"kind",
-		["CreateRecurrenceSeries", "UpdateRecurrenceRule", "SoftDeleteRecurrenceRule"] as const,
+		[
+			"CreateRecurrenceSeries",
+			"UpdateRecurrenceRule",
+			"SoftDeleteRecurrenceRule",
+			"RestoreRecurrenceRule",
+		] as const,
 		prefix,
 	);
 	if (kind === "UpdateRecurrenceRule") {
@@ -1618,7 +1655,7 @@ function parseProposalRecurrenceCommand(obj: JsonObject, prefix: string): Recurr
 			active: expectOptionalBoolean(obj, "active", prefix),
 		};
 	}
-	if (kind === "SoftDeleteRecurrenceRule") {
+	if (kind === "SoftDeleteRecurrenceRule" || kind === "RestoreRecurrenceRule") {
 		return {
 			kind,
 			ruleId: expectDomain(

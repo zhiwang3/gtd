@@ -1275,4 +1275,160 @@ try {
 			db.close();
 		}
 	});
+
+	it("persists restoreProject and restoreRecurrenceRule with expectedVersion checks, detachment, and idempotency", () => {
+		const dir = makeTempDir();
+		const db = openDatabase(path.join(dir, "restore-project-rule.db"));
+		try {
+			const app = new GtdAppService({ db, clockProvider: makeFixedClockSeq("2026-05-05T09:00:00Z", UTC) });
+
+			const area = must(app.createArea({ id: "area-app-res", name: "Area" })).area;
+			const projOpen = must(
+				app.createProject({
+					id: "proj-app-open",
+					title: "Open Proj",
+					areaId: area.id,
+					alertLevel: "Nudge",
+				}),
+			).project;
+			const projClosed = must(
+				app.createProject({
+					id: "proj-app-closed",
+					title: "Closed Proj",
+					areaId: area.id,
+				}),
+			).project;
+
+			must(app.captureInboxTask({ id: "t-pc-1", title: "Child", projectId: projClosed.id }));
+			must(
+				app.createRecurrenceSeries({
+					ruleId: "r-app-open",
+					firstTaskId: "r-app-open-1",
+					title: "Open Proj Rule",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-05-06",
+					every: 1,
+					unit: "week",
+					projectId: projOpen.id,
+				}),
+			);
+			must(
+				app.createRecurrenceSeries({
+					ruleId: "r-app-stand",
+					firstTaskId: "r-app-stand-1",
+					title: "Standalone Rule",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-05-06",
+					every: 1,
+					unit: "day",
+					areaId: area.id,
+				}),
+			);
+
+			// Soft-delete projClosed and both rules
+			const delProj = must(
+				app.softDeleteProject({
+					projectId: projClosed.id,
+					expectedVersion: 1,
+					childDisposition: "drop_remaining",
+				}),
+			);
+			expect(delProj.project.deletedAt).not.toBeNull();
+			expect(delProj.project.version).toBe(3); // 1 -> 2 (Dropped) -> 3 (SoftDeleted)
+
+			must(app.softDeleteRecurrenceRule({ ruleId: "r-app-open", expectedVersion: 1 }));
+			must(app.softDeleteRecurrenceRule({ ruleId: "r-app-stand", expectedVersion: 1 }));
+
+			// Delete area and bump projOpen alertLevel while entities are soft-deleted
+			must(app.softDeleteArea({ areaId: area.id }));
+			must(app.updateProject({ projectId: projOpen.id, alertLevel: "Critical" }));
+
+			// Stale expectedVersion -> CONFLICT
+			const staleProj = app.restoreProject({ projectId: projClosed.id, expectedVersion: 1 });
+			expect(staleProj.ok).toBe(false);
+			if (!staleProj.ok) {
+				expect(staleProj.error.code).toBe("CONFLICT");
+			}
+			const staleRule = app.restoreRecurrenceRule({ ruleId: "r-app-open", expectedVersion: 1 });
+			expect(staleRule.ok).toBe(false);
+			if (!staleRule.ok) {
+				expect(staleRule.error.code).toBe("CONFLICT");
+			}
+
+			// Missing entities -> NOT_FOUND
+			const missingProj = app.restoreProject({ projectId: "missing-p" });
+			expect(missingProj.ok).toBe(false);
+			if (!missingProj.ok) expect(missingProj.error.code).toBe("NOT_FOUND");
+			const missingRule = app.restoreRecurrenceRule({ ruleId: "missing-r" });
+			expect(missingRule.ok).toBe(false);
+			if (!missingRule.ok) expect(missingRule.error.code).toBe("NOT_FOUND");
+
+			// Valid restoreProject
+			const restoredProj = must(
+				app.restoreProject({ projectId: projClosed.id, expectedVersion: 3 }),
+			);
+			expect(restoredProj.project.deletedAt).toBeNull();
+			expect(restoredProj.project.status).toBe("Active");
+			expect(restoredProj.project.droppedAt).toBeNull();
+			expect(restoredProj.project.completedAt).toBeNull();
+			expect(restoredProj.project.areaId).toBeNull();
+			expect(restoredProj.project.version).toBe(4);
+			expect(restoredProj.bundle.events.map((e) => e.eventType)).toEqual(["ProjectRestored"]);
+
+			// Idempotent restoreProject
+			const idemProj = must(app.restoreProject({ projectId: projClosed.id }));
+			expect(idemProj.project.version).toBe(4);
+			expect(idemProj.bundle.events).toHaveLength(0);
+
+			// Valid restoreRecurrenceRule (project-bound aligns alertLevel, standalone clears deleted areaId)
+			const restoredOpenRule = must(
+				app.restoreRecurrenceRule({ ruleId: "r-app-open", expectedVersion: 2 }),
+			);
+			expect(restoredOpenRule.rule.deletedAt).toBeNull();
+			expect(restoredOpenRule.rule.active).toBe(true);
+			expect(restoredOpenRule.rule.projectId).toBe(projOpen.id);
+			expect(restoredOpenRule.rule.areaId).toBeNull();
+			expect(restoredOpenRule.rule.alertLevel).toBe("Critical");
+			expect(restoredOpenRule.rule.version).toBe(3);
+			expect(restoredOpenRule.bundle.events.map((e) => e.eventType)).toEqual([
+				"RecurrenceRuleRestored",
+			]);
+
+			const restoredStandRule = must(
+				app.restoreRecurrenceRule({ ruleId: "r-app-stand", expectedVersion: 2 }),
+			);
+			expect(restoredStandRule.rule.deletedAt).toBeNull();
+			expect(restoredStandRule.rule.active).toBe(true);
+			expect(restoredStandRule.rule.areaId).toBeNull();
+			expect(restoredStandRule.rule.version).toBe(3);
+
+			// Idempotent restoreRecurrenceRule
+			const idemRule = must(app.restoreRecurrenceRule({ ruleId: "r-app-stand" }));
+			expect(idemRule.rule.version).toBe(3);
+			expect(idemRule.bundle.events).toHaveLength(0);
+
+			// Reload from SQLite and verify persistence + events + invariants
+			const reloaded = new GtdAppService({ db }).getSnapshot();
+			const reloadedProj = reloaded.projects.find((p) => p.id === projClosed.id)!;
+			expect(reloadedProj.status).toBe("Active");
+			expect(reloadedProj.deletedAt).toBeNull();
+			expect(reloaded.tasks.find((t) => t.id === "t-pc-1")!.lifecycle.status).toBe("Dropped");
+			const reloadedOpenRule = reloaded.recurrenceRules.find((r) => r.id === "r-app-open")!;
+			expect(reloadedOpenRule.active).toBe(true);
+			expect(reloadedOpenRule.deletedAt).toBeNull();
+			expect(reloadedOpenRule.alertLevel).toBe("Critical");
+			const allEvents = listDomainEvents(db);
+			expect(allEvents.some((e) => e.eventType === "ProjectRestored" && e.entityId === projClosed.id)).toBe(
+				true,
+			);
+			expect(
+				allEvents.some((e) => e.eventType === "RecurrenceRuleRestored" && e.entityId === "r-app-open"),
+			).toBe(true);
+			expect(checkDomainInvariants(reloaded).ok).toBe(true);
+		} finally {
+			db.close();
+		}
+	});
 });

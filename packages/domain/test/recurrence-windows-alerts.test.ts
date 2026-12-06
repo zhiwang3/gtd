@@ -2096,3 +2096,295 @@ describe("Project alert properties, inheritance, propagation, and recurrence pro
 		expect(checkDomainInvariants(detachRes.snapshot).ok).toBe(true);
 	});
 });
+
+describe("RestoreProject & RestoreRecurrenceRule domain commands", () => {
+	it("restores soft-deleted project to Active without resurrecting child tasks/rules, handles idempotency, and detaches deleted area", () => {
+		const t0 = createClockContext(must(parseIsoUtc("2026-05-01T09:00:00Z")), UTC);
+		const t1 = createClockContext(must(parseIsoUtc("2026-05-01T10:00:00Z")), UTC);
+		const t2 = createClockContext(must(parseIsoUtc("2026-05-01T11:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+
+		const areaId = must(parseAreaId("area-restore"));
+		const projId = must(parseProjectId("proj-restore"));
+		const taskId = must(parseTaskId("t-restore-child"));
+		const ruleId = must(parseRecurrenceRuleId("r-restore-child"));
+		const ruleTaskId = must(parseTaskId("r-restore-child-1"));
+
+		// Missing project -> NOT_FOUND
+		const missingRes = applyProjectCommand(
+			snap,
+			{ kind: "RestoreProject", projectId: projId },
+			t0,
+		);
+		expect(missingRes.ok).toBe(false);
+		if (!missingRes.ok) {
+			expect(missingRes.error.code).toBe("NOT_FOUND");
+		}
+
+		snap = must(applyAreaCommand(snap, { kind: "CreateArea", id: areaId, name: "Focus" }, t0)).snapshot;
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{ kind: "CreateProject", id: projId, title: "Launch", areaId },
+				t0,
+			),
+		).snapshot;
+		snap = must(
+			applyTaskCommand(snap, { kind: "CaptureTask", id: taskId, title: "Ship", projectId: projId }, t0),
+		).snapshot;
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId,
+					firstTaskId: ruleTaskId,
+					title: "Check metrics",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-05-02")),
+					every: 1,
+					unit: "week",
+					projectId: projId,
+				},
+				t0,
+			),
+		).snapshot;
+
+		// Soft-delete project dropping remaining open tasks and ending child recurrence series
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{
+					kind: "SoftDeleteProject",
+					projectId: projId,
+					childDisposition: "drop_remaining",
+					recurrenceDisposition: "end_series",
+				},
+				t1,
+			),
+		).snapshot;
+		expect(snap.projects.find((p) => p.id === projId)!.deletedAt).toBe(t1.nowUtc);
+		expect(snap.projects.find((p) => p.id === projId)!.status).toBe("Dropped");
+		expect(snap.projects.find((p) => p.id === projId)!.droppedAt).toBe(t1.nowUtc);
+
+		// Soft-delete the area while the project is soft-deleted
+		snap = must(applyAreaCommand(snap, { kind: "SoftDeleteArea", areaId }, t1)).snapshot;
+
+		// Restore project -> Active, cleared completedAt/droppedAt/deletedAt, detached deleted areaId, no child resurrection
+		const restoredRes = must(
+			applyProjectCommand(snap, { kind: "RestoreProject", projectId: projId }, t2),
+		);
+		expect(restoredRes.changedProjects).toHaveLength(1);
+		expect(restoredRes.changedTasks).toHaveLength(0);
+		expect(restoredRes.changedRecurrenceRules).toHaveLength(0);
+		expect(restoredRes.events).toEqual([
+			{
+				entityType: "project",
+				entityId: projId,
+				eventType: "ProjectRestored",
+				payload: {},
+				occurredAt: t2.nowUtc,
+			},
+		]);
+		const restoredProj = restoredRes.changedProjects[0]!;
+		expect(restoredProj.deletedAt).toBeNull();
+		expect(restoredProj.status).toBe("Active");
+		expect(restoredProj.completedAt).toBeNull();
+		expect(restoredProj.droppedAt).toBeNull();
+		expect(restoredProj.areaId).toBeNull();
+		expect(restoredProj.version).toBe(4);
+		expect(restoredProj.updatedAt).toBe(t2.nowUtc);
+		snap = restoredRes.snapshot;
+
+		// Child task stays Dropped and child rule stays active: false
+		expect(snap.tasks.find((t) => t.id === taskId)!.lifecycle.status).toBe("Dropped");
+		expect(snap.tasks.find((t) => t.id === ruleTaskId)!.lifecycle.status).toBe("Dropped");
+		expect(snap.recurrenceRules.find((r) => r.id === ruleId)!.active).toBe(false);
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+
+		// Idempotent restore on already-active project returns empty bundle
+		const idemRes = must(
+			applyProjectCommand(snap, { kind: "RestoreProject", projectId: projId }, t2),
+		);
+		expect(idemRes.changedProjects).toHaveLength(0);
+		expect(idemRes.events).toHaveLength(0);
+		expect(idemRes.snapshot.projects.find((p) => p.id === projId)!.version).toBe(4);
+	});
+
+	it("restores soft-deleted recurrence rules, enforces idempotency, detaches deleted area/closed or deleted project, and aligns alertLevel", () => {
+		const t0 = createClockContext(must(parseIsoUtc("2026-05-01T09:00:00Z")), UTC);
+		const t1 = createClockContext(must(parseIsoUtc("2026-05-01T10:00:00Z")), UTC);
+		const t2 = createClockContext(must(parseIsoUtc("2026-05-01T11:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+
+		const areaAlive = must(parseAreaId("area-alive"));
+		const areaDead = must(parseAreaId("area-dead"));
+		const projOpen = must(parseProjectId("proj-open"));
+		const projClosed = must(parseProjectId("proj-closed"));
+		const projDeleted = must(parseProjectId("proj-deleted"));
+
+		const rMissing = must(parseRecurrenceRuleId("r-missing"));
+		const rAreaAlive = must(parseRecurrenceRuleId("r-area-alive"));
+		const rAreaDead = must(parseRecurrenceRuleId("r-area-dead"));
+		const rProjOpen = must(parseRecurrenceRuleId("r-proj-open"));
+		const rProjClosed = must(parseRecurrenceRuleId("r-proj-closed"));
+		const rProjDeleted = must(parseRecurrenceRuleId("r-proj-deleted"));
+
+		// Missing rule -> NOT_FOUND with field ruleId
+		const missingRes = applyRecurrenceCommand(
+			snap,
+			{ kind: "RestoreRecurrenceRule", ruleId: rMissing },
+			t0,
+		);
+		expect(missingRes.ok).toBe(false);
+		if (!missingRes.ok) {
+			expect(missingRes.error.code).toBe("NOT_FOUND");
+			expect(missingRes.error.field).toBe("ruleId");
+		}
+
+		snap = must(applyAreaCommand(snap, { kind: "CreateArea", id: areaAlive, name: "Alive" }, t0)).snapshot;
+		snap = must(applyAreaCommand(snap, { kind: "CreateArea", id: areaDead, name: "Dead" }, t0)).snapshot;
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{ kind: "CreateProject", id: projOpen, title: "Open", alertLevel: "Nudge" },
+				t0,
+			),
+		).snapshot;
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: projClosed, title: "Closed" }, t0),
+		).snapshot;
+		snap = must(
+			applyProjectCommand(snap, { kind: "CreateProject", id: projDeleted, title: "Deleted" }, t0),
+		).snapshot;
+
+		const mkRule = (ruleId: typeof rAreaAlive, firstTaskId: string, extra: { areaId?: typeof areaAlive; projectId?: typeof projOpen }) => {
+			snap = must(
+				applyRecurrenceCommand(
+					snap,
+					{
+						kind: "CreateRecurrenceSeries",
+						ruleId,
+						firstTaskId: must(parseTaskId(firstTaskId)),
+						title: ruleId,
+						mode: "StrictCalendar",
+						anchorField: "scheduled",
+						anchorDate: must(parsePlainDate("2026-05-05")),
+						every: 1,
+						unit: "week",
+						...extra,
+					},
+					t0,
+				),
+			).snapshot;
+		};
+
+		mkRule(rAreaAlive, "r-aa-1", { areaId: areaAlive });
+		mkRule(rAreaDead, "r-ad-1", { areaId: areaDead });
+		mkRule(rProjOpen, "r-po-1", { projectId: projOpen });
+		mkRule(rProjClosed, "r-pc-1", { projectId: projClosed });
+		mkRule(rProjDeleted, "r-pd-1", { projectId: projDeleted });
+
+		// Soft-delete all 5 rules
+		for (const ruleId of [rAreaAlive, rAreaDead, rProjOpen, rProjClosed, rProjDeleted]) {
+			snap = must(applyRecurrenceCommand(snap, { kind: "SoftDeleteRecurrenceRule", ruleId }, t1)).snapshot;
+		}
+
+		// Mutate environment while rules are deleted:
+		// 1. Delete areaDead
+		snap = must(applyAreaCommand(snap, { kind: "SoftDeleteArea", areaId: areaDead }, t1)).snapshot;
+		// 2. Update projOpen alertLevel to Critical
+		snap = must(
+			applyProjectCommand(snap, { kind: "UpdateProject", projectId: projOpen, alertLevel: "Critical" }, t1),
+		).snapshot;
+		// 3. Complete projClosed (detaching/dropping children)
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{
+					kind: "TransitionProject",
+					projectId: projClosed,
+					targetStatus: "Completed",
+					childDisposition: "drop_remaining",
+				},
+				t1,
+			),
+		).snapshot;
+		// 4. Soft-delete projDeleted (detach children so deleted project retains no non-deleted child task refs)
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{
+					kind: "SoftDeleteProject",
+					projectId: projDeleted,
+					childDisposition: "detach",
+				},
+				t1,
+			),
+		).snapshot;
+
+		// Restore rAreaAlive -> preserves areaAlive
+		const resAlive = must(
+			applyRecurrenceCommand(snap, { kind: "RestoreRecurrenceRule", ruleId: rAreaAlive }, t2),
+		);
+		expect(resAlive.changedRecurrenceRules).toHaveLength(1);
+		expect(resAlive.events).toEqual([
+			{
+				entityType: "recurrence_rule",
+				entityId: rAreaAlive,
+				eventType: "RecurrenceRuleRestored",
+				payload: {},
+				occurredAt: t2.nowUtc,
+			},
+		]);
+		expect(resAlive.changedRecurrenceRules[0]!.deletedAt).toBeNull();
+		expect(resAlive.changedRecurrenceRules[0]!.active).toBe(true);
+		expect(resAlive.changedRecurrenceRules[0]!.areaId).toBe(areaAlive);
+		expect(resAlive.changedRecurrenceRules[0]!.version).toBe(3);
+		snap = resAlive.snapshot;
+
+		// Idempotent second restore on rAreaAlive
+		const idemRes = must(
+			applyRecurrenceCommand(snap, { kind: "RestoreRecurrenceRule", ruleId: rAreaAlive }, t2),
+		);
+		expect(idemRes.changedRecurrenceRules).toHaveLength(0);
+		expect(idemRes.events).toHaveLength(0);
+
+		// Restore rAreaDead -> clears deleted areaId to null
+		const resDeadArea = must(
+			applyRecurrenceCommand(snap, { kind: "RestoreRecurrenceRule", ruleId: rAreaDead }, t2),
+		);
+		expect(resDeadArea.changedRecurrenceRules[0]!.areaId).toBeNull();
+		expect(resDeadArea.changedRecurrenceRules[0]!.active).toBe(true);
+		snap = resDeadArea.snapshot;
+
+		// Restore rProjOpen -> keeps projectId, areaId null (INV-01), aligns alertLevel to Critical
+		const resProjOpen = must(
+			applyRecurrenceCommand(snap, { kind: "RestoreRecurrenceRule", ruleId: rProjOpen }, t2),
+		);
+		expect(resProjOpen.changedRecurrenceRules[0]!.projectId).toBe(projOpen);
+		expect(resProjOpen.changedRecurrenceRules[0]!.areaId).toBeNull();
+		expect(resProjOpen.changedRecurrenceRules[0]!.alertLevel).toBe("Critical");
+		snap = resProjOpen.snapshot;
+
+		// Restore rProjClosed & rProjDeleted -> detaches projectId to null
+		const resProjClosed = must(
+			applyRecurrenceCommand(snap, { kind: "RestoreRecurrenceRule", ruleId: rProjClosed }, t2),
+		);
+		expect(resProjClosed.changedRecurrenceRules[0]!.projectId).toBeNull();
+		expect(resProjClosed.changedRecurrenceRules[0]!.areaId).toBeNull();
+		expect(resProjClosed.changedRecurrenceRules[0]!.active).toBe(true);
+		snap = resProjClosed.snapshot;
+
+		const resProjDeleted = must(
+			applyRecurrenceCommand(snap, { kind: "RestoreRecurrenceRule", ruleId: rProjDeleted }, t2),
+		);
+		expect(resProjDeleted.changedRecurrenceRules[0]!.projectId).toBeNull();
+		expect(resProjDeleted.changedRecurrenceRules[0]!.areaId).toBeNull();
+		expect(resProjDeleted.changedRecurrenceRules[0]!.active).toBe(true);
+		snap = resProjDeleted.snapshot;
+
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+	});
+});

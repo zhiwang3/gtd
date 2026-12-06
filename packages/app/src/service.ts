@@ -87,6 +87,7 @@ import {
 	type StoredDomainEvent,
 } from "@gtd/storage";
 import type { DatabaseSync } from "node:sqlite";
+import type { AppError } from "./errors.js";
 
 export interface GtdAppServiceOptions {
 	readonly db: DatabaseSync;
@@ -281,6 +282,11 @@ export interface SoftDeleteProjectInput {
 	readonly recurrenceDisposition?: ProjectRecurrenceDisposition | undefined;
 }
 
+export interface RestoreProjectInput {
+	readonly projectId: string;
+	readonly expectedVersion?: number | undefined;
+}
+
 export interface CreateAreaInput {
 	readonly id?: string | undefined;
 	readonly name: string;
@@ -342,6 +348,11 @@ export interface UpdateRecurrenceRuleInput {
 }
 
 export interface SoftDeleteRecurrenceRuleInput {
+	readonly ruleId: string;
+	readonly expectedVersion?: number | undefined;
+}
+
+export interface RestoreRecurrenceRuleInput {
 	readonly ruleId: string;
 	readonly expectedVersion?: number | undefined;
 }
@@ -518,6 +529,33 @@ function validateExpectedVersion(
 		});
 	}
 	return ok(expectedVersion);
+}
+
+function checkExpectedEntityVersion(
+	entityType: "project" | "recurrence_rule",
+	entity: { readonly id: string; readonly version: number; readonly conflictOf: string | null } | undefined,
+	expectedVersion: number | undefined,
+): AppError | null {
+	if (
+		expectedVersion === undefined ||
+		entity === undefined ||
+		entity.conflictOf !== null ||
+		entity.version === expectedVersion
+	) {
+		return null;
+	}
+	const label = entityType === "project" ? "Project" : "RecurrenceRule";
+	return {
+		code: "CONFLICT",
+		field: "expectedVersion",
+		message: `${label} ${entity.id} version mismatch: expected ${expectedVersion}, actual ${entity.version}.`,
+		details: {
+			entityType,
+			entityId: entity.id,
+			expectedVersion,
+			actualVersion: entity.version,
+		},
+	};
 }
 
 function parseOptionalNullable<T>(
@@ -2048,6 +2086,45 @@ export class GtdAppService {
 		});
 	}
 
+	restoreProject(input: RestoreProjectInput): Result<ProjectOutcome, AppError> {
+		const projectIdRes = parseProjectId(input.projectId, "projectId");
+		if (!projectIdRes.ok) {
+			return projectIdRes;
+		}
+		const expRes = validateExpectedVersion(input.expectedVersion);
+		if (!expRes.ok) {
+			return expRes;
+		}
+
+		return withImmediateTransaction(this.db, () => {
+			const snapshot = loadDomainSnapshot(this.db);
+			const clock = this.clockProvider();
+			const versionErr = checkExpectedEntityVersion(
+				"project",
+				snapshot.projects.find((p) => p.id === projectIdRes.value),
+				expRes.value,
+			);
+			if (versionErr !== null) {
+				return err(versionErr);
+			}
+
+			const res = applyProjectCommand(
+				snapshot,
+				{
+					kind: "RestoreProject",
+					projectId: projectIdRes.value,
+				},
+				clock,
+			);
+			if (!res.ok) {
+				return res;
+			}
+			persistMutationBundle(this.db, res.value, this.idGenerator);
+			const project = res.value.snapshot.projects.find((p) => p.id === projectIdRes.value)!;
+			return ok({ project, snapshot: res.value.snapshot, bundle: res.value });
+		});
+	}
+
 	createArea(input: CreateAreaInput): Result<AreaOutcome, DomainError> {
 		const idRes =
 			input.id !== undefined ? parseAreaId(input.id, "id") : parseAreaId(this.idGenerator(), "id");
@@ -2389,6 +2466,51 @@ export class GtdAppService {
 				snapshot,
 				{
 					kind: "SoftDeleteRecurrenceRule",
+					ruleId: ruleIdRes.value,
+				},
+				clock,
+			);
+			if (!res.ok) {
+				return res;
+			}
+			persistMutationBundle(this.db, res.value, this.idGenerator);
+			const rule = res.value.snapshot.recurrenceRules.find((r) => r.id === ruleIdRes.value)!;
+			return ok({
+				rule,
+				snapshot: res.value.snapshot,
+				bundle: res.value,
+			});
+		});
+	}
+
+	restoreRecurrenceRule(
+		input: RestoreRecurrenceRuleInput,
+	): Result<RecurrenceRuleOutcome, AppError> {
+		const ruleIdRes = parseRecurrenceRuleId(input.ruleId, "ruleId");
+		if (!ruleIdRes.ok) {
+			return ruleIdRes;
+		}
+		const expRes = validateExpectedVersion(input.expectedVersion);
+		if (!expRes.ok) {
+			return expRes;
+		}
+
+		return withImmediateTransaction(this.db, () => {
+			const snapshot = loadDomainSnapshot(this.db);
+			const clock = this.clockProvider();
+			const versionErr = checkExpectedEntityVersion(
+				"recurrence_rule",
+				snapshot.recurrenceRules.find((r) => r.id === ruleIdRes.value),
+				expRes.value,
+			);
+			if (versionErr !== null) {
+				return err(versionErr);
+			}
+
+			const res = applyRecurrenceCommand(
+				snapshot,
+				{
+					kind: "RestoreRecurrenceRule",
 					ruleId: ruleIdRes.value,
 				},
 				clock,

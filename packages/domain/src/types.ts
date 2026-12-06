@@ -773,6 +773,10 @@ export type ProjectCommand =
 			readonly projectId: ProjectId;
 			readonly childDisposition?: ProjectChildDisposition | undefined;
 			readonly recurrenceDisposition?: ProjectRecurrenceDisposition | undefined;
+	  }
+	| {
+			readonly kind: "RestoreProject";
+			readonly projectId: ProjectId;
 	  };
 
 export type AreaCommand =
@@ -852,6 +856,10 @@ export type RecurrenceCommand =
 	  }
 	| {
 			readonly kind: "SoftDeleteRecurrenceRule";
+			readonly ruleId: RecurrenceRuleId;
+	  }
+	| {
+			readonly kind: "RestoreRecurrenceRule";
 			readonly ruleId: RecurrenceRuleId;
 	  };
 
