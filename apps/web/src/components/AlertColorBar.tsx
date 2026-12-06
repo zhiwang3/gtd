@@ -1,5 +1,6 @@
 import type { AlertLevel, Project, Task } from "@gtd/domain";
 import { useT } from "../i18n.js";
+import { UiBadge } from "./UiBadge.js";
 
 export function taskHasDate(task: Task): boolean {
 	return (
@@ -30,11 +31,13 @@ export function AlertColorBar({ alertLevel, hasDate, className }: AlertColorBarP
 	const fullClass = className ? `alert-color-bar ${variantClass} ${className}` : `alert-color-bar ${variantClass}`;
 
 	return (
-		<span
+		<UiBadge
+			category="alertBar"
+			i18nKey={isPopup ? "alerts.popupAlertLabel" : "alerts.viewAlertLabel"}
 			className={fullClass}
 			title={label}
-			aria-label={label}
-			data-testid={isPopup ? "alert-color-bar-popup" : "alert-color-bar-view"}
+			ariaLabel={label}
+			testId={isPopup ? "alert-color-bar-popup" : "alert-color-bar-view"}
 		/>
 	);
 }

@@ -32,6 +32,8 @@ import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
+import { UiBadge } from "./UiBadge.js";
+import { UiHint } from "./UiHint.js";
 
 export interface TodayViewProps {
 	readonly today: TodayWindow;
@@ -381,14 +383,24 @@ export function TodayView({
 		const area = effectiveAreaId !== null ? areaById.get(effectiveAreaId as Area["id"]) : undefined;
 		return (
 			<>
-				{proj !== undefined ? <span className="badge badge-neutral">{proj.title}</span> : null}
+				{proj !== undefined ? (
+					<UiBadge category="project" className="badge badge-neutral">
+						{proj.title}
+					</UiBadge>
+				) : null}
 				{effectiveAreaId !== null ? (
-					<span className="badge badge-neutral">
+					<UiBadge category="area" className="badge badge-neutral">
 						{getAreaLabel(effectiveAreaId, lang, area?.name)}
-					</span>
+					</UiBadge>
 				) : null}
 				{task.recurrenceRuleId !== null ? (
-					<span className="badge badge-info">{t.today.recurringBadge}</span>
+					<UiBadge
+						category="recurring"
+						i18nKey="today.recurringBadge"
+						className="badge badge-info"
+					>
+						{t.today.recurringBadge}
+					</UiBadge>
 				) : null}
 			</>
 		);
@@ -424,10 +436,20 @@ export function TodayView({
 					</select>
 				) : null}
 				<div className="btn-row">
-					<button type="submit" className="btn btn-primary btn-sm" disabled={busyTaskId === taskId}>
+					<button
+						type="submit"
+						className="btn btn-primary btn-sm"
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.confirm" : undefined}
+						disabled={busyTaskId === taskId}
+					>
 						{t.common.confirm}
 					</button>
-					<button type="button" className="btn btn-ghost btn-sm" onClick={() => setPrompt(null)}>
+					<button
+						type="button"
+						className="btn btn-ghost btn-sm"
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
+						onClick={() => setPrompt(null)}
+					>
 						{t.common.cancel}
 					</button>
 				</div>
@@ -488,7 +510,14 @@ export function TodayView({
 				) : null}
 				{overduePrompt.kind === "drop" && overduePrompt.task.recurrenceRuleId !== null ? (
 					<>
-						<span className="muted-text">{t.today.overdueDropConfirmPrompt}</span>
+						<UiHint
+							id="today.overdueDropPrompt"
+							i18nKey="today.overdueDropConfirmPrompt"
+							as="span"
+							className="muted-text"
+						>
+							{t.today.overdueDropConfirmPrompt}
+						</UiHint>
 						<select
 							aria-label={t.today.seriesActionAria}
 							value={itemSeriesAction}
@@ -505,6 +534,7 @@ export function TodayView({
 						className="btn btn-primary btn-sm"
 						disabled={busy}
 						data-testid={`overdue-inline-confirm-${taskId}`}
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.confirm" : undefined}
 					>
 						{t.common.confirm}
 					</button>
@@ -512,6 +542,7 @@ export function TodayView({
 						type="button"
 						className="btn btn-ghost btn-sm"
 						disabled={busy}
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
 						onClick={() => setOverduePrompt(null)}
 					>
 						{t.common.cancel}
@@ -552,14 +583,18 @@ export function TodayView({
 			<div className="panel">
 				<div className="panel-header">
 					<div>
-						<h2>{t.today.title}</h2>
-						<p className="muted-text">
+						<h2 data-i18n-key={import.meta.env.DEV ? "today.title" : undefined}>
+							{t.today.title}
+						</h2>
+						<UiHint id="today.localDate" as="p" className="muted-text">
 							{t.today.localDateLine(formatLocalDate(today.localDate, lang))}
-						</p>
+						</UiHint>
 					</div>
 					<div className="wip-meter" data-testid="wip-meter">
 						<div className="wip-meter-labels">
-							<span>{t.today.softWip}</span>
+							<span data-i18n-key={import.meta.env.DEV ? "today.softWip" : undefined}>
+								{t.today.softWip}
+							</span>
 							<span className="mono">
 								{today.wipCount} / {today.wipCap}
 							</span>
@@ -584,6 +619,7 @@ export function TodayView({
 						<button
 							type="button"
 							className={`chip ${areaFilter === "__all__" ? "chip-active" : ""}`}
+							data-i18n-key={import.meta.env.DEV ? "today.allAreas" : undefined}
 							onClick={() => setAreaFilter("__all__")}
 						>
 							{t.today.allAreas}
@@ -657,20 +693,34 @@ export function TodayView({
 											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 											<span className="task-title">{task.title}</span>
 											{isWaiting ? (
-												<span className="badge badge-warn">{t.taskStatus.Waiting}</span>
+												<UiBadge category="status" i18nKey="taskStatus.Waiting" className="badge badge-warn">
+													{t.taskStatus.Waiting}
+												</UiBadge>
 											) : availability !== null && availability !== "Ready" ? (
-												<span className={`badge badge-avail-${availability.toLowerCase()}`}>
+												<UiBadge
+													category="status"
+													i18nKey={`availability.${availability}`}
+													className={`badge badge-avail-${availability.toLowerCase()}`}
+												>
 													{t.availability[availability]}
-												</span>
+												</UiBadge>
 											) : (
-												<span className="badge badge-neutral">
+												<UiBadge
+													category="status"
+													i18nKey={`taskStatus.${task.lifecycle.status}`}
+													className="badge badge-neutral"
+												>
 													{t.taskStatus[task.lifecycle.status]}
-												</span>
+												</UiBadge>
 											)}
 											{isAdvanceCommitment && task.committedForDate !== null ? (
-												<span className="badge badge-advance" data-testid={`advance-badge-${task.id}`}>
+												<UiBadge
+													category="advance"
+													className="badge badge-advance"
+													testId={`advance-badge-${task.id}`}
+												>
 													{t.today.advanceCommitment(formatLocalDate(task.committedForDate, lang))}
-												</span>
+												</UiBadge>
 											) : null}
 											{renderTodayTaskMeta(task, item.effectiveAreaId)}
 										</div>
@@ -699,6 +749,7 @@ export function TodayView({
 												type="button"
 												className="btn btn-ghost btn-sm"
 												data-testid={`today-activate-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
 												disabled={busy}
 												onClick={() =>
 													void runTaskAction(task.id, () =>
@@ -716,6 +767,7 @@ export function TodayView({
 											type="button"
 											className="btn btn-ghost btn-sm"
 											data-testid={`today-toggle-${task.id}`}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.removeFromToday" : undefined}
 											disabled={busy}
 											onClick={() =>
 												void runTaskAction(task.id, () =>
@@ -728,6 +780,7 @@ export function TodayView({
 										<button
 											type="button"
 											className="btn btn-primary btn-sm"
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
 											disabled={busy}
 											onClick={() =>
 												void runTaskAction(task.id, () =>
@@ -744,6 +797,7 @@ export function TodayView({
 											<button
 												type="button"
 												className="btn btn-ghost btn-sm"
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.wait" : undefined}
 												disabled={busy}
 												onClick={() => {
 													setWaitFollowUp("");
@@ -756,6 +810,7 @@ export function TodayView({
 										<button
 											type="button"
 											className="btn btn-ghost btn-sm text-danger"
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
 											disabled={busy}
 											onClick={() => triggerAbandonTask(task)}
 										>
@@ -809,13 +864,23 @@ export function TodayView({
 										<div className="task-title-line">
 											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 											<span className="task-title">{task.title}</span>
-											<span
+											<UiBadge
+												category="dueKind"
+												i18nKey={`today.dueKinds.${dueKind}`}
 												className={`badge ${dueKindBadgeClass(dueKind)}`}
-												data-testid={`due-kind-badge-${task.id}`}
+												testId={`due-kind-badge-${task.id}`}
 											>
 												{t.today.dueKinds[dueKind]}
-											</span>
-											{isPastDue ? <span className="badge badge-warn">{t.today.pastScheduled}</span> : null}
+											</UiBadge>
+											{isPastDue ? (
+												<UiBadge
+													category="overdueKind"
+													i18nKey="today.pastScheduled"
+													className="badge badge-warn"
+												>
+													{t.today.pastScheduled}
+												</UiBadge>
+											) : null}
 											{renderTodayTaskMeta(task, item.effectiveAreaId)}
 										</div>
 										<div className="task-meta-line">
@@ -843,6 +908,7 @@ export function TodayView({
 												type="button"
 												className="btn btn-ghost btn-sm"
 												data-testid={`due-activate-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
 												disabled={busy}
 												onClick={() =>
 													void runTaskAction(task.id, () =>
@@ -860,6 +926,7 @@ export function TodayView({
 											type="button"
 											className="btn btn-primary btn-sm"
 											data-testid={`today-toggle-${task.id}`}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
 											disabled={busy}
 											onClick={() =>
 												void runTaskAction(task.id, () =>
@@ -887,7 +954,14 @@ export function TodayView({
 				<div className="panel-header">
 					<div>
 						<h3>{t.today.overdueHeading(overdueItems.length)}</h3>
-						<p className="muted-text">{t.today.overdueSubtitle}</p>
+						<UiHint
+							id="today.overdueSubtitle"
+							i18nKey="today.overdueSubtitle"
+							as="p"
+							className="muted-text"
+						>
+							{t.today.overdueSubtitle}
+						</UiHint>
 					</div>
 				</div>
 
@@ -906,6 +980,7 @@ export function TodayView({
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm"
+										data-i18n-key={import.meta.env.DEV ? "sharedActions.clear" : undefined}
 										onClick={() => setSelectedOverdue(new Set())}
 									>
 										{t.common.clear}
@@ -916,6 +991,7 @@ export function TodayView({
 							<button
 								type="submit"
 								className="btn btn-primary btn-sm"
+								data-i18n-key={import.meta.env.DEV ? "today.applyOverdue" : undefined}
 								disabled={overdueSubmitting || selectedOverdue.size === 0}
 							>
 								{overdueSubmitting ? t.today.applying : t.today.applyOverdue}
@@ -1063,15 +1139,17 @@ export function TodayView({
 											<div className="task-title-line">
 												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 												<span className="task-title">{task.title}</span>
-												<span
+												<UiBadge
+													category="overdueKind"
+													i18nKey={`today.overdueKinds.${overdueKind}`}
 													className={`badge ${overdueKindBadgeClass(overdueKind)}`}
-													data-testid={`overdue-kind-badge-${task.id}`}
+													testId={`overdue-kind-badge-${task.id}`}
 												>
 													{t.today.overdueKinds[overdueKind]}
-												</span>
-												<span className="badge badge-neutral">
+												</UiBadge>
+												<UiBadge category="overdueKind" className="badge badge-neutral">
 													{t.today.daysOverdue(item.daysOverdue)}
-												</span>
+												</UiBadge>
 												{renderTodayTaskMeta(task, item.effectiveAreaId)}
 											</div>
 											<div className="task-meta-line">
@@ -1105,6 +1183,7 @@ export function TodayView({
 													type="button"
 													className="btn btn-primary btn-sm"
 													data-testid={`overdue-today-${task.id}`}
+													data-i18n-key={import.meta.env.DEV ? "today.overdueAddToToday" : undefined}
 													title={t.today.overdueAddToTodayWaitingHint}
 													disabled={busy}
 													onClick={() =>
@@ -1121,6 +1200,7 @@ export function TodayView({
 													type="button"
 													className="btn btn-ghost btn-sm"
 													data-testid={`overdue-reschedule-fu-${task.id}`}
+													data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleFollowUp" : undefined}
 													disabled={busy}
 													onClick={() => {
 														setOverdueError(null);
@@ -1139,6 +1219,7 @@ export function TodayView({
 													type="button"
 													className="btn btn-primary btn-sm"
 													data-testid={`overdue-today-${task.id}`}
+													data-i18n-key={import.meta.env.DEV ? "today.overdueAddToToday" : undefined}
 													disabled={busy}
 													onClick={() =>
 														void runSingleOverdueAction(task, {
@@ -1153,6 +1234,7 @@ export function TodayView({
 													type="button"
 													className="btn btn-ghost btn-sm"
 													data-testid={`overdue-reschedule-dl-${task.id}`}
+													data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleDeadline" : undefined}
 													disabled={busy}
 													onClick={() => {
 														setOverdueError(null);
@@ -1174,6 +1256,7 @@ export function TodayView({
 													type="button"
 													className="btn btn-primary btn-sm"
 													data-testid={`overdue-today-${task.id}`}
+													data-i18n-key={import.meta.env.DEV ? "today.overdueAddToToday" : undefined}
 													disabled={busy}
 													onClick={() =>
 														void runSingleOverdueAction(task, {
@@ -1188,6 +1271,7 @@ export function TodayView({
 													type="button"
 													className="btn btn-ghost btn-sm"
 													data-testid={`overdue-reschedule-${task.id}`}
+													data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleScheduled" : undefined}
 													disabled={busy}
 													onClick={() => {
 														setOverdueError(null);
@@ -1204,6 +1288,7 @@ export function TodayView({
 											type="button"
 											className="btn btn-ghost btn-sm"
 											data-testid={`overdue-done-${task.id}`}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
 											disabled={busy}
 											onClick={() => void runSingleOverdueAction(task, { kind: "done" })}
 										>
@@ -1215,6 +1300,7 @@ export function TodayView({
 												type="button"
 												className="btn btn-ghost btn-sm"
 												data-testid={`overdue-wait-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.wait" : undefined}
 												disabled={busy}
 												onClick={() => {
 													setOverdueError(null);
@@ -1230,6 +1316,7 @@ export function TodayView({
 											type="button"
 											className="btn btn-ghost btn-sm text-danger"
 											data-testid={`overdue-drop-${task.id}`}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
 											disabled={busy}
 											onClick={() => triggerOverdueAbandon(task)}
 										>

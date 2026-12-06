@@ -92,11 +92,11 @@ flowchart LR
 
 - [x] 依赖：`PR-04` 已合入，与 `PR-05` 互不阻塞。
 - [x] 涉及文件：`apps/web/package.json`、`apps/web/tsconfig.json`、`apps/web/vite.config.ts`、`apps/web/index.html`、`apps/web/src/**`、`apps/web/test/**`、`apps/web/scripts/**`、`package-lock.json`。
-- [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付中英文双语切换（`zh`/`en`，无中英混杂日期）、“新建”三态创建中心（`任务`、`项目`、`周期任务`，已移除 `QuickCaptureModal` 与 `c`/`Ctrl+K` 快捷键）、三层提醒体系（无日期不提醒、有日期自动为标题右侧视图提醒彩色 Bar、可按圆点开关开启弹窗提醒彩色 Bar 且支持项目属性继承锁）、Review 项目首击展开子任务/二击进入编辑、`RestoreProject` 与 `RestoreRecurrenceRule` 领域/应用/守护进程接口及回收站一键恢复、真实多场景演示数据重置脚本 `seed-demo-data.mjs`，以及状态机合法流转与条件日期显隐约束。
-- [x] 可见结果：浏览器打开本地地址即可通过中/英文流体验无快捷键干扰的“新建”多态创建、标题彩色提醒 Bar 与弹窗圆点开关、Review 项目首击展开子任务/二击编辑、浏览回收站任务/项目/循环一键恢复，以及含超 7 天老化任务与项目的真实试用数据集。
-- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（47 个模块 132 ms 构建）与 `vitest run`（13 个测试文件共 109 项测试全绿，3.37 s；其中 `apps/web/test/ui.test.tsx` 25/25、`apps/web/test/proxy.test.ts` 2/2、`packages/storage/test/storage.test.ts` 7/7），覆盖 `RestoreProject`/`RestoreRecurrenceRule` 全栈路径、移除 `QuickCaptureModal`、三层提醒彩色条与弹窗圆点、Review 两击展开与回收站全类型恢复。
-- [x] Live：运行 `node apps/web/scripts/live-web-e2e.mjs` 同时启动真实 `apps/daemon` 与 `apps/web`，驱动真实无头 Chrome 走通全流程并输出 `status: "PASS"`、`consoleErrors: 0`、`pageErrors: 0`（含独立临时库 `seed-demo-data.mjs` 冒烟与 `daemon.lock` 防重保护），且通过 `live-bfs.mjs` 验证 775 状态穷举 `queueRemaining: 0`、`invariantViolations: 0`。
-- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中测 7 轮基线（p50 `80.04 ms`、p95 `100.1 ms`）与 1,000 条任务交互渲染：Today 窗 p50 `100 ms`、p95 `120.26 ms`，切换 Review 窗 p50 `120.04 ms`、p95 `120.27 ms`，均低于 `200 ms` 失败阈值（0 错误）。
+- [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付中英文双语切换（静态文案与共享动作词抽离至 `locales/zh.json` 与 `en.json`）、语义化 `UiHint`/`UiBadge` 封装与 `ui-config.json` 显隐控制、仅本地开发态生效的 UI 文案与显隐校准浮层（`import.meta.env.DEV` 懒加载并由 Vite `configureServer` 写回源码，生产构建零包含）、“新建”三态创建中心、三层提醒彩色条与弹窗圆点开关、Review 两击项目展开、回收站全类型恢复及真实演示数据脚本。
+- [x] 可见结果：浏览器开发态打开本地地址可通过右下角 UI 校准浮层直接点选改名、隐藏单条注释或同类徽章并持久化写回 JSON 源码（刷新生效）；生产构建不含该编辑浮层且全流程与后端持久化一致。
+- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（55 个模块 144 ms 构建，生产产物 `PROD_BUNDLE_HITS=0`）与 `vitest run`（13 个测试文件共 113 项测试全绿，3.86 s；其中 `apps/web/test/ui.test.tsx` 28/28、`apps/web/test/proxy.test.ts` 3/3），覆盖 `zh.json`/`en.json` 键对齐、`UiHint`/`UiBadge` 显隐、Vite dev 写回中间件校验及 `DevUiCalibrator` 点选交互。
+- [x] Live：运行 `node apps/web/scripts/live-web-e2e.mjs` 同时启动真实 `apps/daemon` 与 Vite dev 服务，驱动真实无头 Chrome 走通全流程并输出 `status: "PASS"`、`consoleErrors: 0`、`pageErrors: 0`（实测校准浮层改名、隐藏单条注释与隐藏同类徽章后刷新持久化并自动还原源码）。
+- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中测 7 轮基线（p50 `80.08 ms`、p95 `120.22 ms`）与 1,000 条任务交互渲染：Today 窗 p50 `99.84 ms`、p95 `114.49 ms`，切换 Review 窗 p50 `120.07 ms`、p95 `121.55 ms`，均低于 `200 ms` 失败阈值（0 错误）。
 - [ ] 人工审阅门控：前端键盘快捷键映射、视觉信息密度、冲突合并与逾期分诊流交互体验须经操作者实操审阅后方可合入。
 
 ---

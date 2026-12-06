@@ -18,6 +18,8 @@ import { AlertColorBar } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
+import { UiBadge } from "./UiBadge.js";
+import { UiHint } from "./UiHint.js";
 
 export interface RecurrenceEditorProps {
 	readonly rule: RecurrenceRule | null;
@@ -193,10 +195,20 @@ export function RecurrenceEditor({
 				<div className="modal-header">
 					<div>
 						<div className="task-title-line">
-							<h2 id="recurrence-editor-heading">{t.recurrenceEditor.heading}</h2>
-							<span className="badge badge-neutral" data-testid="recurrence-editor-entity-badge">
+							<h2
+								id="recurrence-editor-heading"
+								data-i18n-key={import.meta.env.DEV ? "recurrenceEditor.heading" : undefined}
+							>
+								{t.recurrenceEditor.heading}
+							</h2>
+							<UiBadge
+								category="entityType"
+								i18nKey="recurrenceEditor.entityBadge"
+								className="badge badge-neutral"
+								testId="recurrence-editor-entity-badge"
+							>
 								{t.recurrenceEditor.entityBadge}
-							</span>
+							</UiBadge>
 						</div>
 						<div className="task-meta-line mono">
 							<span>
@@ -212,6 +224,7 @@ export function RecurrenceEditor({
 						type="button"
 						className="btn btn-ghost btn-sm"
 						aria-label={t.recurrenceEditor.closeAria}
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
 						onClick={onClose}
 					>
 						{t.common.close}
@@ -221,23 +234,34 @@ export function RecurrenceEditor({
 				<div className="task-summary-box">
 					<div className="task-title-line">
 						<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
-						<span className={`badge ${rule.active ? "badge-avail-ready" : "badge-neutral"}`}>
+						<UiBadge
+							category="status"
+							className={`badge ${rule.active ? "badge-avail-ready" : "badge-neutral"}`}
+						>
 							{t.recurrenceEditor.statusLabel}:{" "}
 							{rule.active ? t.recurrenceStatus.active : t.recurrenceStatus.inactive}
-						</span>
-						<span className="badge badge-neutral mono">
+						</UiBadge>
+						<UiBadge category="recurring" className="badge badge-neutral mono">
 							{t.projects.occurrenceCount(rule.lastOccurrenceIndex)}
-						</span>
+						</UiBadge>
 						{selectedProject !== null ? (
-							<span className="badge badge-neutral">{selectedProject.title}</span>
+							<UiBadge category="project" className="badge badge-neutral">
+								{selectedProject.title}
+							</UiBadge>
 						) : null}
 					</div>
 				</div>
 
 				{isBoundClosedProject ? (
-					<div className="readonly-banner" role="status" data-testid="recurrence-editor-closed-project-hint">
+					<UiHint
+						id="recurrenceEditor.closedProjectHint"
+						i18nKey="recurrenceEditor.closedProjectHint"
+						as="div"
+						className="readonly-banner"
+						testId="recurrence-editor-closed-project-hint"
+					>
 						{t.recurrenceEditor.closedProjectHint}
-					</div>
+					</UiHint>
 				) : null}
 
 				{error !== null ? (
@@ -257,7 +281,11 @@ export function RecurrenceEditor({
 					data-testid="recurrence-editor-form"
 				>
 					<div className="span-2">
-						<label htmlFor="re-title" className="field-label">
+						<label
+							htmlFor="re-title"
+							className="field-label"
+							data-i18n-key={import.meta.env.DEV ? "recurrenceEditor.titleLabel" : undefined}
+						>
 							{t.recurrenceEditor.titleLabel}
 						</label>
 						<input
@@ -270,7 +298,11 @@ export function RecurrenceEditor({
 					</div>
 
 					<div className="span-2">
-						<label htmlFor="re-notes" className="field-label">
+						<label
+							htmlFor="re-notes"
+							className="field-label"
+							data-i18n-key={import.meta.env.DEV ? "recurrenceEditor.notesLabel" : undefined}
+						>
 							{t.recurrenceEditor.notesLabel}
 						</label>
 						<textarea
@@ -283,7 +315,11 @@ export function RecurrenceEditor({
 					</div>
 
 					<div className="span-2">
-						<label htmlFor="re-project" className="field-label">
+						<label
+							htmlFor="re-project"
+							className="field-label"
+							data-i18n-key={import.meta.env.DEV ? "recurrenceEditor.projectLabel" : undefined}
+						>
 							{t.recurrenceEditor.projectLabel}
 						</label>
 						<select
@@ -309,13 +345,16 @@ export function RecurrenceEditor({
 					</div>
 
 					<div className="span-2">
-						<span className="field-label">
+						<span
+							className="field-label"
+							data-i18n-key={import.meta.env.DEV ? "recurrenceEditor.areaLabel" : undefined}
+						>
 							{t.recurrenceEditor.areaLabel}
 							{selectedProject !== null ? (
-								<span className="muted-text">
+								<UiHint id="recurrenceEditor.areaDerived" as="span" className="muted-text">
 									{" "}
 									({t.taskEditor.derivedFromProject(selectedProject.title)})
-								</span>
+								</UiHint>
 							) : null}
 						</span>
 						<AreaRadioGroup
@@ -430,6 +469,7 @@ export function RecurrenceEditor({
 							className="btn btn-primary"
 							disabled={isDeleted || busy}
 							data-testid="recurrence-editor-save"
+							data-i18n-key={import.meta.env.DEV ? "sharedActions.save" : undefined}
 						>
 							{busy ? t.recurrenceEditor.saving : t.recurrenceEditor.saveChanges}
 						</button>
@@ -444,6 +484,7 @@ export function RecurrenceEditor({
 								className="btn btn-ghost btn-sm text-danger"
 								disabled={busy}
 								data-testid="recurrence-editor-delete"
+								data-i18n-key={import.meta.env.DEV ? "sharedActions.delete" : undefined}
 								onClick={() => setConfirmDelete(true)}
 							>
 								{t.recurrenceEditor.deleteRule}
@@ -458,6 +499,7 @@ export function RecurrenceEditor({
 									className="btn btn-ghost btn-sm text-danger"
 									disabled={busy}
 									data-testid="recurrence-editor-confirm-delete"
+									data-i18n-key={import.meta.env.DEV ? "sharedActions.confirmDelete" : undefined}
 									onClick={() => void handleDelete()}
 								>
 									{t.recurrenceEditor.confirmDelete}
@@ -466,6 +508,7 @@ export function RecurrenceEditor({
 									type="button"
 									className="btn btn-ghost btn-sm"
 									disabled={busy}
+									data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
 									onClick={() => setConfirmDelete(false)}
 								>
 									{t.common.cancel}

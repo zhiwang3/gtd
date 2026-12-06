@@ -3,7 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createDaemonProxyMiddleware } from "../vite.config.js";
+import { createDaemonProxyMiddleware, createDevUiCalibratorMiddleware } from "../vite.config.js";
 
 function startServer(handler: http.RequestListener): Promise<{
 	readonly server: http.Server;
@@ -192,6 +192,144 @@ describe("gtdDaemonProxyPlugin middleware", () => {
 			host: `127.0.0.1:${mockDaemon.port}`,
 			auth: "Bearer token-v2",
 			origin: `http://127.0.0.1:${mockDaemon.port}`,
+		});
+	});
+});
+
+describe("devUiCalibratorPlugin middleware", () => {
+	it("writes locale keys, rejects unknown/prototype keys with 400, writes ui-config.json, and rejects GET with 405", async () => {
+		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gtd-calibrator-test-"));
+		cleanups.push(async () => fs.rmSync(tempDir, { recursive: true, force: true }));
+
+		const localesDir = path.join(tempDir, "locales");
+		fs.mkdirSync(localesDir, { recursive: true });
+		const zhPath = path.join(localesDir, "zh.json");
+		const enPath = path.join(localesDir, "en.json");
+		const uiConfigPath = path.join(tempDir, "ui-config.json");
+
+		fs.writeFileSync(
+			zhPath,
+			JSON.stringify(
+				{
+					sharedActions: { save: "保存" },
+					tabs: { today: "今日", inbox: "新建" },
+				},
+				null,
+				"\t",
+			) + "\n",
+			"utf8",
+		);
+		fs.writeFileSync(
+			enPath,
+			JSON.stringify(
+				{
+					sharedActions: { save: "Save" },
+					tabs: { today: "Today", inbox: "Create" },
+				},
+				null,
+				"\t",
+			) + "\n",
+			"utf8",
+		);
+		fs.writeFileSync(
+			uiConfigPath,
+			JSON.stringify({ hiddenHints: [], hiddenBadgeCategories: [] }, null, "\t") + "\n",
+			"utf8",
+		);
+
+		const mw = createDevUiCalibratorMiddleware({ localesDir, uiConfigPath });
+		const srv = await startServer((req, res) => {
+			mw(req, res, () => {
+				res.writeHead(404);
+				res.end("not calibrator");
+			});
+		});
+		cleanups.push(srv.close);
+
+		const baseUrl = `http://127.0.0.1:${srv.port}`;
+
+		// 1. Non-calibrator path passes through to next()
+		const passthroughRes = await fetch(`${baseUrl}/other`);
+		expect(passthroughRes.status).toBe(404);
+
+		// 2. GET on /__dev-ui-calibrator/* returns 405 Method Not Allowed
+		const getLocaleRes = await fetch(`${baseUrl}/__dev-ui-calibrator/locale`);
+		expect(getLocaleRes.status).toBe(405);
+		expect(getLocaleRes.headers.get("allow")).toBe("POST");
+
+		const getConfigRes = await fetch(`${baseUrl}/__dev-ui-calibrator/config`);
+		expect(getConfigRes.status).toBe(405);
+
+		// 3. Valid POST /__dev-ui-calibrator/locale updates disk cleanly
+		const okLocaleRes = await fetch(`${baseUrl}/__dev-ui-calibrator/locale`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ lang: "zh", key: "tabs.today", value: "今日聚焦" }),
+		});
+		expect(okLocaleRes.status).toBe(200);
+		expect(await okLocaleRes.json()).toEqual({
+			ok: true,
+			lang: "zh",
+			key: "tabs.today",
+			value: "今日聚焦",
+		});
+		const zhDiskRaw = fs.readFileSync(zhPath, "utf8");
+		expect(zhDiskRaw.endsWith("\n")).toBe(true);
+		expect(zhDiskRaw).toContain("\t\"today\": \"今日聚焦\"");
+		expect(JSON.parse(zhDiskRaw).tabs.today).toBe("今日聚焦");
+
+		// 4. Unknown keys, non-leaf keys, and prototype pollution keys are rejected with 400
+		for (const badKey of [
+			"tabs.nonexistent",
+			"tabs",
+			"__proto__.polluted",
+			"constructor.prototype",
+			"tabs.prototype",
+			"",
+		]) {
+			const badRes = await fetch(`${baseUrl}/__dev-ui-calibrator/locale`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ lang: "zh", key: badKey, value: "X" }),
+			});
+			expect(badRes.status).toBe(400);
+		}
+		expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+
+		// 5. POST /__dev-ui-calibrator/config deduplicates, sorts, and preserves omitted fields
+		const badConfigRes = await fetch(`${baseUrl}/__dev-ui-calibrator/config`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ hiddenHints: [123] }),
+		});
+		expect(badConfigRes.status).toBe(400);
+
+		const cfgRes1 = await fetch(`${baseUrl}/__dev-ui-calibrator/config`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				hiddenHints: ["today.overdueSubtitle", "inbox.subtitle", "today.overdueSubtitle"],
+				hiddenBadgeCategories: ["area", "aging", "area"],
+			}),
+		});
+		expect(cfgRes1.status).toBe(200);
+		expect(await cfgRes1.json()).toEqual({
+			ok: true,
+			config: {
+				hiddenHints: ["inbox.subtitle", "today.overdueSubtitle"],
+				hiddenBadgeCategories: ["aging", "area"],
+			},
+		});
+
+		const cfgRes2 = await fetch(`${baseUrl}/__dev-ui-calibrator/config`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ hiddenBadgeCategories: ["status"] }),
+		});
+		expect(cfgRes2.status).toBe(200);
+		expect(JSON.parse(fs.readFileSync(uiConfigPath, "utf8"))).toEqual({
+			hiddenHints: ["inbox.subtitle", "today.overdueSubtitle"],
+			hiddenBadgeCategories: ["status"],
 		});
 	});
 });

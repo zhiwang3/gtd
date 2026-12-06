@@ -20,6 +20,8 @@ import {
 import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
+import { UiBadge } from "./UiBadge.js";
+import { UiHint } from "./UiHint.js";
 
 export interface LookaheadViewProps {
 	readonly lookahead: LookaheadWindow;
@@ -53,13 +55,15 @@ export function LookaheadView({
 			<div className="panel">
 				<div className="panel-header">
 					<div>
-						<h2>{t.lookahead.title}</h2>
-						<p className="muted-text">
+						<h2 data-i18n-key={import.meta.env.DEV ? "lookahead.title" : undefined}>
+							{t.lookahead.title}
+						</h2>
+						<UiHint id="lookahead.windowSummary" as="p" className="muted-text">
 							{t.lookahead.windowSummary(
 								formatLocalDate(lookahead.localDate, lang),
 								formatLocalDate(lookahead.horizonEndDate, lang),
 							)}
-						</p>
+						</UiHint>
 					</div>
 				</div>
 			</div>
@@ -106,11 +110,17 @@ export function LookaheadView({
 											/>
 											<span className="task-title">{proj?.title ?? buffer.projectId}</span>
 											{buffer.isOverdue ? (
-												<span className="badge badge-danger">{t.lookahead.overdue}</span>
+												<UiBadge category="buffer" i18nKey="lookahead.overdue" className="badge badge-danger">
+													{t.lookahead.overdue}
+												</UiBadge>
 											) : buffer.isBufferConsumed ? (
-												<span className="badge badge-warn">{t.lookahead.bufferConsumed}</span>
+												<UiBadge category="buffer" i18nKey="lookahead.bufferConsumed" className="badge badge-warn">
+													{t.lookahead.bufferConsumed}
+												</UiBadge>
 											) : (
-												<span className="badge badge-avail-ready">{t.lookahead.healthyBuffer}</span>
+												<UiBadge category="buffer" i18nKey="lookahead.healthyBuffer" className="badge badge-avail-ready">
+													{t.lookahead.healthyBuffer}
+												</UiBadge>
 											)}
 										</div>
 										<div className="task-meta-line">
@@ -172,9 +182,13 @@ export function LookaheadView({
 										/>
 										<span className="task-title">{item.task.title}</span>
 										{item.isActiveNow ? (
-											<span className="badge badge-warn">{t.lookahead.warningActive}</span>
+											<UiBadge category="warning" i18nKey="lookahead.warningActive" className="badge badge-warn">
+												{t.lookahead.warningActive}
+											</UiBadge>
 										) : (
-											<span className="badge badge-neutral">{t.lookahead.upcomingLead}</span>
+											<UiBadge category="warning" i18nKey="lookahead.upcomingLead" className="badge badge-neutral">
+												{t.lookahead.upcomingLead}
+											</UiBadge>
 										)}
 									</div>
 									<div className="task-meta-line">
@@ -225,7 +239,11 @@ export function LookaheadView({
 											hasDate={taskHasDate(item.task)}
 										/>
 										<span className="task-title">{item.task.title}</span>
-										{item.isOverdue ? <span className="badge badge-danger">{t.lookahead.overdue}</span> : null}
+										{item.isOverdue ? (
+											<UiBadge category="overdueKind" i18nKey="lookahead.overdue" className="badge badge-danger">
+												{t.lookahead.overdue}
+											</UiBadge>
+										) : null}
 									</div>
 									<div className="task-meta-line">
 										<span>
@@ -275,8 +293,18 @@ export function LookaheadView({
 											hasDate={taskHasDate(item.task)}
 										/>
 										<span className="task-title">{item.task.title}</span>
-										{item.isPastDue ? <span className="badge badge-warn">{t.today.pastScheduled}</span> : null}
-										<span className="badge badge-neutral">{t.taskStatus[item.task.lifecycle.status]}</span>
+										{item.isPastDue ? (
+											<UiBadge category="overdueKind" i18nKey="today.pastScheduled" className="badge badge-warn">
+												{t.today.pastScheduled}
+											</UiBadge>
+										) : null}
+										<UiBadge
+											category="status"
+											i18nKey={`taskStatus.${item.task.lifecycle.status}`}
+											className="badge badge-neutral"
+										>
+											{t.taskStatus[item.task.lifecycle.status]}
+										</UiBadge>
 									</div>
 									<div className="task-meta-line">
 										<span>
@@ -289,6 +317,7 @@ export function LookaheadView({
 										<button
 											type="button"
 											className="btn btn-ghost btn-sm"
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
 											onClick={() => void onAddToToday(item.task.id, item.task.version)}
 										>
 											{t.todayToggle.addToToday}
@@ -332,7 +361,11 @@ export function LookaheadView({
 											hasDate={taskHasDate(item.task)}
 										/>
 										<span className="task-title">{item.task.title}</span>
-										{item.isDueNow ? <span className="badge badge-warn">{t.lookahead.followUpDue}</span> : null}
+										{item.isDueNow ? (
+											<UiBadge category="dueKind" i18nKey="lookahead.followUpDue" className="badge badge-warn">
+												{t.lookahead.followUpDue}
+											</UiBadge>
+										) : null}
 									</div>
 									<div className="task-meta-line">
 										<span>
@@ -344,6 +377,7 @@ export function LookaheadView({
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm"
+										data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
 										onClick={() =>
 											void onTransitionTask(item.task.id, {
 												targetStatus: "Active",
@@ -356,6 +390,7 @@ export function LookaheadView({
 									<button
 										type="button"
 										className="btn btn-primary btn-sm"
+										data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
 										onClick={() =>
 											void onTransitionTask(item.task.id, {
 												targetStatus: "Done",

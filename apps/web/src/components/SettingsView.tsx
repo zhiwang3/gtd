@@ -9,6 +9,7 @@ import {
 	type SettingsValidationField,
 } from "../validation.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
+import { UiHint } from "./UiHint.js";
 
 export interface SettingsViewProps {
 	readonly settings: UserSettings;
@@ -66,13 +67,18 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 			<div className="panel" data-testid="settings-language-panel">
 				<div className="panel-header">
 					<div>
-						<h3>{t.settings.languageHeading}</h3>
-						<p className="muted-text">{t.settings.languageHint}</p>
+						<h3 data-i18n-key={import.meta.env.DEV ? "settings.languageHeading" : undefined}>
+							{t.settings.languageHeading}
+						</h3>
+						<UiHint id="settings.languageHint" i18nKey="settings.languageHint" as="p" className="muted-text">
+							{t.settings.languageHint}
+						</UiHint>
 					</div>
 					<div className="chip-group" role="group" aria-label={t.settings.languageLabel}>
 						<button
 							type="button"
 							data-testid="lang-btn-zh"
+							data-i18n-key={import.meta.env.DEV ? "settings.zhLabel" : undefined}
 							aria-pressed={lang === "zh"}
 							className={`chip ${lang === "zh" ? "chip-active" : ""}`}
 							onClick={() => setLang("zh")}
@@ -82,6 +88,7 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						<button
 							type="button"
 							data-testid="lang-btn-en"
+							data-i18n-key={import.meta.env.DEV ? "settings.enLabel" : undefined}
 							aria-pressed={lang === "en"}
 							className={`chip ${lang === "en" ? "chip-active" : ""}`}
 							onClick={() => setLang("en")}
@@ -94,11 +101,18 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 
 			{/* Focus & Threshold Settings */}
 			<div className="panel">
-				<h3>{t.settings.thresholdsHeading}</h3>
+				<h3 data-i18n-key={import.meta.env.DEV ? "settings.thresholdsHeading" : undefined}>
+					{t.settings.thresholdsHeading}
+				</h3>
 				<form onSubmit={(e) => void handleSaveSettings(e)} className="stack-md" data-testid="settings-form" noValidate>
 					<div className="detail-grid">
 						<div className="span-2">
-							<span className="field-label">{t.settings.activeFocusArea}</span>
+							<span
+								className="field-label"
+								data-i18n-key={import.meta.env.DEV ? "settings.activeFocusArea" : undefined}
+							>
+								{t.settings.activeFocusArea}
+							</span>
 							<AreaRadioGroup
 								name="settings-active-area"
 								value={draft.activeAreaId ?? ""}
@@ -116,7 +130,11 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						</div>
 
 						<div>
-							<label htmlFor="set-wip-cap" className="field-label">
+							<label
+								htmlFor="set-wip-cap"
+								className="field-label"
+								data-i18n-key={import.meta.env.DEV ? "settings.todayWipCap" : undefined}
+							>
 								{t.settings.todayWipCap}
 							</label>
 							<input
@@ -133,7 +151,11 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						</div>
 
 						<div>
-							<label htmlFor="set-lookahead" className="field-label">
+							<label
+								htmlFor="set-lookahead"
+								className="field-label"
+								data-i18n-key={import.meta.env.DEV ? "settings.lookaheadHorizonDays" : undefined}
+							>
 								{t.settings.lookaheadHorizonDays}
 							</label>
 							<input
@@ -150,7 +172,11 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						</div>
 
 						<div>
-							<label htmlFor="set-ip-aging" className="field-label">
+							<label
+								htmlFor="set-ip-aging"
+								className="field-label"
+								data-i18n-key={import.meta.env.DEV ? "settings.inProgressAgingDays" : undefined}
+							>
 								{t.settings.inProgressAgingDays}
 							</label>
 							<input
@@ -167,7 +193,11 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						</div>
 
 						<div>
-							<label htmlFor="set-wait-aging" className="field-label">
+							<label
+								htmlFor="set-wait-aging"
+								className="field-label"
+								data-i18n-key={import.meta.env.DEV ? "settings.waitingAgingDays" : undefined}
+							>
 								{t.settings.waitingAgingDays}
 							</label>
 							<input
@@ -184,7 +214,11 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						</div>
 
 						<div>
-							<label htmlFor="set-someday-days" className="field-label">
+							<label
+								htmlFor="set-someday-days"
+								className="field-label"
+								data-i18n-key={import.meta.env.DEV ? "settings.somedayReviewDays" : undefined}
+							>
 								{t.settings.somedayReviewDays}
 							</label>
 							<input
@@ -201,7 +235,11 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						</div>
 
 						<div>
-							<label htmlFor="set-default-alert" className="field-label">
+							<label
+								htmlFor="set-default-alert"
+								className="field-label"
+								data-i18n-key={import.meta.env.DEV ? "settings.defaultAlertLevel" : undefined}
+							>
 								{t.settings.defaultAlertLevel}
 							</label>
 							<select
@@ -218,7 +256,11 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						</div>
 
 						<div className="span-2">
-							<label htmlFor="set-tick-ms" className="field-label">
+							<label
+								htmlFor="set-tick-ms"
+								className="field-label"
+								data-i18n-key={import.meta.env.DEV ? "settings.alertTickIntervalMs" : undefined}
+							>
 								{t.settings.alertTickIntervalMs}
 							</label>
 							<input
@@ -246,7 +288,12 @@ export function SettingsView({ settings, onUpdateSettings }: SettingsViewProps) 
 						</div>
 					) : null}
 
-					<button type="submit" className="btn btn-primary" disabled={saving}>
+					<button
+						type="submit"
+						className="btn btn-primary"
+						disabled={saving}
+						data-i18n-key={import.meta.env.DEV ? "settings.saveSettingsBtn" : undefined}
+					>
 						{saving ? t.settings.saving : t.settings.saveSettingsBtn}
 					</button>
 				</form>

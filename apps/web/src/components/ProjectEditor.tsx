@@ -31,6 +31,8 @@ import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 import type { MutationOptions } from "./TaskEditor.js";
+import { UiBadge } from "./UiBadge.js";
+import { UiHint } from "./UiHint.js";
 
 const ALLOWED_PROJECT_TRANSITIONS: Readonly<Record<ProjectStatus, readonly ProjectStatus[]>> = {
 	Active: ["OnHold", "Completed", "Dropped"],
@@ -322,10 +324,20 @@ export function ProjectEditor({
 				<div className="modal-header">
 					<div>
 						<div className="task-title-line">
-							<h2 id="project-editor-heading">{t.projectEditor.heading}</h2>
-							<span className="badge badge-neutral" data-testid="project-editor-entity-badge">
+							<h2
+								id="project-editor-heading"
+								data-i18n-key={import.meta.env.DEV ? "projectEditor.heading" : undefined}
+							>
+								{t.projectEditor.heading}
+							</h2>
+							<UiBadge
+								category="entityType"
+								i18nKey="projectEditor.entityBadge"
+								className="badge badge-neutral"
+								testId="project-editor-entity-badge"
+							>
 								{t.projectEditor.entityBadge}
-							</span>
+							</UiBadge>
 						</div>
 						<div className="task-meta-line mono">
 							<span>
@@ -341,6 +353,7 @@ export function ProjectEditor({
 						type="button"
 						className="btn btn-ghost btn-sm"
 						aria-label={t.projectEditor.closeAria}
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
 						onClick={onClose}
 					>
 						{t.common.close}
@@ -350,11 +363,18 @@ export function ProjectEditor({
 				<div className="task-summary-box">
 					<div className="task-title-line">
 						<AlertColorBar alertLevel={project.alertLevel} hasDate={projectHasDate(project)} />
-						<span className={`badge badge-proj-${project.status.toLowerCase()}`}>
+						<UiBadge
+							category="status"
+							className={`badge badge-proj-${project.status.toLowerCase()}`}
+						>
 							{t.projectEditor.statusLabel}: {t.projectStatus[project.status]}
-						</span>
+						</UiBadge>
 						{projectHasDate(project) ? (
-							<span
+							<UiBadge
+								category="warning"
+								i18nKey={
+									project.alertLevel === "Critical" ? "alerts.popupAlertLabel" : "alerts.viewAlertLabel"
+								}
 								className={`badge ${
 									project.alertLevel === "Critical" ? "badge-alert-critical" : "badge-alert-nudge"
 								}`}
@@ -362,15 +382,21 @@ export function ProjectEditor({
 								{project.alertLevel === "Critical"
 									? t.alerts.popupAlertLabel
 									: t.alerts.viewAlertLabel}
-							</span>
+							</UiBadge>
 						) : null}
 					</div>
 				</div>
 
 				{isFormReadOnly ? (
-					<div className="readonly-banner" role="status" data-testid="project-editor-readonly-notice">
+					<UiHint
+						id="projectEditor.readonlyNotice"
+						i18nKey="projectEditor.readonlyNotice"
+						as="div"
+						className="readonly-banner"
+						testId="project-editor-readonly-notice"
+					>
 						{t.projectEditor.readonlyNotice}
-					</div>
+					</UiHint>
 				) : null}
 
 				{error !== null ? (
@@ -390,7 +416,11 @@ export function ProjectEditor({
 					data-testid="project-editor-form"
 				>
 					<div className="span-2">
-						<label htmlFor="pe-title" className="field-label">
+						<label
+							htmlFor="pe-title"
+							className="field-label"
+							data-i18n-key={import.meta.env.DEV ? "projectEditor.titleLabel" : undefined}
+						>
 							{t.projectEditor.titleLabel}
 						</label>
 						<input
@@ -403,7 +433,11 @@ export function ProjectEditor({
 					</div>
 
 					<div className="span-2">
-						<label htmlFor="pe-notes" className="field-label">
+						<label
+							htmlFor="pe-notes"
+							className="field-label"
+							data-i18n-key={import.meta.env.DEV ? "projectEditor.notesLabel" : undefined}
+						>
 							{t.projectEditor.notesLabel}
 						</label>
 						<textarea
@@ -416,7 +450,11 @@ export function ProjectEditor({
 					</div>
 
 					<div className="span-2">
-						<label htmlFor="pe-status" className="field-label">
+						<label
+							htmlFor="pe-status"
+							className="field-label"
+							data-i18n-key={import.meta.env.DEV ? "projectEditor.statusFieldLabel" : undefined}
+						>
 							{t.projectEditor.statusFieldLabel}
 						</label>
 						<select
@@ -548,6 +586,7 @@ export function ProjectEditor({
 							className="btn btn-primary"
 							disabled={isFormReadOnly || busy}
 							data-testid="project-editor-save"
+							data-i18n-key={import.meta.env.DEV ? "sharedActions.save" : undefined}
 						>
 							{busy ? t.projectEditor.saving : t.projectEditor.saveChanges}
 						</button>
@@ -563,6 +602,7 @@ export function ProjectEditor({
 									className="btn btn-ghost btn-sm text-danger"
 									disabled={busy}
 									data-testid="project-editor-delete"
+									data-i18n-key={import.meta.env.DEV ? "sharedActions.delete" : undefined}
 									onClick={() => {
 										setDelChildDisp("drop_remaining");
 										setDelRecDisp("end_series");
@@ -616,6 +656,7 @@ export function ProjectEditor({
 										className="btn btn-ghost btn-sm text-danger"
 										disabled={busy}
 										data-testid="project-editor-confirm-delete"
+										data-i18n-key={import.meta.env.DEV ? "sharedActions.confirmDelete" : undefined}
 										onClick={() => void handleDeleteProject()}
 									>
 										{t.projectEditor.confirmDelete}
@@ -624,6 +665,7 @@ export function ProjectEditor({
 										type="button"
 										className="btn btn-ghost btn-sm"
 										disabled={busy}
+										data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
 										onClick={() => setConfirmDelete(false)}
 									>
 										{t.common.cancel}

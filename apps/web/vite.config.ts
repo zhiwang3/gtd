@@ -2,8 +2,10 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Connect, type Plugin } from "vite";
+import { trySetLocaleStringByKey } from "./src/locale-path.js";
 
 export interface DaemonPortDiscoveryInfo {
 	readonly pid: number;
@@ -357,6 +359,229 @@ export function createDaemonProxyMiddleware(
 	};
 }
 
+export interface DevUiCalibratorOptions {
+	readonly localesDir?: string | undefined;
+	readonly uiConfigPath?: string | undefined;
+}
+
+const DEFAULT_WEB_SRC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "src");
+
+function sendJsonResponse(
+	res: http.ServerResponse,
+	statusCode: number,
+	payload: unknown,
+	extraHeaders?: Readonly<Record<string, string>>,
+): void {
+	if (res.headersSent) {
+		res.end();
+		return;
+	}
+	res.writeHead(statusCode, {
+		"Content-Type": "application/json; charset=utf-8",
+		"Cache-Control": "no-store",
+		...extraHeaders,
+	});
+	res.end(JSON.stringify(payload));
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+	return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function dedupeAndSort(items: readonly string[]): string[] {
+	return [...new Set(items)].sort();
+}
+
+export function createDevUiCalibratorMiddleware(
+	options?: DevUiCalibratorOptions,
+): Connect.NextHandleFunction {
+	const localesDir = path.resolve(options?.localesDir ?? path.join(DEFAULT_WEB_SRC_DIR, "locales"));
+	const uiConfigPath = path.resolve(
+		options?.uiConfigPath ?? path.join(DEFAULT_WEB_SRC_DIR, "ui-config.json"),
+	);
+
+	return (req, res, next) => {
+		const reqUrl = req.url ?? "/";
+		const pathname = reqUrl.split("?")[0] ?? reqUrl;
+		if (
+			pathname !== "/__dev-ui-calibrator" &&
+			!pathname.startsWith("/__dev-ui-calibrator/")
+		) {
+			next();
+			return;
+		}
+
+		const method = (req.method ?? "GET").toUpperCase();
+		if (method !== "POST") {
+			sendJsonResponse(
+				res,
+				405,
+				{ error: { code: "METHOD_NOT_ALLOWED", message: "Only POST is allowed." } },
+				{ Allow: "POST" },
+			);
+			return;
+		}
+
+		if (
+			pathname !== "/__dev-ui-calibrator/locale" &&
+			pathname !== "/__dev-ui-calibrator/config"
+		) {
+			sendJsonResponse(res, 404, {
+				error: { code: "NOT_FOUND", message: `Unknown calibrator endpoint: ${pathname}` },
+			});
+			return;
+		}
+
+		void (async () => {
+			let bodyBuf: Buffer;
+			try {
+				bodyBuf = await readBufferedRequestBody(req);
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : "Failed to read request body.";
+				sendProxyJsonError(res, 413, "PAYLOAD_TOO_LARGE", msg);
+				return;
+			}
+
+			let body: unknown;
+			try {
+				body = JSON.parse(bodyBuf.toString("utf8"));
+			} catch {
+				sendProxyJsonError(res, 400, "INVALID_JSON", "Request body must be valid JSON.");
+				return;
+			}
+			if (typeof body !== "object" || body === null || Array.isArray(body)) {
+				sendProxyJsonError(res, 400, "INVALID_BODY", "Request body must be a JSON object.");
+				return;
+			}
+			const obj = body as Record<string, unknown>;
+
+			if (pathname === "/__dev-ui-calibrator/locale") {
+				const lang = obj["lang"];
+				const key = obj["key"];
+				const value = obj["value"];
+				if (
+					(lang !== "zh" && lang !== "en") ||
+					typeof key !== "string" ||
+					typeof value !== "string"
+				) {
+					sendProxyJsonError(
+						res,
+						400,
+						"INVALID_LOCALE_PAYLOAD",
+						"Payload must contain lang ('zh' | 'en'), key (string), and value (string).",
+					);
+					return;
+				}
+
+				const targetPath = path.join(localesDir, `${lang}.json`);
+				let parsedLocale: unknown;
+				try {
+					parsedLocale = JSON.parse(fs.readFileSync(targetPath, "utf8"));
+				} catch (err) {
+					const msg = err instanceof Error ? err.message : "Failed to read locale JSON.";
+					sendProxyJsonError(res, 500, "LOCALE_READ_ERROR", msg);
+					return;
+				}
+				if (
+					typeof parsedLocale !== "object" ||
+					parsedLocale === null ||
+					Array.isArray(parsedLocale)
+				) {
+					sendProxyJsonError(res, 500, "LOCALE_INVALID", "Locale JSON root is invalid.");
+					return;
+				}
+
+				const updated = trySetLocaleStringByKey(
+					parsedLocale as Record<string, unknown>,
+					key,
+					value,
+				);
+				if (!updated.ok) {
+					sendProxyJsonError(res, 400, "INVALID_LOCALE_KEY", updated.error);
+					return;
+				}
+
+				fs.writeFileSync(targetPath, `${JSON.stringify(updated.data, null, "\t")}\n`, "utf8");
+				sendJsonResponse(res, 200, { ok: true, lang, key, value });
+				return;
+			}
+
+			// POST /__dev-ui-calibrator/config
+			const hasHiddenHints = Object.prototype.hasOwnProperty.call(obj, "hiddenHints") && obj["hiddenHints"] !== undefined;
+			const hasHiddenBadges =
+				Object.prototype.hasOwnProperty.call(obj, "hiddenBadgeCategories") &&
+				obj["hiddenBadgeCategories"] !== undefined;
+
+			if (hasHiddenHints && !isStringArray(obj["hiddenHints"])) {
+				sendProxyJsonError(
+					res,
+					400,
+					"INVALID_CONFIG_PAYLOAD",
+					"hiddenHints must be an array of strings.",
+				);
+				return;
+			}
+			if (hasHiddenBadges && !isStringArray(obj["hiddenBadgeCategories"])) {
+				sendProxyJsonError(
+					res,
+					400,
+					"INVALID_CONFIG_PAYLOAD",
+					"hiddenBadgeCategories must be an array of strings.",
+				);
+				return;
+			}
+
+			let existingHints: readonly string[] = [];
+			let existingBadges: readonly string[] = [];
+			if (fs.existsSync(uiConfigPath)) {
+				try {
+					const existingRaw = JSON.parse(fs.readFileSync(uiConfigPath, "utf8")) as Record<
+						string,
+						unknown
+					>;
+					if (isStringArray(existingRaw["hiddenHints"])) {
+						existingHints = existingRaw["hiddenHints"];
+					}
+					if (isStringArray(existingRaw["hiddenBadgeCategories"])) {
+						existingBadges = existingRaw["hiddenBadgeCategories"];
+					}
+				} catch {
+					// Fallback to empty defaults if existing file cannot be parsed.
+				}
+			}
+
+			const nextConfig = {
+				hiddenHints: dedupeAndSort(
+					hasHiddenHints ? (obj["hiddenHints"] as readonly string[]) : existingHints,
+				),
+				hiddenBadgeCategories: dedupeAndSort(
+					hasHiddenBadges
+						? (obj["hiddenBadgeCategories"] as readonly string[])
+						: existingBadges,
+				),
+			};
+
+			fs.mkdirSync(path.dirname(uiConfigPath), { recursive: true });
+			fs.writeFileSync(uiConfigPath, `${JSON.stringify(nextConfig, null, "\t")}\n`, "utf8");
+			sendJsonResponse(res, 200, { ok: true, config: nextConfig });
+		})().catch((error: unknown) => {
+			const msg =
+				error instanceof Error ? error.message : "Unexpected dev UI calibrator failure.";
+			sendProxyJsonError(res, 500, "CALIBRATOR_ERROR", msg);
+		});
+	};
+}
+
+export function devUiCalibratorPlugin(options?: DevUiCalibratorOptions): Plugin {
+	const middleware = createDevUiCalibratorMiddleware(options);
+	return {
+		name: "gtd-dev-ui-calibrator",
+		configureServer(server) {
+			server.middlewares.use(middleware);
+		},
+	};
+}
+
 export function gtdDaemonProxyPlugin(options?: GtdDaemonProxyOptions): Plugin {
 	const middleware = createDaemonProxyMiddleware(options);
 	return {
@@ -371,7 +596,7 @@ export function gtdDaemonProxyPlugin(options?: GtdDaemonProxyOptions): Plugin {
 }
 
 export default defineConfig({
-	plugins: [react(), gtdDaemonProxyPlugin()],
+	plugins: [react(), gtdDaemonProxyPlugin(), devUiCalibratorPlugin()],
 	server: {
 		host: "127.0.0.1",
 		port: 5173,

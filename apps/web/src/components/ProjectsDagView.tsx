@@ -23,6 +23,8 @@ import {
 import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
+import { UiBadge } from "./UiBadge.js";
+import { UiHint } from "./UiHint.js";
 
 const EMPTY_UPSTREAMS: readonly Task[] = [];
 
@@ -357,7 +359,9 @@ export function ProjectsDagView({
 			{/* Top Browse Toolbar & 5 Sub-tabs */}
 			<div className="panel">
 				<div className="panel-header">
-					<h2>{t.projects.browseTitle}</h2>
+					<h2 data-i18n-key={import.meta.env.DEV ? "projects.browseTitle" : undefined}>
+						{t.projects.browseTitle}
+					</h2>
 				</div>
 
 				<div className="browse-toolbar">
@@ -472,13 +476,17 @@ export function ProjectsDagView({
 										<div className="task-title-line">
 											<AlertColorBar alertLevel={proj.alertLevel} hasDate={projectHasDate(proj)} />
 											<span className="task-title">{proj.title}</span>
-											<span className={`badge badge-proj-${proj.status.toLowerCase()}`}>
+											<UiBadge
+												category="status"
+												i18nKey={`projectStatus.${proj.status}`}
+												className={`badge badge-proj-${proj.status.toLowerCase()}`}
+											>
 												{t.projectStatus[proj.status]}
-											</span>
+											</UiBadge>
 											{proj.areaId !== null ? (
-												<span className="badge badge-neutral">
+												<UiBadge category="area" className="badge badge-neutral">
 													{getAreaLabel(proj.areaId, lang, area?.name)}
-												</span>
+												</UiBadge>
 											) : null}
 										</div>
 										<div className="task-meta-line">
@@ -524,17 +532,21 @@ export function ProjectsDagView({
 													hasDate={projectHasDate(selectedProject)}
 												/>
 												<span className="task-title">{selectedProject.title}</span>
-												<span className={`badge badge-proj-${selectedProject.status.toLowerCase()}`}>
+												<UiBadge
+													category="status"
+													i18nKey={`projectStatus.${selectedProject.status}`}
+													className={`badge badge-proj-${selectedProject.status.toLowerCase()}`}
+												>
 													{t.projectStatus[selectedProject.status]}
-												</span>
+												</UiBadge>
 												{selectedProject.areaId !== null ? (
-													<span className="badge badge-neutral">
+													<UiBadge category="area" className="badge badge-neutral">
 														{getAreaLabel(
 															selectedProject.areaId,
 															lang,
 															areaById.get(selectedProject.areaId)?.name,
 														)}
-													</span>
+													</UiBadge>
 												) : null}
 											</div>
 											{selectedProject.notes ? (
@@ -547,7 +559,14 @@ export function ProjectsDagView({
 														{formatDeadline(selectedProject.hardDeadline, clock, lang)}
 													</span>
 												) : null}
-												<span className="muted-text">{t.projects.clickToEditProject}</span>
+												<UiHint
+													id="projects.clickToEditProject"
+													i18nKey="projects.clickToEditProject"
+													as="span"
+													className="muted-text"
+												>
+													{t.projects.clickToEditProject}
+												</UiHint>
 											</div>
 										</div>
 									</div>
@@ -571,6 +590,7 @@ export function ProjectsDagView({
 										type="submit"
 										className="btn btn-primary btn-sm"
 										data-testid="project-new-task-submit"
+										data-i18n-key={import.meta.env.DEV ? "projects.newTaskAddBtn" : undefined}
 										disabled={newTaskSubmitting}
 									>
 										{newTaskSubmitting ? t.projects.newTaskAdding : t.projects.newTaskAddBtn}
@@ -618,18 +638,26 @@ export function ProjectsDagView({
 															<div className="task-title-line">
 																<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 																<span className="task-title">{task.title}</span>
-																<span className="badge badge-neutral">
+																<UiBadge
+																	category="status"
+																	i18nKey={`taskStatus.${task.lifecycle.status}`}
+																	className="badge badge-neutral"
+																>
 																	{t.taskStatus[task.lifecycle.status]}
-																</span>
+																</UiBadge>
 																{availability !== null && availability !== "Ready" ? (
-																	<span className={`badge badge-avail-${availability.toLowerCase()}`}>
+																	<UiBadge
+																		category="status"
+																		i18nKey={`availability.${availability}`}
+																		className={`badge badge-avail-${availability.toLowerCase()}`}
+																	>
 																		{t.availability[availability]}
-																	</span>
+																	</UiBadge>
 																) : null}
 																{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
-																	<span className="badge badge-info mono">
+																	<UiBadge category="recurring" className="badge badge-info mono">
 																		{t.projects.occBadge(task.occurrenceIndex)}
-																	</span>
+																	</UiBadge>
 																) : null}
 															</div>
 															<div className="task-meta-line">
@@ -697,23 +725,31 @@ export function ProjectsDagView({
 											<div className="task-title-line">
 												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 												<span className="task-title">{task.title}</span>
-												<span className="badge badge-neutral">
+												<UiBadge
+													category="status"
+													i18nKey={`taskStatus.${task.lifecycle.status}`}
+													className="badge badge-neutral"
+												>
 													{t.taskStatus[task.lifecycle.status]}
-												</span>
+												</UiBadge>
 												{availability !== null && availability !== "Ready" ? (
-													<span className={`badge badge-avail-${availability.toLowerCase()}`}>
+													<UiBadge
+														category="status"
+														i18nKey={`availability.${availability}`}
+														className={`badge badge-avail-${availability.toLowerCase()}`}
+													>
 														{t.availability[availability]}
-													</span>
+													</UiBadge>
 												) : null}
 												{task.areaId !== null ? (
-													<span className="badge badge-neutral">
+													<UiBadge category="area" className="badge badge-neutral">
 														{getAreaLabel(task.areaId, lang, area?.name)}
-													</span>
+													</UiBadge>
 												) : null}
 												{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
-													<span className="badge badge-info mono">
+													<UiBadge category="recurring" className="badge badge-info mono">
 														{t.projects.occBadge(task.occurrenceIndex)}
-													</span>
+													</UiBadge>
 												) : null}
 											</div>
 											<div className="task-meta-line">
@@ -776,22 +812,26 @@ export function ProjectsDagView({
 											<div className="task-title-line">
 												<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
 												<span className="task-title">{rule.title}</span>
-												<span
+												<UiBadge
+													category="status"
+													i18nKey={rule.active ? "recurrenceStatus.active" : "recurrenceStatus.inactive"}
 													className={`badge ${rule.active ? "badge-avail-ready" : "badge-neutral"}`}
-													data-testid={`rule-status-${rule.id}`}
+													testId={`rule-status-${rule.id}`}
 												>
 													{rule.active ? t.recurrenceStatus.active : t.recurrenceStatus.inactive}
-												</span>
-												<span className="badge badge-neutral mono">
+												</UiBadge>
+												<UiBadge category="recurring" className="badge badge-neutral mono">
 													{t.projects.occurrenceCount(rule.lastOccurrenceIndex)}
-												</span>
+												</UiBadge>
 												{proj !== undefined ? (
-													<span className="badge badge-neutral">{proj.title}</span>
+													<UiBadge category="project" className="badge badge-neutral">
+														{proj.title}
+													</UiBadge>
 												) : null}
 												{effectiveAreaId !== null ? (
-													<span className="badge badge-neutral">
+													<UiBadge category="area" className="badge badge-neutral">
 														{getAreaLabel(effectiveAreaId, lang, area?.name)}
-													</span>
+													</UiBadge>
 												) : null}
 											</div>
 											<div className="task-meta-line">
@@ -802,7 +842,14 @@ export function ProjectsDagView({
 													{t.recurrenceAnchorField[rule.anchorField]}:{" "}
 													{formatLocalDate(rule.anchorDate, lang)}
 												</span>
-												<span className="muted-text">{t.projects.clickToEditRule}</span>
+												<UiHint
+													id="projects.clickToEditRule"
+													i18nKey="projects.clickToEditRule"
+													as="span"
+													className="muted-text"
+												>
+													{t.projects.clickToEditRule}
+												</UiHint>
 											</div>
 										</div>
 									</div>
@@ -849,17 +896,29 @@ export function ProjectsDagView({
 										<div className="task-title-line">
 											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 											<span className="task-title">{task.title}</span>
-											<span className="badge badge-info">{t.projects.typeTask}</span>
-											<span className="badge badge-neutral">
+											<UiBadge
+												category="entityType"
+												i18nKey="projects.typeTask"
+												className="badge badge-info"
+											>
+												{t.projects.typeTask}
+											</UiBadge>
+											<UiBadge
+												category="status"
+												i18nKey={`taskStatus.${task.lifecycle.status}`}
+												className="badge badge-neutral"
+											>
 												{t.taskStatus[task.lifecycle.status]}
-											</span>
+											</UiBadge>
 											{proj !== undefined ? (
-												<span className="badge badge-neutral">{proj.title}</span>
+												<UiBadge category="project" className="badge badge-neutral">
+													{proj.title}
+												</UiBadge>
 											) : null}
 											{effectiveAreaId !== null ? (
-												<span className="badge badge-neutral">
+												<UiBadge category="area" className="badge badge-neutral">
 													{getAreaLabel(effectiveAreaId, lang, area?.name)}
-												</span>
+												</UiBadge>
 											) : null}
 										</div>
 									</div>
@@ -886,14 +945,24 @@ export function ProjectsDagView({
 										<div className="task-title-line">
 											<AlertColorBar alertLevel={proj.alertLevel} hasDate={projectHasDate(proj)} />
 											<span className="task-title">{proj.title}</span>
-											<span className="badge badge-info">{t.projects.typeProject}</span>
-											<span className={`badge badge-proj-${proj.status.toLowerCase()}`}>
+											<UiBadge
+												category="entityType"
+												i18nKey="projects.typeProject"
+												className="badge badge-info"
+											>
+												{t.projects.typeProject}
+											</UiBadge>
+											<UiBadge
+												category="status"
+												i18nKey={`projectStatus.${proj.status}`}
+												className={`badge badge-proj-${proj.status.toLowerCase()}`}
+											>
 												{t.projectStatus[proj.status]}
-											</span>
+											</UiBadge>
 											{proj.areaId !== null ? (
-												<span className="badge badge-neutral">
+												<UiBadge category="area" className="badge badge-neutral">
 													{getAreaLabel(proj.areaId, lang, area?.name)}
-												</span>
+												</UiBadge>
 											) : null}
 										</div>
 									</div>
@@ -922,15 +991,29 @@ export function ProjectsDagView({
 									<div className="task-title-line">
 										<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
 										<span className="task-title">{rule.title}</span>
-										<span className="badge badge-info">{t.projects.typeRecurrence}</span>
-										<span className="badge badge-neutral">{t.recurrenceStatus.inactive}</span>
+										<UiBadge
+											category="entityType"
+											i18nKey="projects.typeRecurrence"
+											className="badge badge-info"
+										>
+											{t.projects.typeRecurrence}
+										</UiBadge>
+										<UiBadge
+											category="status"
+											i18nKey="recurrenceStatus.inactive"
+											className="badge badge-neutral"
+										>
+											{t.recurrenceStatus.inactive}
+										</UiBadge>
 										{proj !== undefined ? (
-											<span className="badge badge-neutral">{proj.title}</span>
+											<UiBadge category="project" className="badge badge-neutral">
+												{proj.title}
+											</UiBadge>
 										) : null}
 										{effectiveAreaId !== null ? (
-											<span className="badge badge-neutral">
+											<UiBadge category="area" className="badge badge-neutral">
 												{getAreaLabel(effectiveAreaId, lang, area?.name)}
-											</span>
+											</UiBadge>
 										) : null}
 									</div>
 								</div>
@@ -946,22 +1029,29 @@ export function ProjectsDagView({
 					<div className="panel-header">
 						<div>
 							<h3>{t.projects.subtabTrash(totalDeletedCount)}</h3>
-							<p className="muted-text">{t.projects.trashSubtitle}</p>
+							<UiHint
+								id="projects.trashSubtitle"
+								i18nKey="projects.trashSubtitle"
+								as="p"
+								className="muted-text"
+							>
+								{t.projects.trashSubtitle}
+							</UiHint>
 						</div>
 						{totalDeletedCount > 0 ? (
 							<div className="btn-row">
-								<span className="badge badge-neutral">
+								<UiBadge category="count" className="badge badge-neutral">
 									{t.projects.trashTasksCount(deletedTasks.length)}
-								</span>
+								</UiBadge>
 								{deletedProjects.length > 0 ? (
-									<span className="badge badge-neutral">
+									<UiBadge category="count" className="badge badge-neutral">
 										{t.projects.trashProjectsCount(deletedProjects.length)}
-									</span>
+									</UiBadge>
 								) : null}
 								{deletedRules.length > 0 ? (
-									<span className="badge badge-neutral">
+									<UiBadge category="count" className="badge badge-neutral">
 										{t.projects.trashRulesCount(deletedRules.length)}
-									</span>
+									</UiBadge>
 								) : null}
 							</div>
 						) : null}
@@ -994,12 +1084,14 @@ export function ProjectsDagView({
 														<div className="task-title-line">
 															<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 															<span className="task-title">{task.title}</span>
-															<span className="badge badge-neutral">
+															<UiBadge category="status" className="badge badge-neutral">
 																{t.projects.trashPreviousStatus}:{" "}
 																{t.taskStatus[task.lifecycle.status]}
-															</span>
+															</UiBadge>
 															{proj !== undefined && proj.deletedAt === null ? (
-																<span className="badge badge-neutral">{proj.title}</span>
+																<UiBadge category="project" className="badge badge-neutral">
+																	{proj.title}
+																</UiBadge>
 															) : null}
 														</div>
 														<div className="task-meta-line">
@@ -1016,6 +1108,7 @@ export function ProjectsDagView({
 															type="button"
 															className="btn btn-ghost btn-sm"
 															data-testid={`recall-task-${task.id}`}
+															data-i18n-key={import.meta.env.DEV ? "sharedActions.recallToInbox" : undefined}
 															disabled={isBusy || onRestoreTask === undefined}
 															onClick={() => void handleRecall(task, false)}
 														>
@@ -1026,6 +1119,7 @@ export function ProjectsDagView({
 																type="button"
 																className="btn btn-primary btn-sm"
 																data-testid={`recall-supersede-task-${task.id}`}
+																data-i18n-key={import.meta.env.DEV ? "projects.recallSupersede" : undefined}
 																disabled={isBusy || onRestoreTask === undefined}
 																onClick={() => void handleRecall(task, true)}
 															>
@@ -1060,9 +1154,13 @@ export function ProjectsDagView({
 																	hasDate={projectHasDate(proj)}
 																/>
 																<span className="task-title">{proj.title}</span>
-																<span className="badge badge-neutral">
+																<UiBadge
+																	category="status"
+																	i18nKey={`projectStatus.${proj.status}`}
+																	className="badge badge-neutral"
+																>
 																	{t.projectStatus[proj.status]}
-																</span>
+																</UiBadge>
 															</div>
 															{proj.deletedAt !== null ? (
 																<div className="task-meta-line">
@@ -1078,6 +1176,7 @@ export function ProjectsDagView({
 																type="button"
 																className="btn btn-ghost btn-sm"
 																data-testid={`restore-project-${proj.id}`}
+																data-i18n-key={import.meta.env.DEV ? "sharedActions.restore" : undefined}
 																disabled={isBusy || onRestoreProject === undefined}
 																onClick={() => void handleRestoreProject(proj)}
 															>
@@ -1105,9 +1204,13 @@ export function ProjectsDagView({
 															<div className="task-title-line">
 																<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
 																<span className="task-title">{rule.title}</span>
-																<span className="badge badge-neutral">
+																<UiBadge
+																	category="status"
+																	i18nKey="recurrenceStatus.inactive"
+																	className="badge badge-neutral"
+																>
 																	{t.recurrenceStatus.inactive}
-																</span>
+																</UiBadge>
 															</div>
 															{rule.deletedAt !== null ? (
 																<div className="task-meta-line">
@@ -1123,6 +1226,7 @@ export function ProjectsDagView({
 																type="button"
 																className="btn btn-ghost btn-sm"
 																data-testid={`restore-rule-${rule.id}`}
+																data-i18n-key={import.meta.env.DEV ? "sharedActions.restore" : undefined}
 																disabled={isBusy || onRestoreRecurrence === undefined}
 																onClick={() => void handleRestoreRule(rule)}
 															>

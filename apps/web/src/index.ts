@@ -9,6 +9,8 @@ export {
 	PopupAlertDotToggle,
 	type PopupAlertDotToggleProps,
 } from "./components/PopupAlertDotToggle.js";
+export { UiBadge, type UiBadgeProps } from "./components/UiBadge.js";
+export { UiHint, type UiHintProps } from "./components/UiHint.js";
 export { RecurrenceEditor, type RecurrenceEditorProps } from "./components/RecurrenceEditor.js";
 export { buildActiveAlertEntries, type ActiveAlertEntry } from "./alerts-view.js";
 export {
@@ -60,14 +62,29 @@ export {
 	formatPriorityLabel,
 	formatProjectBuffer,
 	formatUtcLocalized,
+	getLocaleStringByKey,
+	listFlatLocaleEntries,
+	setLocaleStringByKey,
 	useI18n,
 	useT,
 	zh,
+	type FlatLocaleEntry,
 	type I18nContextValue,
 	type I18nProviderProps,
 	type Language,
+	type LocaleJson,
 	type Translations,
+	type UiMessages,
 } from "./i18n.js";
+export {
+	BADGE_CATEGORIES,
+	UiConfigProvider,
+	useUiConfig,
+	type BadgeCategory,
+	type UiConfigContextValue,
+	type UiConfigData,
+	type UiConfigProviderProps,
+} from "./ui-config.js";
 export {
 	WORKSPACE_TABS,
 	isEditableEventTarget,

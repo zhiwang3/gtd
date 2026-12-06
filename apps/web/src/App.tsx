@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	createClockContext,
 	msToIsoUtc,
@@ -50,8 +59,18 @@ import { ReviewView } from "./components/ReviewView.js";
 import { SettingsView } from "./components/SettingsView.js";
 import { TaskEditor } from "./components/TaskEditor.js";
 import { TodayView } from "./components/TodayView.js";
+import { UiBadge } from "./components/UiBadge.js";
 import { I18nProvider, formatAlertLevelLabel, useHasI18nProvider, useI18n } from "./i18n.js";
 import { resolveGlobalShortcut, WORKSPACE_TABS, type WorkspaceTab } from "./keyboard.js";
+import { UiConfigProvider, useHasUiConfigProvider } from "./ui-config.js";
+
+const DevUiCalibratorLazy = import.meta.env.DEV
+	? lazy(() =>
+			import("./components/DevUiCalibrator.js").then((m) => ({
+				default: m.DevUiCalibrator,
+			})),
+		)
+	: null;
 
 export interface AppProps {
 	readonly api?: GtdApiClient | undefined;
@@ -70,14 +89,15 @@ function buildFallbackClock(): ClockContext {
 
 export function App(props: AppProps) {
 	const hasProvider = useHasI18nProvider();
-	if (hasProvider) {
-		return <AppShell {...props} />;
+	const hasUiConfig = useHasUiConfigProvider();
+	let content = <AppShell {...props} />;
+	if (!hasUiConfig) {
+		content = <UiConfigProvider>{content}</UiConfigProvider>;
 	}
-	return (
-		<I18nProvider>
-			<AppShell {...props} />
-		</I18nProvider>
-	);
+	if (!hasProvider) {
+		content = <I18nProvider>{content}</I18nProvider>;
+	}
+	return content;
 }
 
 function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: AppProps) {
@@ -456,9 +476,16 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 			<header className="app-header">
 				<div className="app-header-inner">
 					<div className="brand-cluster">
-						<span className="brand-mark">{t.common.gtdMark}</span>
+						<span
+							className="brand-mark"
+							data-i18n-key={import.meta.env.DEV ? "common.gtdMark" : undefined}
+						>
+							{t.common.gtdMark}
+						</span>
 						<div>
-							<h1>{t.common.appTitle}</h1>
+							<h1 data-i18n-key={import.meta.env.DEV ? "common.appTitle" : undefined}>
+								{t.common.appTitle}
+							</h1>
 							<span className="muted-mono">
 								{health !== null
 									? t.header.daemonOnline(health.port)
@@ -474,6 +501,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							<button
 								type="button"
 								data-testid="header-lang-zh"
+								data-i18n-key={import.meta.env.DEV ? "header.langZh" : undefined}
 								className={`chip ${lang === "zh" ? "chip-active" : ""}`}
 								onClick={() => setLang("zh")}
 							>
@@ -482,6 +510,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							<button
 								type="button"
 								data-testid="header-lang-en"
+								data-i18n-key={import.meta.env.DEV ? "header.langEn" : undefined}
 								className={`chip ${lang === "en" ? "chip-active" : ""}`}
 								onClick={() => setLang("en")}
 							>
@@ -527,6 +556,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 								key={tab.id}
 								type="button"
 								data-testid={`tab-${tab.id}`}
+								data-i18n-key={import.meta.env.DEV ? `tabs.${tab.id}` : undefined}
 								className={`nav-tab ${isActive ? "nav-tab-active" : ""}`}
 								aria-current={isActive ? "page" : undefined}
 								onClick={() => switchTab(tab.id)}
@@ -534,9 +564,12 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 								<span className="kbd-hint">{tab.shortcut}</span>
 								<span>{t.tabs[tab.id]}</span>
 								{badgeCount !== null ? (
-									<span className={`badge ${tab.id === "review" ? "badge-danger" : "badge-neutral"}`}>
+									<UiBadge
+										category={tab.id === "review" ? "conflict" : "count"}
+										className={`badge ${tab.id === "review" ? "badge-danger" : "badge-neutral"}`}
+									>
 										{badgeCount}
-									</span>
+									</UiBadge>
 								) : null}
 							</button>
 						);
@@ -554,6 +587,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						<button
 							type="button"
 							className="btn btn-ghost btn-sm"
+							data-i18n-key={import.meta.env.DEV ? "alerts.retry" : undefined}
 							onClick={() => void loadTabResources(activeTab, true)}
 						>
 							{t.alerts.retry}
@@ -564,7 +598,9 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				{conflictBanner !== null ? (
 					<div className="alert-banner alert-banner-critical" role="alert" data-testid="conflict-recorded-banner">
 						<div>
-							<strong>{t.alerts.conflictTitle}</strong>{" "}
+							<strong data-i18n-key={import.meta.env.DEV ? "alerts.conflictTitle" : undefined}>
+								{t.alerts.conflictTitle}
+							</strong>{" "}
 							{t.alerts.conflictDetail(
 								conflictBanner.originalTask.title,
 								conflictBanner.expectedVersion,
@@ -575,6 +611,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							<button
 								type="button"
 								className="btn btn-primary btn-sm"
+								data-i18n-key={import.meta.env.DEV ? "alerts.resolveInReview" : undefined}
 								onClick={() => {
 									setConflictBanner(null);
 									switchTab("review");
@@ -585,6 +622,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							<button
 								type="button"
 								className="btn btn-ghost btn-sm"
+								data-i18n-key={import.meta.env.DEV ? "alerts.dismiss" : undefined}
 								onClick={() => setConflictBanner(null)}
 							>
 								{t.alerts.dismiss}
@@ -605,16 +643,22 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 								role="alert"
 							>
 								<div className="task-title-line">
-									<span
+									<UiBadge
+										category="warning"
+										i18nKey={`alertLevel.${alert.level}`}
 										className={`badge ${
 											alert.level === "Critical" ? "badge-alert-critical" : "badge-alert-nudge"
 										}`}
 									>
 										{formatAlertLevelLabel(alert.level, lang)}
-									</span>
-									<span className="badge badge-neutral">
+									</UiBadge>
+									<UiBadge
+										category="warning"
+										i18nKey={`alerts.triggerKinds.${alert.triggerKind}`}
+										className="badge badge-neutral"
+									>
 										{t.alerts.triggerKinds[alert.triggerKind]}
-									</span>
+									</UiBadge>
 									<strong>{alert.taskTitle}</strong>
 								</div>
 								<div className="btn-row">
@@ -622,6 +666,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 										type="button"
 										className="btn btn-primary btn-sm"
 										data-testid={`ack-alert-${alert.taskId}`}
+										data-i18n-key={import.meta.env.DEV ? "alerts.ack" : undefined}
 										onClick={() => void handleAckAlert(alert)}
 									>
 										{t.alerts.ack}
@@ -629,6 +674,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm"
+										data-i18n-key={import.meta.env.DEV ? "alerts.snooze15m" : undefined}
 										onClick={() => void handleSnoozeAlert(alert)}
 									>
 										{t.alerts.snooze15m}
@@ -836,6 +882,12 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 					runMutation(() => api.softDeleteRecurrence(ruleId, expectedVersion)).then(() => undefined)
 				}
 			/>
+
+			{import.meta.env.DEV && DevUiCalibratorLazy !== null ? (
+				<Suspense fallback={null}>
+					<DevUiCalibratorLazy />
+				</Suspense>
+			) : null}
 		</div>
 	);
 }

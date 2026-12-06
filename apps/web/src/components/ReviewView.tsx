@@ -28,6 +28,8 @@ import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
 import { DatePicker } from "./DatePicker.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
+import { UiBadge } from "./UiBadge.js";
+import { UiHint } from "./UiHint.js";
 
 export interface ReviewViewProps {
 	readonly review: ReviewWindow;
@@ -175,7 +177,14 @@ export function ReviewView({
 				className="inline-editor inline-prompt"
 				data-testid={`review-drop-series-form-${taskId}`}
 			>
-				<span className="muted-text">{t.review.dropSeriesPrompt}</span>
+				<UiHint
+					id="review.dropSeriesPrompt"
+					i18nKey="review.dropSeriesPrompt"
+					as="span"
+					className="muted-text"
+				>
+					{t.review.dropSeriesPrompt}
+				</UiHint>
 				<select
 					aria-label={t.today.seriesActionAria}
 					value={dropSeriesAction}
@@ -190,6 +199,7 @@ export function ReviewView({
 						className="btn btn-primary btn-sm"
 						disabled={busy}
 						data-testid={`review-drop-series-confirm-${taskId}`}
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.confirm" : undefined}
 					>
 						{t.common.confirm}
 					</button>
@@ -197,6 +207,7 @@ export function ReviewView({
 						type="button"
 						className="btn btn-ghost btn-sm"
 						disabled={busy}
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
 						onClick={() => setDropPromptTask(null)}
 					>
 						{t.common.cancel}
@@ -300,9 +311,13 @@ export function ReviewView({
 							<div className="task-title-line">
 								<AlertColorBar alertLevel={child.alertLevel} hasDate={taskHasDate(child)} />
 								<span className="task-title">{child.title}</span>
-								<span className="badge badge-neutral">
+								<UiBadge
+									category="status"
+									i18nKey={`taskStatus.${child.lifecycle.status}`}
+									className="badge badge-neutral"
+								>
 									{t.taskStatus[child.lifecycle.status]}
-								</span>
+								</UiBadge>
 							</div>
 							<PriorityStarButton task={child} onTogglePriority={onTogglePriority} />
 						</div>
@@ -318,14 +333,24 @@ export function ReviewView({
 		const area = effectiveAreaId !== null ? areaById.get(effectiveAreaId) : undefined;
 		return (
 			<>
-				{proj !== undefined ? <span className="badge badge-neutral">{proj.title}</span> : null}
+				{proj !== undefined ? (
+					<UiBadge category="project" className="badge badge-neutral">
+						{proj.title}
+					</UiBadge>
+				) : null}
 				{effectiveAreaId !== null ? (
-					<span className="badge badge-neutral">
+					<UiBadge category="area" className="badge badge-neutral">
 						{getAreaLabel(effectiveAreaId, lang, area?.name)}
-					</span>
+					</UiBadge>
 				) : null}
 				{task.recurrenceRuleId !== null ? (
-					<span className="badge badge-info">{t.today.recurringBadge}</span>
+					<UiBadge
+						category="recurring"
+						i18nKey="today.recurringBadge"
+						className="badge badge-info"
+					>
+						{t.today.recurringBadge}
+					</UiBadge>
 				) : null}
 			</>
 		);
@@ -337,16 +362,19 @@ export function ReviewView({
 			<div className="panel">
 				<div className="panel-header">
 					<div>
-						<h2>{t.review.title}</h2>
-						<p className="muted-text">
+						<h2 data-i18n-key={import.meta.env.DEV ? "review.title" : undefined}>
+							{t.review.title}
+						</h2>
+						<UiHint id="review.reviewDate" as="p" className="muted-text">
 							{t.review.reviewDateLine(formatLocalDate(review.localDate, lang))}
-						</p>
+						</UiHint>
 					</div>
 					<div className="btn-row">
 						<button
 							type="button"
 							className="badge-btn"
 							data-testid="review-inbox-badge"
+							data-i18n-key={import.meta.env.DEV ? "review.inboxCountBtn" : undefined}
 							onClick={() => onSwitchTab("inbox")}
 						>
 							{t.review.inboxCountBtn} <strong className="mono">{review.inboxCount}</strong>
@@ -356,19 +384,27 @@ export function ReviewView({
 
 				<div className="summary-grid mono">
 					<div className="stat-box" data-testid="review-stat-exceptions">
-						<span>{t.review.stats.exceptions}</span>
+						<span data-i18n-key={import.meta.env.DEV ? "review.stats.exceptions" : undefined}>
+							{t.review.stats.exceptions}
+						</span>
 						<strong>{exceptionsCount}</strong>
 					</div>
 					<div className="stat-box" data-testid="review-stat-active-pool">
-						<span>{t.review.stats.activePool}</span>
+						<span data-i18n-key={import.meta.env.DEV ? "review.stats.activePool" : undefined}>
+							{t.review.stats.activePool}
+						</span>
 						<strong>{activePoolCount}</strong>
 					</div>
 					<div className="stat-box" data-testid="review-stat-waiting-pool">
-						<span>{t.review.stats.waitingPool}</span>
+						<span data-i18n-key={import.meta.env.DEV ? "review.stats.waitingPool" : undefined}>
+							{t.review.stats.waitingPool}
+						</span>
 						<strong>{waitingPoolCount}</strong>
 					</div>
 					<div className="stat-box" data-testid="review-stat-inactive-pool">
-						<span>{t.review.stats.inactivePool}</span>
+						<span data-i18n-key={import.meta.env.DEV ? "review.stats.inactivePool" : undefined}>
+							{t.review.stats.inactivePool}
+						</span>
 						<strong>{inactiveTotal}</strong>
 					</div>
 				</div>
@@ -385,7 +421,14 @@ export function ReviewView({
 				<div className="stack-md" data-testid="review-exceptions-section">
 					<div className="review-section-header">
 						<h3>{t.review.sections.exceptionsHeading(exceptionsCount)}</h3>
-						<p className="muted-text">{t.review.sections.exceptionsSubtitle}</p>
+						<UiHint
+							id="review.exceptionsSubtitle"
+							i18nKey="review.sections.exceptionsSubtitle"
+							as="p"
+							className="muted-text"
+						>
+							{t.review.sections.exceptionsSubtitle}
+						</UiHint>
 					</div>
 
 					{hasConflicts ? (
@@ -393,7 +436,14 @@ export function ReviewView({
 							<div className="panel-header">
 								<div>
 									<h3>{t.review.conflictsHeading(review.unresolvedConflicts.length)}</h3>
-									<p className="muted-text">{t.review.conflictsSubtitle}</p>
+									<UiHint
+										id="review.conflictsSubtitle"
+										i18nKey="review.conflictsSubtitle"
+										as="p"
+										className="muted-text"
+									>
+										{t.review.conflictsSubtitle}
+									</UiHint>
 								</div>
 							</div>
 
@@ -422,7 +472,13 @@ export function ReviewView({
 										<div className="task-card conflict-card" data-testid={`conflict-item-${conflict.id}`}>
 											<div className="panel-header">
 												<div>
-													<span className="badge badge-danger">{t.review.conflictBadge}</span>{" "}
+													<UiBadge
+														category="conflict"
+														i18nKey="review.conflictBadge"
+														className="badge badge-danger"
+													>
+														{t.review.conflictBadge}
+													</UiBadge>{" "}
 													<strong className="mono">
 														{t.review.conflictHeader(original.id, original.version, conflict.id)}
 													</strong>
@@ -431,6 +487,7 @@ export function ReviewView({
 													<button
 														type="button"
 														className="btn btn-ghost btn-sm"
+														data-i18n-key={import.meta.env.DEV ? "review.keepOriginal" : undefined}
 														disabled={busy}
 														onClick={() =>
 															void runBusy(`conflict-${conflict.id}`, () =>
@@ -447,6 +504,7 @@ export function ReviewView({
 													<button
 														type="button"
 														className="btn btn-ghost btn-sm"
+														data-i18n-key={import.meta.env.DEV ? "review.overwriteOriginal" : undefined}
 														disabled={busy}
 														onClick={() =>
 															void runBusy(`conflict-${conflict.id}`, () =>
@@ -463,6 +521,7 @@ export function ReviewView({
 													<button
 														type="button"
 														className="btn btn-primary btn-sm"
+														data-i18n-key={import.meta.env.DEV ? (isMerging ? "review.cancelMerge" : "review.merge") : undefined}
 														disabled={busy}
 														onClick={() =>
 															isMerging ? setMergeDraft(null) : openMergeForm(original, conflict)
@@ -666,9 +725,21 @@ export function ReviewView({
 							<div className="panel-header">
 								<div>
 									<h3>{t.review.stalledHeading(review.stalledProjects.length)}</h3>
-									<p className="muted-text">{t.review.stalledSubtitle}</p>
+									<UiHint
+										id="review.stalledSubtitle"
+										i18nKey="review.stalledSubtitle"
+										as="p"
+										className="muted-text"
+									>
+										{t.review.stalledSubtitle}
+									</UiHint>
 								</div>
-								<button type="button" className="btn btn-ghost btn-sm" onClick={() => onSwitchTab("projects")}>
+								<button
+									type="button"
+									className="btn btn-ghost btn-sm"
+									data-i18n-key={import.meta.env.DEV ? "review.openProjects" : undefined}
+									onClick={() => onSwitchTab("projects")}
+								>
 									{t.review.openProjects}
 								</button>
 							</div>
@@ -696,19 +767,28 @@ export function ReviewView({
 													hasDate={projectHasDate(proj)}
 												/>
 												<span className="task-title">{proj.title}</span>
-												<span className="badge badge-danger">{t.review.stalledBadge}</span>
+												<UiBadge
+													category="warning"
+													i18nKey="review.stalledBadge"
+													className="badge badge-danger"
+												>
+													{t.review.stalledBadge}
+												</UiBadge>
 												{proj.areaId !== null ? (
-													<span className="badge badge-neutral">
+													<UiBadge category="area" className="badge badge-neutral">
 														{getAreaLabel(proj.areaId, lang, area?.name)}
-													</span>
+													</UiBadge>
 												) : null}
 												{isExpanded ? (
-													<span
+													<UiHint
+														id="review.clickAgainToEdit"
+														i18nKey="review.clickAgainToEdit"
+														as="span"
 														className="badge badge-info"
-														data-testid={`review-project-edit-hint-${proj.id}`}
+														testId={`review-project-edit-hint-${proj.id}`}
 													>
 														{t.review.clickAgainToEdit}
-													</span>
+													</UiHint>
 												) : null}
 											</div>
 											{proj.hardDeadline !== null ? (
@@ -732,7 +812,14 @@ export function ReviewView({
 			<div className="stack-md" data-testid="review-active-pool-section">
 				<div className="review-section-header">
 					<h3>{t.review.sections.activePoolHeading(activePoolCount)}</h3>
-					<p className="muted-text">{t.review.sections.activePoolSubtitle}</p>
+					<UiHint
+						id="review.activePoolSubtitle"
+						i18nKey="review.sections.activePoolSubtitle"
+						as="p"
+						className="muted-text"
+					>
+						{t.review.sections.activePoolSubtitle}
+					</UiHint>
 				</div>
 
 				<div className="panel" data-testid="review-active-tasks-list">
@@ -767,12 +854,13 @@ export function ReviewView({
 												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 												<span className="task-title">{task.title}</span>
 												{entry.isAging ? (
-													<span
+													<UiBadge
+														category="aging"
 														className="badge badge-warn"
-														data-testid={`aging-badge-${task.id}`}
+														testId={`aging-badge-${task.id}`}
 													>
 														{t.review.agingBadge(entry.ageDays)}
-													</span>
+													</UiBadge>
 												) : null}
 												{renderTaskContextBadges(task)}
 											</div>
@@ -796,6 +884,7 @@ export function ReviewView({
 												type="button"
 												className="btn btn-primary btn-sm"
 												data-testid={`review-active-today-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
 												disabled={busy}
 												onClick={() =>
 													void runBusy(`today-${task.id}`, () => onAddToToday(task))
@@ -807,6 +896,7 @@ export function ReviewView({
 												type="button"
 												className="btn btn-ghost btn-sm"
 												data-testid={`review-active-inactive-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.setInactive" : undefined}
 												disabled={busy}
 												onClick={() =>
 													void runBusy(`inactive-${task.id}`, () => onMoveToInactive(task))
@@ -818,6 +908,7 @@ export function ReviewView({
 												type="button"
 												className="btn btn-ghost btn-sm text-danger"
 												data-testid={`review-active-drop-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
 												disabled={busy}
 												onClick={() => triggerDropTask(task)}
 											>
@@ -869,25 +960,29 @@ export function ReviewView({
 										/>
 										<span className="task-title">{project.title}</span>
 										{entry.isAging ? (
-											<span
+											<UiBadge
+												category="aging"
 												className="badge badge-warn"
-												data-testid={`aging-project-badge-${project.id}`}
+												testId={`aging-project-badge-${project.id}`}
 											>
 												{t.review.agingBadge(entry.ageDays)}
-											</span>
+											</UiBadge>
 										) : null}
 										{project.areaId !== null ? (
-											<span className="badge badge-neutral">
+											<UiBadge category="area" className="badge badge-neutral">
 												{getAreaLabel(project.areaId, lang, area?.name)}
-											</span>
+											</UiBadge>
 										) : null}
 										{isExpanded ? (
-											<span
+											<UiHint
+												id="review.clickAgainToEdit"
+												i18nKey="review.clickAgainToEdit"
+												as="span"
 												className="badge badge-info"
-												data-testid={`review-project-edit-hint-${project.id}`}
+												testId={`review-project-edit-hint-${project.id}`}
 											>
 												{t.review.clickAgainToEdit}
-											</span>
+											</UiHint>
 										) : null}
 									</div>
 									<div className="task-meta-line">
@@ -913,7 +1008,14 @@ export function ReviewView({
 			<div className="stack-md" data-testid="review-waiting-pool-section">
 				<div className="review-section-header">
 					<h3>{t.review.sections.waitingPoolHeading(waitingPoolCount)}</h3>
-					<p className="muted-text">{t.review.sections.waitingPoolSubtitle}</p>
+					<UiHint
+						id="review.waitingPoolSubtitle"
+						i18nKey="review.sections.waitingPoolSubtitle"
+						as="p"
+						className="muted-text"
+					>
+						{t.review.sections.waitingPoolSubtitle}
+					</UiHint>
 				</div>
 
 				<div className="panel" data-testid="review-waiting-tasks-list">
@@ -949,12 +1051,13 @@ export function ReviewView({
 												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 												<span className="task-title">{task.title}</span>
 												{entry.isAging ? (
-													<span
+													<UiBadge
+														category="aging"
 														className="badge badge-warn"
-														data-testid={`aging-waiting-badge-${task.id}`}
+														testId={`aging-waiting-badge-${task.id}`}
 													>
 														{t.review.agingBadge(entry.ageDays)}
-													</span>
+													</UiBadge>
 												) : null}
 												{renderTaskContextBadges(task)}
 											</div>
@@ -972,6 +1075,7 @@ export function ReviewView({
 												type="button"
 												className="btn btn-primary btn-sm"
 												data-testid={`review-waiting-today-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
 												disabled={busy}
 												onClick={() =>
 													void runBusy(`today-${task.id}`, () => onAddToToday(task))
@@ -983,6 +1087,7 @@ export function ReviewView({
 												type="button"
 												className="btn btn-ghost btn-sm"
 												data-testid={`review-reset-aging-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.resetAging" : undefined}
 												disabled={busy}
 												onClick={() =>
 													void runBusy(`reset-${task.id}`, () =>
@@ -996,6 +1101,7 @@ export function ReviewView({
 												type="button"
 												className="btn btn-ghost btn-sm"
 												data-testid={`review-waiting-inactive-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.setInactive" : undefined}
 												disabled={busy}
 												onClick={() =>
 													void runBusy(`inactive-${task.id}`, () => onMoveToInactive(task))
@@ -1007,6 +1113,7 @@ export function ReviewView({
 												type="button"
 												className="btn btn-ghost btn-sm text-danger"
 												data-testid={`review-waiting-drop-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
 												disabled={busy}
 												onClick={() => triggerDropTask(task)}
 											>
@@ -1030,7 +1137,14 @@ export function ReviewView({
 					<div className="panel-header">
 						<div>
 							<h3>{t.review.waitingProjectsHeading(review.waitingOnlyProjects.length)}</h3>
-							<p className="muted-text">{t.review.waitingProjectsSubtitle}</p>
+							<UiHint
+								id="review.waitingProjectsSubtitle"
+								i18nKey="review.waitingProjectsSubtitle"
+								as="p"
+								className="muted-text"
+							>
+								{t.review.waitingProjectsSubtitle}
+							</UiHint>
 						</div>
 					</div>
 					<PaginatedList
@@ -1060,29 +1174,33 @@ export function ReviewView({
 											hasDate={projectHasDate(entry.project)}
 										/>
 										<span className="task-title">{entry.project.title}</span>
-										<span className="badge badge-neutral">
+										<UiBadge category="status" className="badge badge-neutral">
 											{t.review.waitingOnlyBadge(entry.waitingTasks.length)}
-										</span>
+										</UiBadge>
 										{entry.isAging ? (
-											<span
+											<UiBadge
+												category="aging"
 												className="badge badge-warn"
-												data-testid={`aging-waiting-project-badge-${entry.project.id}`}
+												testId={`aging-waiting-project-badge-${entry.project.id}`}
 											>
 												{t.review.agingBadge(entry.ageDays)}
-											</span>
+											</UiBadge>
 										) : null}
 										{entry.project.areaId !== null ? (
-											<span className="badge badge-neutral">
+											<UiBadge category="area" className="badge badge-neutral">
 												{getAreaLabel(entry.project.areaId, lang, area?.name)}
-											</span>
+											</UiBadge>
 										) : null}
 										{isExpanded ? (
-											<span
+											<UiHint
+												id="review.clickAgainToEdit"
+												i18nKey="review.clickAgainToEdit"
+												as="span"
 												className="badge badge-info"
-												data-testid={`review-project-edit-hint-${entry.project.id}`}
+												testId={`review-project-edit-hint-${entry.project.id}`}
 											>
 												{t.review.clickAgainToEdit}
-											</span>
+											</UiHint>
 										) : null}
 									</div>
 									<div className="task-meta-line">
@@ -1115,7 +1233,14 @@ export function ReviewView({
 							<span>{inactiveExpanded ? "▾" : "▸"}</span>
 							<h3>{t.review.sections.inactivePoolToggle(inactiveTotal)}</h3>
 						</button>
-						<p className="muted-text">{t.review.sections.inactivePoolSubtitle}</p>
+						<UiHint
+							id="review.inactivePoolSubtitle"
+							i18nKey="review.sections.inactivePoolSubtitle"
+							as="p"
+							className="muted-text"
+						>
+							{t.review.sections.inactivePoolSubtitle}
+						</UiHint>
 					</div>
 				</div>
 
@@ -1150,9 +1275,13 @@ export function ReviewView({
 													<div className="task-title-line">
 														<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 														<span className="task-title">{task.title}</span>
-														<span className="badge badge-neutral">
+														<UiBadge
+															category="status"
+															i18nKey={`taskStatus.${task.lifecycle.status}`}
+															className="badge badge-neutral"
+														>
 															{t.taskStatus[task.lifecycle.status]}
-														</span>
+														</UiBadge>
 														{renderTaskContextBadges(task)}
 													</div>
 												</div>
@@ -1161,6 +1290,7 @@ export function ReviewView({
 														type="button"
 														className="btn btn-primary btn-sm"
 														data-testid={`review-inactive-today-${task.id}`}
+														data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
 														disabled={busy}
 														onClick={() =>
 															void runBusy(`today-${task.id}`, () => onAddToToday(task))
@@ -1172,6 +1302,7 @@ export function ReviewView({
 														type="button"
 														className="btn btn-ghost btn-sm"
 														data-testid={`review-inactive-activate-${task.id}`}
+														data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
 														disabled={busy}
 														onClick={() =>
 															void runBusy(`act-${task.id}`, () =>
@@ -1188,6 +1319,7 @@ export function ReviewView({
 														type="button"
 														className="btn btn-ghost btn-sm text-danger"
 														data-testid={`review-inactive-drop-${task.id}`}
+														data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
 														disabled={busy}
 														onClick={() => triggerDropTask(task)}
 													>
@@ -1236,21 +1368,28 @@ export function ReviewView({
 													hasDate={projectHasDate(proj)}
 												/>
 												<span className="task-title">{proj.title}</span>
-												<span className={`badge badge-proj-${proj.status.toLowerCase()}`}>
+												<UiBadge
+													category="status"
+													i18nKey={`projectStatus.${proj.status}`}
+													className={`badge badge-proj-${proj.status.toLowerCase()}`}
+												>
 													{t.projectStatus[proj.status]}
-												</span>
+												</UiBadge>
 												{proj.areaId !== null ? (
-													<span className="badge badge-neutral">
+													<UiBadge category="area" className="badge badge-neutral">
 														{getAreaLabel(proj.areaId, lang, area?.name)}
-													</span>
+													</UiBadge>
 												) : null}
 												{isExpanded ? (
-													<span
+													<UiHint
+														id="review.clickAgainToEdit"
+														i18nKey="review.clickAgainToEdit"
+														as="span"
 														className="badge badge-info"
-														data-testid={`review-project-edit-hint-${proj.id}`}
+														testId={`review-project-edit-hint-${proj.id}`}
 													>
 														{t.review.clickAgainToEdit}
-													</span>
+													</UiHint>
 												) : null}
 											</div>
 											{proj.hardDeadline !== null ? (

@@ -41,6 +41,8 @@ import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
+import { UiBadge } from "./UiBadge.js";
+import { UiHint } from "./UiHint.js";
 
 type CreationMode = "quick" | "project" | "recurrence";
 
@@ -362,11 +364,13 @@ export function InboxView({
 			<div className="panel">
 				<div className="panel-header">
 					<div>
-						<h2>{t.inbox.title}</h2>
-						<p className="muted-text">
+						<h2 data-i18n-key={import.meta.env.DEV ? "inbox.title" : undefined}>
+							{t.inbox.title}
+						</h2>
+						<UiHint id="inbox.subtitle" i18nKey="inbox.subtitlePrefix" as="p" className="muted-text">
 							{t.inbox.subtitlePrefix}{" "}
 							<span className="mono">{formatAlertLevelLabel(defaultAlertLevel, lang)}</span>
-						</p>
+						</UiHint>
 					</div>
 				</div>
 
@@ -376,6 +380,7 @@ export function InboxView({
 						role="tab"
 						aria-selected={mode === "quick"}
 						data-testid="new-task-mode-quick"
+						data-i18n-key={import.meta.env.DEV ? "inbox.modeQuick" : undefined}
 						className={`subtab ${mode === "quick" ? "subtab-active" : ""}`}
 						onClick={() => setMode("quick")}
 					>
@@ -386,6 +391,7 @@ export function InboxView({
 						role="tab"
 						aria-selected={mode === "project"}
 						data-testid="new-task-mode-project"
+						data-i18n-key={import.meta.env.DEV ? "inbox.modeProject" : undefined}
 						className={`subtab ${mode === "project" ? "subtab-active" : ""}`}
 						onClick={() => setMode("project")}
 					>
@@ -396,6 +402,7 @@ export function InboxView({
 						role="tab"
 						aria-selected={mode === "recurrence"}
 						data-testid="new-task-mode-recurrence"
+						data-i18n-key={import.meta.env.DEV ? "inbox.modeRecurrence" : undefined}
 						className={`subtab ${mode === "recurrence" ? "subtab-active" : ""}`}
 						onClick={() => setMode("recurrence")}
 					>
@@ -411,7 +418,11 @@ export function InboxView({
 					>
 						<div className="detail-grid">
 							<div className="span-2">
-								<label htmlFor="inline-qc-title" className="field-label">
+								<label
+									htmlFor="inline-qc-title"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "inbox.inlineTitleLabel" : undefined}
+								>
 									{t.inbox.inlineTitleLabel}
 								</label>
 								<input
@@ -425,7 +436,11 @@ export function InboxView({
 							</div>
 
 							<div className="span-2">
-								<label htmlFor="inline-qc-notes" className="field-label">
+								<label
+									htmlFor="inline-qc-notes"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "inbox.notesLabel" : undefined}
+								>
 									{t.inbox.notesLabel}
 								</label>
 								<textarea
@@ -439,7 +454,12 @@ export function InboxView({
 							</div>
 
 							<div className="span-2">
-								<span className="field-label">{t.inbox.area}</span>
+								<span
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "inbox.area" : undefined}
+								>
+									{t.inbox.area}
+								</span>
 								<AreaRadioGroup
 									name="inline-qc-area"
 									value={inlineAreaId}
@@ -452,7 +472,11 @@ export function InboxView({
 							</div>
 
 							<div>
-								<label htmlFor="inline-qc-scheduled" className="field-label">
+								<label
+									htmlFor="inline-qc-scheduled"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "inbox.scheduled" : undefined}
+								>
 									{t.inbox.scheduled}
 								</label>
 								<DatePicker
@@ -475,7 +499,11 @@ export function InboxView({
 
 							{inlineDeadline.kind !== "none" ? (
 								<div>
-									<label htmlFor="inline-qc-lead" className="field-label">
+									<label
+										htmlFor="inline-qc-lead"
+										className="field-label"
+										data-i18n-key={import.meta.env.DEV ? "inbox.warningLeadDays" : undefined}
+									>
 										{t.inbox.warningLeadDays}
 									</label>
 									<input
@@ -517,6 +545,7 @@ export function InboxView({
 								type="submit"
 								className="btn btn-primary"
 								data-testid="inline-qc-submit"
+								data-i18n-key={import.meta.env.DEV ? "sharedActions.create" : undefined}
 								disabled={inlineSubmitting}
 							>
 								{inlineSubmitting ? t.inbox.inlineSubmitting : t.inbox.inlineSubmit}
@@ -533,7 +562,11 @@ export function InboxView({
 					>
 						<div className="detail-grid">
 							<div className="span-2">
-								<label htmlFor="proj-title" className="field-label">
+								<label
+									htmlFor="proj-title"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "projects.projectTitle" : undefined}
+								>
 									{t.projects.projectTitle}
 								</label>
 								<input
@@ -546,7 +579,11 @@ export function InboxView({
 							</div>
 
 							<div className="span-2">
-								<label htmlFor="proj-notes" className="field-label">
+								<label
+									htmlFor="proj-notes"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "projects.projectNotes" : undefined}
+								>
 									{t.projects.projectNotes}
 								</label>
 								<textarea
@@ -560,7 +597,12 @@ export function InboxView({
 							</div>
 
 							<div className="span-2">
-								<span className="field-label">{t.projects.area}</span>
+								<span
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "projects.area" : undefined}
+								>
+									{t.projects.area}
+								</span>
 								<AreaRadioGroup
 									name="proj-create-area"
 									value={projAreaId}
@@ -573,7 +615,11 @@ export function InboxView({
 							</div>
 
 							<div>
-								<label htmlFor="proj-status" className="field-label">
+								<label
+									htmlFor="proj-status"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "projects.initialStatus" : undefined}
+								>
 									{t.projects.initialStatus}
 								</label>
 								<select
@@ -639,6 +685,7 @@ export function InboxView({
 								type="submit"
 								className="btn btn-primary"
 								data-testid="proj-create-submit"
+								data-i18n-key={import.meta.env.DEV ? "sharedActions.create" : undefined}
 								disabled={projSubmitting}
 							>
 								{projSubmitting ? t.projects.creating : t.projects.createProjectBtn}
@@ -655,7 +702,11 @@ export function InboxView({
 					>
 						<div className="detail-grid">
 							<div className="span-2">
-								<label htmlFor="rec-title" className="field-label">
+								<label
+									htmlFor="rec-title"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "projects.seriesTitle" : undefined}
+								>
 									{t.projects.seriesTitle}
 								</label>
 								<input
@@ -668,7 +719,11 @@ export function InboxView({
 							</div>
 
 							<div className="span-2">
-								<label htmlFor="rec-notes" className="field-label">
+								<label
+									htmlFor="rec-notes"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "projects.seriesNotes" : undefined}
+								>
 									{t.projects.seriesNotes}
 								</label>
 								<textarea
@@ -682,7 +737,11 @@ export function InboxView({
 							</div>
 
 							<div className="span-2">
-								<label htmlFor="rec-project" className="field-label">
+								<label
+									htmlFor="rec-project"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "projects.project" : undefined}
+								>
 									{t.projects.project}
 								</label>
 								<select
@@ -706,13 +765,16 @@ export function InboxView({
 							</div>
 
 							<div className="span-2">
-								<span className="field-label">
+								<span
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "projects.area" : undefined}
+								>
 									{t.projects.area}
 									{selectedRecProject !== null ? (
-										<span className="muted-text">
+										<UiHint id="inbox.recurrenceAreaDerived" as="span" className="muted-text">
 											{" "}
 											({t.taskEditor.derivedFromProject(selectedRecProject.title)})
-										</span>
+										</UiHint>
 									) : null}
 								</span>
 								<AreaRadioGroup
@@ -835,6 +897,7 @@ export function InboxView({
 								type="submit"
 								className="btn btn-primary"
 								data-testid="rec-create-submit"
+								data-i18n-key={import.meta.env.DEV ? "sharedActions.create" : undefined}
 								disabled={recSubmitting}
 							>
 								{recSubmitting ? t.projects.creating : t.projects.createRecurrenceBtn}
@@ -895,12 +958,14 @@ export function InboxView({
 													<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
 													<span className="task-title">{task.title}</span>
 													{proj !== undefined ? (
-														<span className="badge badge-neutral">{proj.title}</span>
+														<UiBadge category="project" className="badge badge-neutral">
+															{proj.title}
+														</UiBadge>
 													) : null}
 													{effectiveAreaId !== null ? (
-														<span className="badge badge-neutral">
+														<UiBadge category="area" className="badge badge-neutral">
 															{getAreaLabel(effectiveAreaId, lang, area?.name)}
-														</span>
+														</UiBadge>
 													) : null}
 												</div>
 												<div className="task-meta-line">
@@ -930,6 +995,7 @@ export function InboxView({
 											<button
 												type="button"
 												className="btn btn-primary btn-sm"
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
 												disabled={isBusy}
 												onClick={() => void handleQuickActivate(task)}
 											>

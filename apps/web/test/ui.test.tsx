@@ -49,17 +49,27 @@ import {
 import { DatePicker } from "../src/components/DatePicker.js";
 import { DateTimePicker } from "../src/components/DateTimePicker.js";
 import { DeadlineEditor } from "../src/components/DeadlineEditor.js";
+import { DevUiCalibrator } from "../src/components/DevUiCalibrator.js";
+import { UiBadge } from "../src/components/UiBadge.js";
+import { UiHint } from "../src/components/UiHint.js";
 import { resolveGlobalShortcut } from "../src/keyboard.js";
 import {
 	I18nProvider,
 	LANG_STORAGE_KEY,
 	en,
+	enJson,
 	formatDateTime,
 	formatDeadline,
 	formatLocalDate,
 	formatUtcLocalized,
+	getLocaleStringByKey,
+	listFlatLocaleEntries,
+	setLocaleStringByKey,
+	useI18n,
 	zh,
+	zhJson,
 } from "../src/i18n.js";
+import { UiConfigProvider } from "../src/ui-config.js";
 import { createEmptyDeadlineDraft } from "../src/validation.js";
 import { TEST_DATE, TEST_NOW_UTC, TEST_TZ, aid, createStubApi, makeProject, makeTask, pid, tid } from "./fixtures.js";
 
@@ -141,6 +151,17 @@ describe("i18n dictionary parity, date formatting, and timezone hiding", () => {
 		}
 
 		expect(collectKeyPaths(zh)).toEqual(collectKeyPaths(en));
+		expect(collectKeyPaths(zhJson)).toEqual(collectKeyPaths(enJson));
+		expect(getLocaleStringByKey(zhJson, "sharedActions.save")).toBe("保存");
+		expect(getLocaleStringByKey(enJson, "sharedActions.save")).toBe("Save");
+		expect(getLocaleStringByKey(zhJson, "__proto__.polluted")).toBeUndefined();
+		expect(getLocaleStringByKey(zhJson, "tabs.nonexistent")).toBeUndefined();
+
+		const updatedZhJson = setLocaleStringByKey(zhJson, "tabs.today", "今日2");
+		expect(getLocaleStringByKey(updatedZhJson, "tabs.today")).toBe("今日2");
+		expect(getLocaleStringByKey(zhJson, "tabs.today")).toBe("今日");
+		expect(() => setLocaleStringByKey(zhJson, "constructor.name", "x")).toThrow();
+		expect(listFlatLocaleEntries(zhJson).some((e) => e.key === "sharedActions.abandon")).toBe(true);
 
 		const plainRes = parsePlainDate("2026-12-05");
 		const isoRes = parseIsoUtc("2026-12-05T09:30:00.000Z");
@@ -3114,5 +3135,175 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 		fireEvent.click(within(trashPanel).getByTestId("restore-rule-trash-r1"));
 		await waitFor(() => expect(restoreRecCalls).toHaveLength(1));
 		expect(restoreRecCalls[0]).toEqual({ id: "trash-r1", expectedVersion: 3 });
+	});
+});
+
+describe("UI calibration visibility & runtime locale overrides", () => {
+	it("hides UiHint and UiBadge when configured hidden and shows dimmed previews in calibrationMode", () => {
+		const { unmount } = render(
+			<UiConfigProvider
+				initialConfig={{
+					hiddenHints: ["inbox.subtitle"],
+					hiddenBadgeCategories: ["aging"],
+				}}
+				initialCalibrationMode={false}
+			>
+				<UiHint id="inbox.subtitle" testId="hint-hidden">
+					Hidden hint
+				</UiHint>
+				<UiHint id="today.overdueSubtitle" testId="hint-visible">
+					Visible hint
+				</UiHint>
+				<UiBadge category="aging" testId="badge-hidden">
+					Aging 5d
+				</UiBadge>
+				<UiBadge category="status" testId="badge-visible">
+					Active
+				</UiBadge>
+			</UiConfigProvider>,
+		);
+
+		expect(screen.queryByTestId("hint-hidden")).toBeNull();
+		expect(screen.getByTestId("hint-visible")).toHaveTextContent("Visible hint");
+		expect(screen.queryByTestId("badge-hidden")).toBeNull();
+		expect(screen.getByTestId("badge-visible")).toHaveTextContent("Active");
+		unmount();
+
+		render(
+			<UiConfigProvider
+				initialConfig={{
+					hiddenHints: ["inbox.subtitle"],
+					hiddenBadgeCategories: ["aging"],
+				}}
+				initialCalibrationMode={true}
+			>
+				<UiHint id="inbox.subtitle" testId="hint-hidden">
+					Hidden hint
+				</UiHint>
+				<UiBadge category="aging" testId="badge-hidden">
+					Aging 5d
+				</UiBadge>
+			</UiConfigProvider>,
+		);
+
+		expect(screen.getByTestId("hint-hidden")).toHaveClass("ui-calibrator-hidden-preview");
+		expect(screen.getByTestId("badge-hidden")).toHaveClass("ui-calibrator-hidden-preview");
+	});
+
+	it("applies runtime locale overrides immediately in I18nProvider", () => {
+		function Probe() {
+			const { t, setLocaleOverride } = useI18n();
+			return (
+				<div>
+					<span data-testid="probe-save">{t.common.save}</span>
+					<span data-testid="probe-today">{t.tabs.today}</span>
+					<button
+						type="button"
+						data-testid="probe-override-btn"
+						onClick={() => setLocaleOverride("zh", "sharedActions.save", "保存并继续")}
+					>
+						apply
+					</button>
+				</div>
+			);
+		}
+
+		render(
+			<I18nProvider
+				initialLanguage="zh"
+				overrides={{ zh: { "tabs.today": "今日焦点" } }}
+			>
+				<Probe />
+			</I18nProvider>,
+		);
+
+		expect(screen.getByTestId("probe-today")).toHaveTextContent("今日焦点");
+		expect(screen.getByTestId("probe-save")).toHaveTextContent("保存");
+		fireEvent.click(screen.getByTestId("probe-override-btn"));
+		expect(screen.getByTestId("probe-save")).toHaveTextContent("保存并继续");
+	});
+
+	it("supports Pick Mode selection, copy rename, hint hiding, and badge category hiding in DevUiCalibrator", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+			const bodyText = typeof init?.body === "string" ? init.body : "{}";
+			const parsed = JSON.parse(bodyText) as Record<string, unknown>;
+			return new Response(JSON.stringify({ ok: true, config: parsed }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		});
+
+		try {
+			function Harness() {
+				const { t } = useI18n();
+				return (
+					<div>
+						<button
+							type="button"
+							data-testid="sample-tab"
+							data-i18n-key="tabs.today"
+							onClick={() => {
+								throw new Error("Pick Mode must intercept click before button handler");
+							}}
+						>
+							{t.tabs.today}
+						</button>
+						<UiHint id="inbox.subtitle" i18nKey="inbox.subtitlePrefix" testId="sample-hint">
+							{t.inbox.subtitlePrefix}
+						</UiHint>
+						<UiBadge category="status" i18nKey="taskStatus.Active" testId="sample-badge">
+							{t.taskStatus.Active}
+						</UiBadge>
+						<DevUiCalibrator />
+					</div>
+				);
+			}
+
+			render(
+				<I18nProvider initialLanguage="zh">
+					<UiConfigProvider initialConfig={{ hiddenHints: [], hiddenBadgeCategories: [] }}>
+						<Harness />
+					</UiConfigProvider>
+				</I18nProvider>,
+			);
+
+			fireEvent.click(screen.getByTestId("dev-calibrator-toggle"));
+			expect(screen.getByTestId("dev-calibrator-panel")).toBeInTheDocument();
+
+			// Pick Mode intercepts click on sample-tab without running button's onClick
+			fireEvent.click(screen.getByTestId("sample-tab"));
+			expect((screen.getByTestId("dev-calibrator-key-select") as HTMLSelectElement).value).toBe(
+				"tabs.today",
+			);
+
+			fireEvent.change(screen.getByTestId("dev-calibrator-value-input"), {
+				target: { value: "今日校准" },
+			});
+			fireEvent.click(screen.getByTestId("dev-calibrator-save-copy"));
+			await waitFor(() => {
+				expect(screen.getByTestId("sample-tab")).toHaveTextContent("今日校准");
+			});
+
+			// Click hint in Pick Mode and hide it
+			fireEvent.click(screen.getByTestId("sample-hint"));
+			fireEvent.click(screen.getByTestId("dev-calibrator-toggle-hint"));
+			await waitFor(() => {
+				expect(screen.getByTestId("sample-hint")).toHaveClass("ui-calibrator-hidden-preview");
+			});
+
+			// Hide status badge category
+			fireEvent.click(screen.getByTestId("dev-calibrator-badge-status"));
+			await waitFor(() => {
+				expect(screen.getByTestId("sample-badge")).toHaveClass("ui-calibrator-hidden-preview");
+			});
+
+			// Close drawer -> calibrationMode turns off -> hidden hint & badge disappear cleanly
+			fireEvent.click(screen.getByTestId("dev-calibrator-toggle"));
+			expect(screen.queryByTestId("sample-hint")).toBeNull();
+			expect(screen.queryByTestId("sample-badge")).toBeNull();
+			expect(fetchSpy).toHaveBeenCalledTimes(3);
+		} finally {
+			fetchSpy.mockRestore();
+		}
 	});
 });

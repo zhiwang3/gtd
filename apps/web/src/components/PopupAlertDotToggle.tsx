@@ -1,4 +1,5 @@
 import { useT } from "../i18n.js";
+import { UiHint } from "./UiHint.js";
 
 export interface PopupAlertDotToggleProps {
 	readonly id?: string | undefined;
@@ -22,10 +23,17 @@ export function PopupAlertDotToggle({
 
 	return (
 		<div className="popup-alert-field">
-			<label htmlFor={id} className="field-label">
+			<label
+				htmlFor={id}
+				className="field-label"
+				data-i18n-key={import.meta.env.DEV ? "alerts.popupAlertLabel" : undefined}
+			>
 				{t.alerts.popupAlertLabel}
 				{inheritedHint !== undefined && inheritedHint !== "" ? (
-					<span className="muted-text"> ({inheritedHint})</span>
+					<UiHint id="popupAlert.inheritedHint" as="span" className="muted-text">
+						{" "}
+						({inheritedHint})
+					</UiHint>
 				) : null}
 			</label>
 			<div className="popup-alert-row">

@@ -31,6 +31,8 @@ import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
+import { UiBadge } from "./UiBadge.js";
+import { UiHint } from "./UiHint.js";
 
 const ALLOWED_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
 	Inbox: ["Active", "Waiting", "Someday", "Dropped"],
@@ -434,10 +436,20 @@ export function TaskEditor({
 				<div className="modal-header">
 					<div>
 						<div className="task-title-line">
-							<h2 id="task-editor-heading">{t.taskEditor.heading}</h2>
-							<span className="badge badge-neutral" data-testid="task-editor-entity-badge">
+							<h2
+								id="task-editor-heading"
+								data-i18n-key={import.meta.env.DEV ? "taskEditor.heading" : undefined}
+							>
+								{t.taskEditor.heading}
+							</h2>
+							<UiBadge
+								category="entityType"
+								i18nKey="taskEditor.entityBadge"
+								className="badge badge-neutral"
+								testId="task-editor-entity-badge"
+							>
 								{t.taskEditor.entityBadge}
-							</span>
+							</UiBadge>
 						</div>
 						<div className="task-meta-line mono">
 							<span>
@@ -453,6 +465,7 @@ export function TaskEditor({
 						type="button"
 						className="btn btn-ghost btn-sm"
 						aria-label={t.taskEditor.closeAria}
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
 						onClick={onClose}
 					>
 						{t.common.close}
@@ -463,16 +476,23 @@ export function TaskEditor({
 				<div className="task-summary-box">
 					<div className="task-title-line">
 						<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-						<span className="badge badge-neutral">
+						<UiBadge category="status" className="badge badge-neutral">
 							{t.taskEditor.statusLabel}: {t.taskStatus[task.lifecycle.status]}
-						</span>
+						</UiBadge>
 						{availability !== null && availability !== "Ready" ? (
-							<span className={`badge badge-avail-${availability.toLowerCase()}`}>
+							<UiBadge
+								category="status"
+								className={`badge badge-avail-${availability.toLowerCase()}`}
+							>
 								{t.taskEditor.availabilityLabel}: {t.availability[availability]}
-							</span>
+							</UiBadge>
 						) : null}
 						{taskHasDate(task) ? (
-							<span
+							<UiBadge
+								category="warning"
+								i18nKey={
+									task.alertLevel === "Critical" ? "alerts.popupAlertLabel" : "alerts.viewAlertLabel"
+								}
 								className={`badge ${
 									task.alertLevel === "Critical" ? "badge-alert-critical" : "badge-alert-nudge"
 								}`}
@@ -480,15 +500,17 @@ export function TaskEditor({
 								{task.alertLevel === "Critical"
 									? t.alerts.popupAlertLabel
 									: t.alerts.viewAlertLabel}
-							</span>
+							</UiBadge>
 						) : null}
 						{currentProject !== null ? (
-							<span className="badge badge-neutral">{currentProject.title}</span>
+							<UiBadge category="project" className="badge badge-neutral">
+								{currentProject.title}
+							</UiBadge>
 						) : null}
 						{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
-							<span className="badge badge-info mono">
+							<UiBadge category="recurring" className="badge badge-info mono">
 								{t.taskEditor.recurrenceLabel} #{task.occurrenceIndex}
-							</span>
+							</UiBadge>
 						) : null}
 					</div>
 
@@ -520,13 +542,26 @@ export function TaskEditor({
 				</div>
 
 				{isConflictCopy ? (
-					<div className="alert-inline alert-warn">{t.taskEditor.conflictNotice}</div>
+					<UiHint
+						id="taskEditor.conflictNotice"
+						i18nKey="taskEditor.conflictNotice"
+						as="div"
+						className="alert-inline alert-warn"
+					>
+						{t.taskEditor.conflictNotice}
+					</UiHint>
 				) : null}
 
 				{!isConflictCopy && isFormReadOnly ? (
-					<div className="readonly-banner" role="status" data-testid="task-editor-readonly-notice">
+					<UiHint
+						id="taskEditor.readonlyNotice"
+						i18nKey="taskEditor.readonlyNotice"
+						as="div"
+						className="readonly-banner"
+						testId="task-editor-readonly-notice"
+					>
 						{t.taskEditor.readonlyNotice}
-					</div>
+					</UiHint>
 				) : null}
 
 				{error !== null ? (
@@ -544,7 +579,11 @@ export function TaskEditor({
 					<>
 						<form onSubmit={(e) => void handleSave(e)} className="detail-grid" data-testid="task-editor-form">
 							<div className="span-2">
-								<label htmlFor="te-title" className="field-label">
+								<label
+									htmlFor="te-title"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "taskEditor.titleLabel" : undefined}
+								>
 									{t.taskEditor.titleLabel}
 								</label>
 								<input
@@ -557,7 +596,11 @@ export function TaskEditor({
 							</div>
 
 							<div className="span-2">
-								<label htmlFor="te-notes" className="field-label">
+								<label
+									htmlFor="te-notes"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "taskEditor.notesLabel" : undefined}
+								>
 									{t.taskEditor.notesLabel}
 								</label>
 								<textarea
@@ -570,7 +613,11 @@ export function TaskEditor({
 							</div>
 
 							<div className="span-2">
-								<label htmlFor="te-status" className="field-label">
+								<label
+									htmlFor="te-status"
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "taskEditor.statusFieldLabel" : undefined}
+								>
 									{t.taskEditor.statusFieldLabel}
 								</label>
 								<select
@@ -589,13 +636,16 @@ export function TaskEditor({
 							</div>
 
 							<div className="span-2">
-								<span className="field-label">
+								<span
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "taskEditor.areaLabel" : undefined}
+								>
 									{t.taskEditor.areaLabel}
 									{currentProject !== null ? (
-										<span className="muted-text">
+										<UiHint id="taskEditor.areaDerived" as="span" className="muted-text">
 											{" "}
 											({t.taskEditor.derivedFromProject(currentProject.title)})
-										</span>
+										</UiHint>
 									) : null}
 								</span>
 								<AreaRadioGroup
@@ -613,7 +663,11 @@ export function TaskEditor({
 							{showSchedulingFields ? (
 								<>
 									<div>
-										<label htmlFor="te-scheduled" className="field-label">
+										<label
+											htmlFor="te-scheduled"
+											className="field-label"
+											data-i18n-key={import.meta.env.DEV ? "taskEditor.scheduledLabel" : undefined}
+										>
 											{t.taskEditor.scheduledLabel}
 										</label>
 										<DatePicker
@@ -628,7 +682,11 @@ export function TaskEditor({
 
 									{showWarningLeadField ? (
 										<div>
-											<label htmlFor="te-lead" className="field-label">
+											<label
+												htmlFor="te-lead"
+												className="field-label"
+												data-i18n-key={import.meta.env.DEV ? "taskEditor.warningLeadLabel" : undefined}
+											>
 												{t.taskEditor.warningLeadLabel}
 											</label>
 											<input
@@ -725,6 +783,7 @@ export function TaskEditor({
 									className="btn btn-primary"
 									disabled={isFormReadOnly || busy}
 									data-testid="task-editor-save"
+									data-i18n-key={import.meta.env.DEV ? "sharedActions.save" : undefined}
 								>
 									{busy ? t.taskEditor.saving : t.taskEditor.saveChanges}
 								</button>
@@ -739,6 +798,7 @@ export function TaskEditor({
 									className="btn btn-ghost btn-sm text-danger"
 									disabled={task.deletedAt !== null || busy}
 									data-testid="task-editor-delete"
+									data-i18n-key={import.meta.env.DEV ? "sharedActions.delete" : undefined}
 									onClick={() => setConfirmDelete(true)}
 								>
 									{t.taskEditor.deleteTask}
@@ -761,6 +821,7 @@ export function TaskEditor({
 										className="btn btn-ghost btn-sm text-danger"
 										disabled={busy}
 										data-testid="task-editor-confirm-delete"
+										data-i18n-key={import.meta.env.DEV ? "sharedActions.confirmDelete" : undefined}
 										onClick={() => void handleDelete()}
 									>
 										{t.taskEditor.confirmDelete}
@@ -769,6 +830,7 @@ export function TaskEditor({
 										type="button"
 										className="btn btn-ghost btn-sm"
 										disabled={busy}
+										data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
 										onClick={() => setConfirmDelete(false)}
 									>
 										{t.common.cancel}

@@ -102,6 +102,13 @@ async function pickCalendarDate(page, triggerSelector, targetYmd) {
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gtd-live-web-e2e-"));
 process.env.GTD_DATA_DIR = tempDir;
 
+const LOCALE_ZH_PATH = path.resolve(WEB_ROOT, "src/locales/zh.json");
+const LOCALE_EN_PATH = path.resolve(WEB_ROOT, "src/locales/en.json");
+const UI_CONFIG_PATH = path.resolve(WEB_ROOT, "src/ui-config.json");
+const ORIGINAL_ZH_JSON = fs.readFileSync(LOCALE_ZH_PATH, "utf8");
+const ORIGINAL_EN_JSON = fs.readFileSync(LOCALE_EN_PATH, "utf8");
+const ORIGINAL_UI_CONFIG_JSON = fs.readFileSync(UI_CONFIG_PATH, "utf8");
+
 let daemonChild = null;
 let viteServer = null;
 let browser = null;
@@ -992,6 +999,68 @@ try {
 	await page.click('[data-testid="browse-subtab-tasks"]');
 	await page.locator('[data-testid^="browse-task-"]', { hasText: "Daily Filter Check" }).filter({ hasText: "occ #2" }).waitFor({ state: "visible" });
 
+	// 11b. DevUiCalibrator end-to-end persistence in Vite dev server: rename copy, hide UiHint, hide UiBadge category, reload and verify disk persistence
+	await page.keyboard.press("2");
+	await page.waitForSelector('main[data-ready="today"]');
+	await page.locator('[data-ui-hint="today.localDate"]').waitFor({ state: "visible" });
+	const statusBadgeCountBefore = await page
+		.locator('[data-testid="today-committed-section"] [data-ui-badge-category="status"]')
+		.count();
+	assert.ok(statusBadgeCountBefore > 0, "Expected visible status badges in Today before calibration");
+
+	await page.click('[data-testid="dev-calibrator-toggle"]');
+	await page.locator('[data-testid="dev-calibrator-panel"]').waitFor({ state: "visible" });
+
+	// Pick Mode: click tab-today -> selects tabs.today -> rename and save to disk
+	await page.click('[data-testid="tab-today"]');
+	assert.equal(
+		await page.locator('[data-testid="dev-calibrator-key-select"]').inputValue(),
+		"tabs.today",
+	);
+	await page.fill('[data-testid="dev-calibrator-value-input"]', "Today Calibrated");
+	const localePostPromise = page.waitForResponse(
+		(res) => res.url().includes("/__dev-ui-calibrator/locale") && res.status() === 200,
+	);
+	await page.click('[data-testid="dev-calibrator-save-copy"]');
+	await localePostPromise;
+	await page.locator('[data-testid="tab-today"]', { hasText: "Today Calibrated" }).waitFor({
+		state: "visible",
+	});
+
+	// Pick Mode: click UiHint today.localDate and hide it
+	await page.click('[data-ui-hint="today.localDate"]');
+	const hintConfigPostPromise = page.waitForResponse(
+		(res) => res.url().includes("/__dev-ui-calibrator/config") && res.status() === 200,
+	);
+	await page.click('[data-testid="dev-calibrator-toggle-hint"]');
+	await hintConfigPostPromise;
+	assert.ok(
+		(await page.locator('[data-ui-hint="today.localDate"]').getAttribute("class"))?.includes(
+			"ui-calibrator-hidden-preview",
+		),
+	);
+
+	// Hide entire "status" badge category
+	const badgeConfigPostPromise = page.waitForResponse(
+		(res) => res.url().includes("/__dev-ui-calibrator/config") && res.status() === 200,
+	);
+	await page.click('[data-testid="dev-calibrator-badge-status"]');
+	await badgeConfigPostPromise;
+
+	// Reload page and verify all 3 changes persisted from disk (calibrationMode resets to false)
+	await page.reload({ waitUntil: "domcontentloaded" });
+	await page.waitForSelector('main[data-ready="today"]');
+	await page.locator('[data-testid="tab-today"]', { hasText: "Today Calibrated" }).waitFor({
+		state: "visible",
+	});
+	assert.equal(await page.locator('[data-ui-hint="today.localDate"]').count(), 0);
+	assert.equal(
+		await page
+			.locator('[data-testid="today-committed-section"] [data-ui-badge-category="status"]')
+			.count(),
+		0,
+	);
+
 	assert.equal(await page.locator('input[type="date"], input[type="datetime-local"], input[type="time"]').count(), 0);
 	assert.equal(consoleErrors.length, 0, `Console errors detected: ${consoleErrors.join(" | ")} (HTTP: ${http4xx5xx.join(" | ")})`);
 	assert.equal(pageErrors.length, 0, `Page errors detected: ${pageErrors.join(" | ")}`);
@@ -1073,4 +1142,7 @@ try {
 		await new Promise((resolve) => daemonChild.once("close", resolve));
 	}
 	fs.rmSync(tempDir, { recursive: true, force: true });
+	fs.writeFileSync(LOCALE_ZH_PATH, ORIGINAL_ZH_JSON, "utf8");
+	fs.writeFileSync(LOCALE_EN_PATH, ORIGINAL_EN_JSON, "utf8");
+	fs.writeFileSync(UI_CONFIG_PATH, ORIGINAL_UI_CONFIG_JSON, "utf8");
 }
