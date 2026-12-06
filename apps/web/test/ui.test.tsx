@@ -406,13 +406,15 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		render(<App api={api} initialTab="inbox" pollAlertsMs={0} />);
 		const card = await screen.findByTestId("inbox-item-inb-a");
 
-		// Removed UI elements (including Recycle Bin which moved to Browse)
+		// Removed UI elements (including Recycle Bin which moved to Browse and header Quick Capture button)
+		expect(screen.queryByTestId("open-quick-capture-btn")).toBeNull();
+		expect(screen.queryByTestId("inbox-open-quick-capture")).toBeNull();
 		expect(screen.queryByTestId("inbox-batch-form")).toBeNull();
 		expect(screen.queryByRole("button", { name: zh.inbox.triageBtn })).toBeNull();
 		expect(screen.queryByTestId("edit-task-inb-a")).toBeNull();
 		expect(screen.queryByTestId("inbox-recycle-bin")).toBeNull();
-		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("新建任务");
-		expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("新建任务");
+		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("新建");
+		expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("新建");
 		expect(card).toHaveTextContent("工作");
 		expect(card).not.toHaveTextContent(/重要|普通|不急|P1|P2|P3/);
 
@@ -475,18 +477,22 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		render(<App api={api} initialTab="inbox" pollAlertsMs={0} />);
 		await screen.findByTestId("inline-quick-create-form");
 
-		// 1) Inline quick-create defaults to area-other
+		// 1) Inline quick-create defaults to area-other and Silent alert, hides warningLeadDays until deadline set
 		expect((screen.getByTestId("inline-qc-area-area-other") as HTMLInputElement).checked).toBe(true);
+		expect((screen.getByTestId("inline-qc-alert") as HTMLSelectElement).value).toBe("Silent");
+		expect(screen.queryByTestId("inline-qc-lead")).toBeNull();
 		fireEvent.click(screen.getByTestId("inline-qc-area-area-life"));
 		fireEvent.change(screen.getByTestId("inline-qc-title"), { target: { value: "Buy groceries" } });
 		fireEvent.submit(screen.getByTestId("inline-quick-create-form"));
 		await waitFor(() => expect(captureCalls).toHaveLength(1));
-		expect(captureCalls[0]).toEqual({ title: "Buy groceries", areaId: "area-life" });
+		expect(captureCalls[0]).toEqual({ title: "Buy groceries", areaId: "area-life", alertLevel: "Silent" });
 
-		// 2) Switch to New Project mode
+		// 2) Switch to New Project mode (default Silent, conditional warningLeadDays)
 		fireEvent.click(screen.getByTestId("new-task-mode-project"));
 		const projForm = await screen.findByTestId("create-project-form");
 		expect((within(projForm).getByTestId("proj-create-area-area-other") as HTMLInputElement).checked).toBe(true);
+		expect((within(projForm).getByTestId("proj-create-alert") as HTMLSelectElement).value).toBe("Silent");
+		expect(within(projForm).queryByTestId("proj-create-lead")).toBeNull();
 		fireEvent.change(within(projForm).getByLabelText(zh.projects.projectTitle), {
 			target: { value: "Launch V4" },
 		});
@@ -494,12 +500,13 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		fireEvent.submit(projForm);
 		await waitFor(() => expect(createProjCalls).toHaveLength(1));
 		expect(createProjCalls[0]).toEqual(
-			expect.objectContaining({ title: "Launch V4", areaId: "area-work", status: "Active" }),
+			expect.objectContaining({ title: "Launch V4", areaId: "area-work", status: "Active", alertLevel: "Silent" }),
 		);
 
-		// 3) Switch to New Recurrence mode
+		// 3) Switch to New Recurrence mode (hides mode selector -> StrictCalendar, supports Start Date / Date Type)
 		fireEvent.click(screen.getByTestId("new-task-mode-recurrence"));
 		const recForm = await screen.findByTestId("create-recurrence-form");
+		expect(within(recForm).queryByLabelText(zh.projects.mode)).toBeNull();
 		const anchorFieldSelect = within(recForm).getByLabelText(zh.projects.anchorField) as HTMLSelectElement;
 		expect([...anchorFieldSelect.options].map((o) => o.textContent)).toContain("开始日期");
 		fireEvent.change(within(recForm).getByLabelText(zh.projects.seriesTitle), {
@@ -514,8 +521,10 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 			expect.objectContaining({
 				title: "Weekly Review",
 				notes: "Every Friday afternoon",
+				mode: "StrictCalendar",
 				anchorField: "scheduled",
 				areaId: "area-other",
+				alertLevel: "Silent",
 			}),
 		);
 	});
@@ -764,14 +773,14 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		const dueSection = screen.getByTestId("today-scheduled-section");
 		expect(dueSection).toHaveTextContent("到期 (3)");
 		expect(within(dueSection).getByTestId("due-kind-badge-sched-1")).toHaveTextContent("开始到期");
-		expect(within(dueSection).getByTestId("due-kind-badge-due-dl-1")).toHaveTextContent("硬截止到期");
+		expect(within(dueSection).getByTestId("due-kind-badge-due-dl-1")).toHaveTextContent("截止到期");
 		expect(within(dueSection).getByTestId("due-kind-badge-due-fu-1")).toHaveTextContent("等待到期");
 		expect(within(dueSection).getByTestId("due-activate-due-fu-1")).toHaveTextContent("转为活跃");
 
 		// Overdue section: check 3 distinct category badges ("开始日期逾期") + tailored actions
 		const overdueSection = screen.getByTestId("today-overdue-section");
 		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-sched")).toHaveTextContent("开始日期逾期");
-		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-dl")).toHaveTextContent("硬截止逾期");
+		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-dl")).toHaveTextContent("截止日期逾期");
 		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-fu")).toHaveTextContent("等待跟进逾期");
 
 		// waitingFollowUp overdue has NO Wait button
@@ -1155,8 +1164,8 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		const statusSelect = within(editor).getByTestId("task-editor-status") as HTMLSelectElement;
 		expect([...statusSelect.options].map((o) => o.value)).toEqual([
 			"Active",
-			"Someday",
 			"Waiting",
+			"Someday",
 			"Done",
 			"Dropped",
 		]);
@@ -1185,11 +1194,15 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(within(editor).queryByLabelText(zh.taskEditor.scheduledLabel)).toBeNull();
 		expect(within(editor).queryByLabelText(zh.deadline.label)).toBeNull();
 
-		// Switch back to Active and edit title -> single updateTask
+		// Switch back to Active and edit title -> single updateTask (area & alertLevel inherited/disabled)
 		fireEvent.change(statusSelect, { target: { value: "Active" } });
 		const workRadio = within(editor).getByTestId("te-area-area-work") as HTMLInputElement;
 		expect(workRadio.checked).toBe(true);
 		expect(workRadio.disabled).toBe(true);
+		const alertSelect = within(editor).getByLabelText(zh.taskEditor.alertLevelLabel, {
+			exact: false,
+		}) as HTMLSelectElement;
+		expect(alertSelect.disabled).toBe(true);
 		expect(editor).toHaveTextContent(zh.taskEditor.derivedFromProject("Alpha Project"));
 
 		fireEvent.change(within(editor).getByLabelText(zh.taskEditor.titleLabel), {
@@ -1206,6 +1219,7 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			}),
 		});
 		expect(updateCalls[0]?.payload.areaId).toBeUndefined();
+		expect(updateCalls[0]?.payload.alertLevel).toBeUndefined();
 
 		// Transition to Waiting with follow-up in unified form -> sends transitionTask with waitingOn: "外部"
 		fireEvent.change(within(editor).getByTestId("task-editor-status"), {
@@ -1425,14 +1439,20 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(screen.queryByTestId("project-editor-modal")).toBeNull();
 		fireEvent.keyDown(window, { key: "Escape" });
 
-		// Clicking Stalled (Completed) project opens ProjectEditor in read-only mode until Reopen clicked
+		// Clicking Stalled (Completed) project opens ProjectEditor in read-only mode until Status switched to Active & saved
 		fireEvent.click(screen.getByTestId("stalled-project-proj-closed"));
 		const closedModal = await screen.findByTestId("project-editor-modal");
+		expect(within(closedModal).getByTestId("project-editor-entity-badge")).toHaveTextContent("项目");
 		expect(within(closedModal).getByTestId("project-editor-readonly-notice")).toBeInTheDocument();
 		expect((within(closedModal).getByLabelText(zh.projectEditor.titleLabel) as HTMLInputElement).disabled).toBe(true);
 		expect((within(closedModal).getByTestId("project-editor-save") as HTMLButtonElement).disabled).toBe(true);
 
-		fireEvent.click(within(closedModal).getByTestId("project-editor-reopen"));
+		const projStatusSelect = within(closedModal).getByTestId("project-editor-status") as HTMLSelectElement;
+		expect([...projStatusSelect.options].map((o) => o.value)).toEqual(["Completed", "Active"]);
+		fireEvent.change(projStatusSelect, { target: { value: "Active" } });
+		expect((within(closedModal).getByLabelText(zh.projectEditor.titleLabel) as HTMLInputElement).disabled).toBe(false);
+		expect((within(closedModal).getByTestId("project-editor-save") as HTMLButtonElement).disabled).toBe(false);
+		fireEvent.submit(within(closedModal).getByTestId("project-editor-form"));
 		await waitFor(() => expect(transitionProjectCalls).toHaveLength(1));
 		expect(transitionProjectCalls[0]).toEqual({
 			id: "proj-closed",
@@ -1968,11 +1988,11 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 
 		render(<App api={api} initialTab="review" pollAlertsMs={0} />);
 
-		// Summary counters match MECE totals; conflicts section is hidden when 0 conflicts
+		// Summary counters match MECE totals (excluding inactive recurrences); conflicts section is hidden when 0 conflicts
 		expect(await screen.findByTestId("review-stat-exceptions")).toHaveTextContent("1");
 		expect(screen.getByTestId("review-stat-active-pool")).toHaveTextContent("3");
 		expect(screen.getByTestId("review-stat-waiting-pool")).toHaveTextContent("3");
-		expect(screen.getByTestId("review-stat-inactive-pool")).toHaveTextContent("3");
+		expect(screen.getByTestId("review-stat-inactive-pool")).toHaveTextContent("2");
 		expect(screen.queryByTestId("review-conflicts-section")).toBeNull();
 
 		// Active Pool: aging badge ONLY when isAging === true, NO Mark Reviewed button, quick actions work
@@ -2059,16 +2079,18 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 			payload: { targetStatus: "Someday", expectedVersion: 3 },
 		});
 
-		// Inactive Incubation Pool: collapsed by default
+		// Inactive Pool: collapsed by default, total excludes inactive recurrences
 		const inactiveToggle = screen.getByTestId("review-inactive-toggle");
 		expect(inactiveToggle).toHaveAttribute("aria-expanded", "false");
-		expect(inactiveToggle).toHaveTextContent("非活跃孵化池 (3)");
+		expect(inactiveToggle).toHaveTextContent("非活跃池 (2)");
 		expect(screen.queryByTestId("review-inactive-expanded")).toBeNull();
 
-		// Expand Inactive Incubation Pool -> ZERO aging badges, editors & Add to Today work
+		// Expand Inactive Pool -> ZERO aging badges, ZERO inactive recurrences list, editors & Add to Today work
 		fireEvent.click(inactiveToggle);
 		const inactiveExpanded = await screen.findByTestId("review-inactive-expanded");
 		expect(inactiveExpanded).not.toHaveTextContent(/已老化|Aging \d+d/);
+		expect(within(inactiveExpanded).queryByTestId("review-inactive-recurrences-list")).toBeNull();
+		expect(within(inactiveExpanded).queryByTestId("inactive-pool-recurrence-in-rule")).toBeNull();
 
 		// Add to Today from Inactive Pool transitions Someday -> Active -> commitForToday
 		fireEvent.click(within(inactiveExpanded).getByTestId("review-inactive-today-in-task"));
@@ -2084,17 +2106,12 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		expect(await screen.findByTestId("project-editor-modal")).toBeInTheDocument();
 		fireEvent.keyDown(window, { key: "Escape" });
 
-		// Clicking inactive recurrence opens RecurrenceEditor
-		fireEvent.click(within(inactiveExpanded).getByTestId("inactive-pool-recurrence-in-rule"));
-		expect(await screen.findByTestId("recurrence-editor-modal")).toBeInTheDocument();
-		fireEvent.keyDown(window, { key: "Escape" });
-
-		// Switch to English and check "Aging 9d" / "Aging 12d" / "Reset Aging" / "Inactive Incubation Pool (3)"
+		// Switch to English and check "Aging 9d" / "Aging 12d" / "Reset Aging" / "Inactive Pool (2)"
 		fireEvent.click(screen.getByTestId("header-lang-en"));
 		expect(within(activeSection).getByTestId("aging-badge-ap-aging")).toHaveTextContent("Aging 9d");
 		expect(within(waitingSection).getByTestId("aging-waiting-badge-wp-aging")).toHaveTextContent("Aging 12d");
 		expect(within(waitingSection).getByTestId("review-reset-aging-wp-aging")).toHaveTextContent("Reset Aging");
-		expect(inactiveToggle).toHaveTextContent("Inactive Incubation Pool (3)");
+		expect(inactiveToggle).toHaveTextContent("Inactive Pool (2)");
 	});
 });
 
@@ -2207,29 +2224,29 @@ describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 la
 		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
 
 		expect(await screen.findByTestId("tab-projects")).toHaveTextContent("Browse");
-		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("New Task");
+		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("Create");
 		expect(screen.getByTestId("today-committed-section")).toHaveTextContent("Committed for Today");
 		expect(screen.getByTestId("today-committed-section")).not.toHaveTextContent("Ready");
 
-		// Open TaskEditor from Today row -> transition Waiting -> Active via unified #te-status
+		// Open TaskEditor from Today row -> Waiting strictly filters ALLOWED_TASK_TRANSITIONS
 		fireEvent.click(screen.getByTestId("today-item-wait-en-1"));
 		const editor = await screen.findByTestId("task-editor-modal");
+		expect(within(editor).getByRole("heading", { level: 2 })).toHaveTextContent("Edit");
+		expect(within(editor).getByTestId("task-editor-entity-badge")).toHaveTextContent("Task");
 		const targetSelect = within(editor).getByTestId("task-editor-status") as HTMLSelectElement;
 		expect([...targetSelect.options].map((o) => o.value)).toEqual([
-			"Active",
-			"Someday",
 			"Waiting",
+			"Active",
 			"Done",
 			"Dropped",
 		]);
 		expect([...targetSelect.options].map((o) => o.textContent)).toEqual([
-			"Active",
-			"Inactive",
 			"Waiting",
+			"Active",
 			"Completed",
 			"Abandoned",
 		]);
-		expect(within(editor).getByRole("button", { name: "Delete Task" })).toBeInTheDocument();
+		expect(within(editor).getByRole("button", { name: "Delete" })).toBeInTheDocument();
 
 		fireEvent.change(targetSelect, { target: { value: "Active" } });
 		fireEvent.submit(within(editor).getByTestId("task-editor-form"));
@@ -2435,5 +2452,305 @@ describe("Tab hotkeys, alert strip persistence, and 409 conflict banner", () => 
 		const conflictBanner = await screen.findByTestId("conflict-recorded-banner");
 		fireEvent.click(within(conflictBanner).getByRole("button", { name: zh.alerts.resolveInReview }));
 		expect(await screen.findByTestId("review-view")).toBeInTheDocument();
+	});
+});
+
+describe("Round 6 Unification: Exceptions auto-hide, 5-item Paging, Transition Guards, & Project Alert Inheritance", () => {
+	it("hides entire Exceptions section when empty, orders Tasks before Projects, and pages pools at 5 items with clamp-on-shrink", async () => {
+		const activeTasks = Array.from({ length: 6 }, (_, idx) =>
+			makeTask({
+				id: tid(`ap-t-${idx + 1}`),
+				title: `Paged Task ${idx + 1}`,
+				lifecycle: { status: "Active" },
+				version: 1,
+			}),
+		);
+		let currentTasks = [...activeTasks];
+		const activeProj = makeProject({ id: pid("ap-p-1"), title: "Order Check Project", status: "Active", version: 1 });
+		const emptyReview = (): ReviewWindow => ({
+			localDate: TEST_DATE,
+			stalledProjects: [],
+			waitingOnlyProjects: [],
+			dependencyBrokenTasks: [],
+			blockedBySomedayTasks: [],
+			agingInProgressTasks: [],
+			agingWaitingTasks: [],
+			dueSomedayTasks: [],
+			unresolvedConflicts: [],
+			inboxCount: 0,
+			activePoolTasks: currentTasks.map((task) => ({
+				task,
+				ageDays: 1,
+				thresholdDays: 7,
+				isAging: false,
+			})),
+			activePoolProjects: [
+				{
+					project: activeProj,
+					latestActivityAt: TEST_NOW_UTC,
+					ageDays: 1,
+					thresholdDays: 7,
+					isAging: false,
+				},
+			],
+			waitingPoolTasks: [],
+			inactivePoolTasks: [],
+			inactivePoolProjects: [],
+			inactivePoolRecurrences: [],
+		});
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				projects: [activeProj],
+				tasks: currentTasks,
+			}),
+			getReviewWindow: async () => emptyReview(),
+			transitionTask: async (id, payload) => {
+				const found = currentTasks.find((t) => t.id === id) ?? activeTasks[0]!;
+				currentTasks = currentTasks.filter((t) => t.id !== id);
+				return {
+					status: "applied",
+					task: { ...found, lifecycle: { status: payload.targetStatus }, version: found.version + 1 } as Task,
+					changedTasks: [found],
+				};
+			},
+		});
+
+		render(<App api={api} initialTab="review" pollAlertsMs={0} />);
+		await screen.findByTestId("review-active-pool-section");
+
+		// Empty exceptions hides entire exceptions section and both subsections
+		expect(screen.queryByTestId("review-exceptions-section")).toBeNull();
+		expect(screen.queryByTestId("review-conflicts-section")).toBeNull();
+		expect(screen.queryByTestId("review-stalled-projects-section")).toBeNull();
+
+		// Active pool orders Tasks panel BEFORE Projects panel in DOM
+		const activePool = screen.getByTestId("review-active-pool-section");
+		const tasksList = within(activePool).getByTestId("review-active-tasks-list");
+		const projectsList = within(activePool).getByTestId("review-active-projects-list");
+		expect(Boolean(tasksList.compareDocumentPosition(projectsList) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+		// Page 1 shows 5 items (#1..#5) and pagination bar "第 1 / 2 页"
+		expect(within(tasksList).getAllByTestId(/^active-pool-task-/)).toHaveLength(5);
+		expect(within(tasksList).getByTestId("review-active-tasks-page-info")).toHaveTextContent("第 1 / 2 页");
+		expect((within(tasksList).getByTestId("review-active-tasks-prev") as HTMLButtonElement).disabled).toBe(true);
+		expect((within(tasksList).getByTestId("review-active-tasks-next") as HTMLButtonElement).disabled).toBe(false);
+
+		// Go to Page 2 -> shows only #6 ("Paged Task 6"), Next disabled
+		fireEvent.click(within(tasksList).getByTestId("review-active-tasks-next"));
+		expect(within(tasksList).getAllByTestId(/^active-pool-task-/)).toHaveLength(1);
+		expect(within(tasksList).getByTestId("active-pool-task-ap-t-6")).toBeInTheDocument();
+		expect(within(tasksList).getByTestId("review-active-tasks-page-info")).toHaveTextContent("第 2 / 2 页");
+		expect((within(tasksList).getByTestId("review-active-tasks-next") as HTMLButtonElement).disabled).toBe(true);
+
+		// Archiving/moving item #6 on page 2 clamps back to page 1 cleanly (5 items left, no empty page, pagination hidden)
+		fireEvent.click(within(tasksList).getByTestId("review-active-inactive-ap-t-6"));
+		await waitFor(() => {
+			expect(within(tasksList).queryByTestId("review-active-tasks-pagination")).toBeNull();
+		});
+		expect(within(tasksList).getAllByTestId(/^active-pool-task-/)).toHaveLength(5);
+		expect(within(tasksList).getByTestId("active-pool-task-ap-t-5")).toBeInTheDocument();
+	});
+
+	it("enforces Inbox state transitions, Recurrence project inheritance/inactive creation, and ProjectEditor atomic Save", async () => {
+		const updateProjCalls: Array<{ id: string; payload: UpdateProjectPayload }> = [];
+		const transProjCalls: Array<{ id: string; payload: TransitionProjectPayload }> = [];
+		const createRecCalls: unknown[] = [];
+		const updateRecCalls: Array<{ id: string; payload: UpdateRecurrencePayload }> = [];
+
+		const activeProj = makeProject({
+			id: pid("p-inherit"),
+			title: "Alert Work Project",
+			status: "Active",
+			areaId: aid("area-work"),
+			alertLevel: "Nudge",
+			hardDeadline: { kind: "date", date: TEST_DATE, tz: DEFAULT_BEIJING_TZ },
+			warningLeadDays: 3,
+			version: 2,
+		});
+		const closedProj = makeProject({
+			id: pid("p-closed"),
+			title: "Closed Parent",
+			status: "Completed",
+			completedAt: TEST_NOW_UTC,
+			areaId: aid("area-study"),
+			alertLevel: "Critical",
+			version: 4,
+		});
+		const inboxTask = makeTask({
+			id: tid("inb-strict"),
+			title: "Strict Inbox Item",
+			lifecycle: { status: "Inbox" },
+			version: 1,
+		});
+		const childTask = makeTask({
+			id: tid("child-open"),
+			title: "Child Open",
+			projectId: activeProj.id,
+			lifecycle: { status: "Active" },
+			version: 1,
+		});
+		const standaloneRule = makeRecurrenceRule({
+			id: rid("rec-bound"),
+			title: "Attachable Rule",
+			projectId: null,
+			areaId: aid("area-life"),
+			alertLevel: "Silent",
+			active: false,
+			version: 3,
+		});
+		const closedBoundRule = makeRecurrenceRule({
+			id: rid("rec-closed-bound"),
+			title: "Closed Parent Rule",
+			projectId: closedProj.id,
+			areaId: null,
+			alertLevel: "Critical",
+			active: false,
+			version: 2,
+		});
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				projects: [activeProj, closedProj],
+				tasks: [inboxTask, childTask],
+				recurrenceRules: [standaloneRule, closedBoundRule],
+			}),
+			createRecurrence: async (payload) => {
+				createRecCalls.push(payload);
+				return {
+					rule: makeRecurrenceRule({
+						id: rid("rec-paused-new"),
+						title: payload.title,
+						projectId: payload.projectId ?? null,
+						areaId: payload.areaId ?? null,
+						alertLevel: payload.alertLevel ?? "Nudge",
+						active: true,
+						version: 1,
+					}),
+					firstTask: makeTask({ id: tid("rec-first-1"), title: payload.title }),
+				};
+			},
+			updateRecurrence: async (id, payload) => {
+				updateRecCalls.push({ id, payload });
+				return { rule: { ...standaloneRule, ...payload, id: rid(id), version: 4 } as RecurrenceRule };
+			},
+			transitionProject: async (id, payload) => {
+				transProjCalls.push({ id, payload });
+				return {
+					project: { ...closedProj, id: pid(id), status: payload.targetStatus, version: payload.expectedVersion! + 1 },
+				};
+			},
+			updateProject: async (id, payload) => {
+				updateProjCalls.push({ id, payload });
+				return { project: { ...closedProj, id: pid(id), version: payload.expectedVersion! + 1 } };
+			},
+		});
+
+		render(<App api={api} initialTab="inbox" pollAlertsMs={0} />);
+
+		// 1) Inbox Task in TaskEditor strictly forbids Inbox -> Done
+		fireEvent.click(await screen.findByTestId("inbox-item-inb-strict"));
+		const teModal = await screen.findByTestId("task-editor-modal");
+		expect(within(teModal).getByTestId("task-editor-entity-badge")).toHaveTextContent("任务");
+		const inbStatus = within(teModal).getByTestId("task-editor-status") as HTMLSelectElement;
+		expect([...inbStatus.options].map((o) => o.value)).toEqual(["Inbox", "Active", "Waiting", "Someday", "Dropped"]);
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// 2) Inbox New Recurrence binds to project -> disables & inherits area + alertLevel; Status=Inactive chains updateRecurrence
+		fireEvent.click(screen.getByTestId("new-task-mode-recurrence"));
+		const recForm = await screen.findByTestId("create-recurrence-form");
+		fireEvent.change(within(recForm).getByTestId("rec-create-title"), { target: { value: "Paused Project Routine" } });
+		fireEvent.change(within(recForm).getByTestId("rec-create-project"), { target: { value: "p-inherit" } });
+		expect((within(recForm).getByTestId("rec-create-area-area-work") as HTMLInputElement).checked).toBe(true);
+		expect((within(recForm).getByTestId("rec-create-area-area-work") as HTMLInputElement).disabled).toBe(true);
+		expect((within(recForm).getByTestId("rec-create-alert") as HTMLSelectElement).value).toBe("Nudge");
+		expect((within(recForm).getByTestId("rec-create-alert") as HTMLSelectElement).disabled).toBe(true);
+		fireEvent.change(within(recForm).getByTestId("rec-create-active"), { target: { value: "false" } });
+		fireEvent.submit(recForm);
+
+		await waitFor(() => expect(createRecCalls).toHaveLength(1));
+		expect(createRecCalls[0]).toEqual(
+			expect.objectContaining({
+				title: "Paused Project Routine",
+				projectId: "p-inherit",
+				areaId: null,
+				mode: "StrictCalendar",
+			}),
+		);
+		expect((createRecCalls[0] as Record<string, unknown>)["alertLevel"]).toBeUndefined();
+		await waitFor(() => expect(updateRecCalls).toHaveLength(1));
+		expect(updateRecCalls[0]).toEqual({ id: "rec-paused-new", payload: { expectedVersion: 1, active: false } });
+
+		// 3) Browse Recurrences -> RecurrenceEditor hides mode, attaches open project -> inherits & disables area + alert; closed bound rule disables active="true"
+		fireEvent.keyDown(document.body, { key: "5" });
+		fireEvent.click(await screen.findByTestId("browse-subtab-recurrences"));
+		fireEvent.click(await screen.findByTestId("recurrence-rule-rec-bound"));
+		const reModal = await screen.findByTestId("recurrence-editor-modal");
+		expect(within(reModal).getByTestId("recurrence-editor-entity-badge")).toHaveTextContent("周期任务");
+		expect(within(reModal).queryByLabelText(zh.recurrenceEditor.modeLabel)).toBeNull();
+		fireEvent.change(within(reModal).getByTestId("recurrence-editor-project"), { target: { value: "p-inherit" } });
+		expect((within(reModal).getByTestId("re-area-area-work") as HTMLInputElement).checked).toBe(true);
+		expect((within(reModal).getByTestId("re-area-area-work") as HTMLInputElement).disabled).toBe(true);
+		expect((within(reModal).getByTestId("recurrence-editor-alert") as HTMLSelectElement).value).toBe("Nudge");
+		expect((within(reModal).getByTestId("recurrence-editor-alert") as HTMLSelectElement).disabled).toBe(true);
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// Open rule already bound to closed parent in Browse Closed tab -> closedProjectHint & active=true disabled
+		fireEvent.click(screen.getByTestId("browse-subtab-closed"));
+		fireEvent.click(await screen.findByTestId("closed-rule-rec-closed-bound"));
+		const reClosedModal = await screen.findByTestId("recurrence-editor-modal");
+		expect((within(reClosedModal).getByTestId("re-area-area-study") as HTMLInputElement).disabled).toBe(true);
+		expect((within(reClosedModal).getByTestId("recurrence-editor-alert") as HTMLSelectElement).value).toBe("Critical");
+		expect((within(reClosedModal).getByTestId("recurrence-editor-alert") as HTMLSelectElement).disabled).toBe(true);
+		expect(within(reClosedModal).getByTestId("recurrence-editor-closed-project-hint")).toBeInTheDocument();
+		const activeOpt = within(reClosedModal)
+			.getByTestId("recurrence-editor-active")
+			.querySelector('option[value="true"]') as HTMLOptionElement;
+		expect(activeOpt.disabled).toBe(true);
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// 4) Browse Closed Project -> ProjectEditor unified Status -> Active + rename chains transitionProject then updateProject
+		fireEvent.click(await screen.findByTestId("closed-project-p-closed"));
+		const peClosed = await screen.findByTestId("project-editor-modal");
+		fireEvent.change(within(peClosed).getByTestId("project-editor-status"), { target: { value: "Active" } });
+		fireEvent.change(within(peClosed).getByLabelText(zh.projectEditor.titleLabel), {
+			target: { value: "Reopened Parent" },
+		});
+		fireEvent.submit(within(peClosed).getByTestId("project-editor-form"));
+		await waitFor(() => expect(transProjCalls).toHaveLength(1));
+		expect(transProjCalls[0]).toEqual({ id: "p-closed", payload: { targetStatus: "Active", expectedVersion: 4 } });
+		await waitFor(() => expect(updateProjCalls).toHaveLength(1));
+		expect(updateProjCalls[0]).toEqual({
+			id: "p-closed",
+			payload: expect.objectContaining({
+				expectedVersion: 5,
+				title: "Reopened Parent",
+			}),
+		});
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		// 5) Browse Active Project -> conditional closure prompt appears when switching Active -> Completed with open children
+		fireEvent.click(screen.getByTestId("browse-subtab-projects"));
+		fireEvent.click(await screen.findByTestId("project-card-p-inherit"));
+		fireEvent.click(await screen.findByTestId("open-project-editor-p-inherit"));
+		const peActive = await screen.findByTestId("project-editor-modal");
+		expect(within(peActive).getByTestId("project-editor-lead")).toHaveValue(3);
+		expect(within(peActive).queryByTestId("project-editor-closure-prompt")).toBeNull();
+		fireEvent.change(within(peActive).getByTestId("project-editor-status"), { target: { value: "Completed" } });
+		expect(within(peActive).getByTestId("project-editor-closure-prompt")).toBeInTheDocument();
+		fireEvent.submit(within(peActive).getByTestId("project-editor-form"));
+		await waitFor(() => expect(transProjCalls).toHaveLength(2));
+		expect(transProjCalls[1]).toEqual({
+			id: "p-inherit",
+			payload: {
+				targetStatus: "Completed",
+				expectedVersion: 2,
+				childDisposition: "complete_remaining",
+			},
+		});
 	});
 });

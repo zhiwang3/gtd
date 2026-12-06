@@ -739,7 +739,6 @@ export function ProjectsDagView({
 												>
 													{rule.active ? t.recurrenceStatus.active : t.recurrenceStatus.inactive}
 												</span>
-												<span className="badge badge-info">{t.recurrenceMode[rule.mode]}</span>
 												<span className="badge badge-neutral mono">
 													{t.projects.occurrenceCount(rule.lastOccurrenceIndex)}
 												</span>

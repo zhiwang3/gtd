@@ -132,6 +132,8 @@ function seed1kTasks(dbPath, timeZone) {
 							tz,
 						}
 					: null,
+			warningLeadDays: null,
+			alertLevel: "Silent",
 			completedAt: null,
 			droppedAt: null,
 			version: 1,
@@ -441,11 +443,11 @@ try {
 	const conflictCardsCount = await page.locator('[data-testid^="conflict-item-"]').count();
 	assert.equal(conflictCardsCount, 10, "Expected 10 unresolved conflict rows rendered in Review");
 	const activePoolTaskCardsCount = await page.locator('[data-testid^="active-pool-task-"]').count();
-	assert.ok(activePoolTaskCardsCount > 0, "Expected active pool task rows rendered in Review");
+	assert.ok(activePoolTaskCardsCount > 0 && activePoolTaskCardsCount <= 5, `Expected 1-5 paged active pool task rows in Review, got: ${activePoolTaskCardsCount}`);
 	const activePoolProjectCardsCount = await page.locator('[data-testid^="active-pool-project-"]').count();
-	assert.ok(activePoolProjectCardsCount > 0, "Expected active pool project rows rendered in Review");
+	assert.ok(activePoolProjectCardsCount > 0 && activePoolProjectCardsCount <= 5, `Expected 1-5 paged active pool project rows in Review, got: ${activePoolProjectCardsCount}`);
 	const waitingPoolTaskCardsCount = await page.locator('[data-testid^="waiting-pool-task-"]').count();
-	assert.ok(waitingPoolTaskCardsCount > 0, "Expected waiting pool task rows rendered in Review");
+	assert.ok(waitingPoolTaskCardsCount > 0 && waitingPoolTaskCardsCount <= 5, `Expected 1-5 paged waiting pool task rows in Review, got: ${waitingPoolTaskCardsCount}`);
 	const inactiveToggleText = await page.locator('[data-testid="review-inactive-toggle"]').textContent();
 	assert.ok(inactiveToggleText && inactiveToggleText.includes("205"), `Expected 205 inactive items in collapsed toggle, got: ${inactiveToggleText}`);
 	assert.equal(await page.locator('[data-testid^="inactive-pool-task-"]').count(), 0, "Inactive pool must be collapsed by default");

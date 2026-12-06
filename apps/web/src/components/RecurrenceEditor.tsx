@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
 	AlertLevel,
 	AreaId,
 	ClockContext,
 	PlainDate,
 	Project,
+	ProjectId,
 	RecurrenceAnchorField,
-	RecurrenceMode,
 	RecurrenceRule,
 	RecurrenceRuleId,
 	RecurrenceUnit,
@@ -44,8 +44,8 @@ export function RecurrenceEditor({
 
 	const [title, setTitle] = useState("");
 	const [notes, setNotes] = useState("");
+	const [projectId, setProjectId] = useState<string>("");
 	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
-	const [mode, setMode] = useState<RecurrenceMode>("StrictCalendar");
 	const [anchorField, setAnchorField] = useState<RecurrenceAnchorField>("scheduled");
 	const [anchorDate, setAnchorDate] = useState<PlainDate | "">(clock.localDate);
 	const [every, setEvery] = useState("1");
@@ -67,10 +67,12 @@ export function RecurrenceEditor({
 			prevRuleIdRef.current = null;
 			return;
 		}
+		const boundProj =
+			rule.projectId !== null ? (projects.find((p) => p.id === rule.projectId) ?? null) : null;
 		setTitle(rule.title);
 		setNotes(rule.notes);
-		setAreaId(rule.areaId ?? DEFAULT_AREA_ID);
-		setMode(rule.mode);
+		setProjectId(rule.projectId ?? "");
+		setAreaId(rule.areaId ?? boundProj?.areaId ?? DEFAULT_AREA_ID);
 		setAnchorField(rule.anchorField);
 		setAnchorDate(rule.anchorDate);
 		setEvery(String(rule.every));
@@ -85,17 +87,36 @@ export function RecurrenceEditor({
 		}
 	}, [ruleId, ruleVersion]);
 
+	const openProjects = useMemo(
+		() =>
+			projects.filter(
+				(p) =>
+					p.deletedAt === null &&
+					p.conflictOf === null &&
+					(p.status === "Active" || p.status === "OnHold"),
+			),
+		[projects],
+	);
+
 	if (rule === null) {
 		return null;
 	}
 
-	const currentProject =
-		rule.projectId !== null ? (projects.find((p) => p.id === rule.projectId) ?? null) : null;
-	const isProjectBound = rule.projectId !== null;
+	const selectedProject =
+		projectId !== "" ? (projects.find((p) => p.id === projectId) ?? null) : null;
+	const isProjectBound = projectId !== "";
 	const isDeleted = rule.deletedAt !== null;
+	const isBoundClosedProject =
+		selectedProject !== null &&
+		(selectedProject.deletedAt !== null ||
+			selectedProject.status === "Completed" ||
+			selectedProject.status === "Dropped");
 	const displayedAreaId: AreaId = isProjectBound
-		? (currentProject?.areaId ?? DEFAULT_AREA_ID)
+		? (selectedProject?.areaId ?? DEFAULT_AREA_ID)
 		: areaId;
+	const displayedAlertLevel: AlertLevel = isProjectBound
+		? (selectedProject?.alertLevel ?? rule.alertLevel)
+		: alertLevel;
 
 	async function handleSave(e: FormEvent): Promise<void> {
 		e.preventDefault();
@@ -115,6 +136,9 @@ export function RecurrenceEditor({
 			return;
 		}
 
+		const nextProjectId = projectId !== "" ? (projectId as ProjectId) : null;
+		const projectChanged = nextProjectId !== rule.projectId;
+
 		setError(null);
 		setSavedMessage(null);
 		setBusy(true);
@@ -123,13 +147,13 @@ export function RecurrenceEditor({
 				expectedVersion: rule.version,
 				title: trimmedTitle,
 				notes,
-				mode,
+				mode: rule.mode,
 				anchorField,
 				anchorDate,
 				every: Number(every.trim()),
 				unit,
-				...(!isProjectBound ? { areaId } : {}),
-				alertLevel,
+				...(projectChanged ? { projectId: nextProjectId } : {}),
+				...(!isProjectBound ? { areaId, alertLevel } : {}),
 				active,
 			});
 			setSavedMessage(t.recurrenceEditor.savedNotice);
@@ -166,7 +190,12 @@ export function RecurrenceEditor({
 			>
 				<div className="modal-header">
 					<div>
-						<h2 id="recurrence-editor-heading">{t.recurrenceEditor.heading}</h2>
+						<div className="task-title-line">
+							<h2 id="recurrence-editor-heading">{t.recurrenceEditor.heading}</h2>
+							<span className="badge badge-neutral" data-testid="recurrence-editor-entity-badge">
+								{t.recurrenceEditor.entityBadge}
+							</span>
+						</div>
 						<div className="task-meta-line mono">
 							<span>
 								{t.common.idPrefix} {rule.id}
@@ -193,15 +222,20 @@ export function RecurrenceEditor({
 							{t.recurrenceEditor.statusLabel}:{" "}
 							{rule.active ? t.recurrenceStatus.active : t.recurrenceStatus.inactive}
 						</span>
-						<span className="badge badge-info">{t.recurrenceMode[rule.mode]}</span>
 						<span className="badge badge-neutral mono">
 							{t.projects.occurrenceCount(rule.lastOccurrenceIndex)}
 						</span>
-						{currentProject !== null ? (
-							<span className="badge badge-neutral">{currentProject.title}</span>
+						{selectedProject !== null ? (
+							<span className="badge badge-neutral">{selectedProject.title}</span>
 						) : null}
 					</div>
 				</div>
+
+				{isBoundClosedProject ? (
+					<div className="readonly-banner" role="status" data-testid="recurrence-editor-closed-project-hint">
+						{t.recurrenceEditor.closedProjectHint}
+					</div>
+				) : null}
 
 				{error !== null ? (
 					<div className="alert-inline alert-danger" role="alert">
@@ -246,12 +280,38 @@ export function RecurrenceEditor({
 					</div>
 
 					<div className="span-2">
+						<label htmlFor="re-project" className="field-label">
+							{t.recurrenceEditor.projectLabel}
+						</label>
+						<select
+							id="re-project"
+							data-testid="recurrence-editor-project"
+							disabled={isDeleted || busy}
+							value={projectId}
+							onChange={(e) => setProjectId(e.target.value)}
+						>
+							<option value="">{t.common.none}</option>
+							{selectedProject !== null &&
+							!openProjects.some((p) => p.id === selectedProject.id) ? (
+								<option value={selectedProject.id} disabled>
+									{selectedProject.title} ({t.projectStatus[selectedProject.status]})
+								</option>
+							) : null}
+							{openProjects.map((p) => (
+								<option key={p.id} value={p.id}>
+									{p.title}
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div className="span-2">
 						<span className="field-label">
 							{t.recurrenceEditor.areaLabel}
-							{currentProject !== null ? (
+							{selectedProject !== null ? (
 								<span className="muted-text">
 									{" "}
-									({t.taskEditor.derivedFromProject(currentProject.title)})
+									({t.taskEditor.derivedFromProject(selectedProject.title)})
 								</span>
 							) : null}
 						</span>
@@ -268,19 +328,59 @@ export function RecurrenceEditor({
 					</div>
 
 					<div>
-						<label htmlFor="re-mode" className="field-label">
-							{t.recurrenceEditor.modeLabel}
+						<label htmlFor="re-active" className="field-label">
+							{t.recurrenceEditor.activeLabel}
 						</label>
 						<select
-							id="re-mode"
+							id="re-active"
+							data-testid="recurrence-editor-active"
 							disabled={isDeleted || busy}
-							value={mode}
-							onChange={(e) => setMode(e.target.value as RecurrenceMode)}
+							value={active ? "true" : "false"}
+							onChange={(e) => setActive(e.target.value === "true")}
 						>
-							<option value="StrictCalendar">{t.recurrenceMode.StrictCalendar}</option>
-							<option value="CatchUpCalendar">{t.recurrenceMode.CatchUpCalendar}</option>
-							<option value="FromCompletion">{t.recurrenceMode.FromCompletion}</option>
+							<option value="true" disabled={isBoundClosedProject}>
+								{t.recurrenceStatus.active}
+							</option>
+							<option value="false">{t.recurrenceStatus.inactive}</option>
 						</select>
+					</div>
+
+					<div>
+						<label htmlFor="re-alert" className="field-label">
+							{t.recurrenceEditor.alertLevelLabel}
+							{selectedProject !== null ? (
+								<span className="muted-text">
+									{" "}
+									({t.taskEditor.derivedFromProject(selectedProject.title)})
+								</span>
+							) : null}
+						</label>
+						<select
+							id="re-alert"
+							data-testid="recurrence-editor-alert"
+							disabled={isDeleted || busy || isProjectBound}
+							value={displayedAlertLevel}
+							onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
+						>
+							<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
+							<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
+							<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
+						</select>
+					</div>
+
+					<div>
+						<label htmlFor="re-anchor-date" className="field-label">
+							{t.recurrenceEditor.anchorDateLabel}
+						</label>
+						<DatePicker
+							id="re-anchor-date"
+							value={anchorDate}
+							referenceDate={clock.localDate}
+							ariaLabel={t.recurrenceEditor.anchorDateLabel}
+							disabled={isDeleted || busy}
+							clearable={false}
+							onChange={setAnchorDate}
+						/>
 					</div>
 
 					<div>
@@ -301,24 +401,9 @@ export function RecurrenceEditor({
 						</select>
 					</div>
 
-					<div>
-						<label htmlFor="re-anchor-date" className="field-label">
-							{t.recurrenceEditor.anchorDateLabel}
-						</label>
-						<DatePicker
-							id="re-anchor-date"
-							value={anchorDate}
-							referenceDate={clock.localDate}
-							ariaLabel={t.recurrenceEditor.anchorDateLabel}
-							disabled={isDeleted || busy}
-							clearable={false}
-							onChange={setAnchorDate}
-						/>
-					</div>
-
-					<div>
+					<div className="span-2">
 						<label htmlFor="re-every" className="field-label">
-							{t.recurrenceEditor.everyLabel} / {t.recurrenceEditor.unitLabel}
+							{t.recurrenceEditor.everyLabel}
 						</label>
 						<div className="btn-row">
 							<input
@@ -342,38 +427,6 @@ export function RecurrenceEditor({
 								<option value="year">{t.recurrenceUnit.year}</option>
 							</select>
 						</div>
-					</div>
-
-					<div>
-						<label htmlFor="re-alert" className="field-label">
-							{t.recurrenceEditor.alertLevelLabel}
-						</label>
-						<select
-							id="re-alert"
-							disabled={isDeleted || busy}
-							value={alertLevel}
-							onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
-						>
-							<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-							<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-							<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
-						</select>
-					</div>
-
-					<div>
-						<label htmlFor="re-active" className="field-label">
-							{t.recurrenceEditor.activeLabel}
-						</label>
-						<select
-							id="re-active"
-							data-testid="recurrence-editor-active"
-							disabled={isDeleted || busy}
-							value={active ? "true" : "false"}
-							onChange={(e) => setActive(e.target.value === "true")}
-						>
-							<option value="true">{t.recurrenceStatus.active}</option>
-							<option value="false">{t.recurrenceStatus.inactive}</option>
-						</select>
 					</div>
 
 					<div className="span-2 btn-row-end">

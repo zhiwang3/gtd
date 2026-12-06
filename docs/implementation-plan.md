@@ -92,11 +92,11 @@ flowchart LR
 
 - [x] 依赖：`PR-04` 已合入，与 `PR-05` 互不阻塞。
 - [x] 涉及文件：`apps/web/package.json`、`apps/web/tsconfig.json`、`apps/web/vite.config.ts`、`apps/web/index.html`、`apps/web/src/**`、`apps/web/test/**`、`apps/web/scripts/**`、`package-lock.json`。
-- [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付中英文双语切换（`zh`/`en`，无中英混杂日期）、“新建任务”统一入口、隐藏“就绪”与“计划日期”更名“开始日期”、Today 随领域聚焦自动同步过滤且合并“今日承诺”、状态驱动字段显隐的 `TaskEditor`、“浏览” 5 子页中心与 `RecurrenceEditor`、MECE 补集四分区 `Review`（异常区含 0 条自动隐藏的冲突与停滞项目；活跃无日期/远期池复用 7 天老化阈值；等待池含仅剩等待项目 7 天老化及等待重置老化天数；默认折叠的非活跃孵化池归拢非活跃任务/项目/循环且无老化徽章）、`Settings` 更名“老化天数”与 `somedayReviewDays` 默认 14 天，以及移除休假模式。
-- [x] 可见结果：浏览器打开本地地址即可通过中/英文流完成捕获、浏览检索、MECE 四分区 Review（异常清理、活跃与等待老化处置、等待重置老化、非活跃孵化唤醒）与全生命周期持久化闭环，且刷新后 100% 与后端一致。
-- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（46 个模块 143 ms 构建）与 `vitest run`（13 个测试文件共 96 项测试全绿，3.41 s；其中 `apps/web/test/ui.test.tsx` 20/20、`apps/web/test/proxy.test.ts` 2/2），覆盖 MECE Review 窗口排除与活跃项目/任务老化、`resetWaitingSince` 重置、`somedayReviewDays` 默认 14 天、冲突面板空隐藏及移除休假模式。
+- [x] 单一变更目标：构建键盘优先的 Vite React 前端与自动鉴权 Vite 代理（读取 `daemon.port` 自动注入 `Authorization: Bearer` 与 `Host`/`changeOrigin` 并在 `401` 时自动重读重放），交付中英文双语切换（`zh`/`en`，无中英混杂日期）、“新建”三态创建中心（`任务`、`项目`、`周期任务` 统一 `名称`/`备注`/`领域`/`创建`，移除顶部与页内 `快速新建(c)` 按钮）、项目提醒属性（`alertLevel`、`warningLeadDays`）与 SQLite V2 架构平滑迁移、归属项目的任务与周期任务自动继承且锁定项目 `领域` 与 `提醒方式`、周期任务隐藏重复模式并默认 `StrictCalendar`、统一“编辑”弹窗（三实体同构“保存/删除”、状态机合法流转与设置“截止日期”后才显现提前预警天数与日期控件）、Review 异常区空栏及空区自动隐藏、以及 `活跃池`/`等待池`/`非活跃池` 按“先任务后项目”顺序及每组 5 条翻页展示。
+- [x] 可见结果：浏览器打开本地地址即可通过中/英文流在新建/今日/前瞻/回顾/浏览五大视图中以完全一致的表单模板创建与编辑任务、项目和周期任务，体验项目提醒继承、5 条翻页自动递补、异常区空隐藏与全生命周期持久化闭环。
+- [x] Unit：执行 `npm run typecheck`、`npm run build --workspace=@gtd/web`（46 个模块 144 ms 构建）与 `vitest run`（13 个测试文件共 102 项测试全绿，3.86 s；其中 `apps/web/test/ui.test.tsx` 22/22、`apps/web/test/proxy.test.ts` 2/2、`packages/storage/test/storage.test.ts` 7/7），覆盖 V1 -> V2 数据库平滑升级、项目提醒传播、归属项目任务与周期任务双属性只读锁定、状态机流转合法性、Review 空异常区隐藏与 5 条翻页及统一编辑模板。
 - [x] Live：运行 `node apps/web/scripts/live-web-e2e.mjs` 同时启动真实 `apps/daemon` 与 `apps/web`，驱动真实无头 Chrome 走通全流程并输出 `status: "PASS"`、`consoleErrors: 0`、`pageErrors: 0`，且通过 `live-bfs.mjs` 验证 775 状态穷举 `queueRemaining: 0`、`invariantViolations: 0`。
-- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中测 7 轮基线（p50 `80.02 ms`、p95 `120.13 ms`）与 1,000 条任务交互渲染：Today 窗 p50 `99.79 ms`、p95 `140.63 ms`，切换 Review 窗 p50 `99.75 ms`、p95 `120.64 ms`，均低于 `200 ms` 失败阈值（0 错误）。
+- [x] Perf：运行 `node apps/web/scripts/perf-web-bench.mjs` 在 `vite preview` + 真实 Chrome 中测 7 轮基线（p50 `80.27 ms`、p95 `100.25 ms`）与 1,000 条任务交互渲染：Today 窗 p50 `115.94 ms`、p95 `160.44 ms`，切换 Review 窗 p50 `119.8 ms`、p95 `139.91 ms`（三池各渲染 5 条每页），均低于 `200 ms` 失败阈值（0 错误）。
 - [ ] 人工审阅门控：前端键盘快捷键映射、视觉信息密度、冲突合并与逾期分诊流交互体验须经操作者实操审阅后方可合入。
 
 ---

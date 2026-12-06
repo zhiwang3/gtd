@@ -7,7 +7,6 @@ import type {
 	Priority,
 	Project,
 	ProjectId,
-	RecurrenceRuleId,
 	ReviewWindow,
 	SeriesEndAction,
 	Task,
@@ -44,7 +43,6 @@ export interface ReviewViewProps {
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
 	readonly onOpenProject: (projectId: ProjectId) => void;
-	readonly onOpenRecurrence: (ruleId: RecurrenceRuleId) => void;
 }
 
 interface MergeDraft {
@@ -85,7 +83,6 @@ export function ReviewView({
 	onTogglePriority,
 	onOpenTask,
 	onOpenProject,
-	onOpenRecurrence,
 }: ReviewViewProps) {
 	const { lang, t } = useI18n();
 	const [mergeDraft, setMergeDraft] = useState<MergeDraft | null>(null);
@@ -99,13 +96,13 @@ export function ReviewView({
 	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 	const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
 
+	const hasConflicts = review.unresolvedConflicts.length > 0;
+	const hasStalled = review.stalledProjects.length > 0;
+	const hasExceptions = hasConflicts || hasStalled;
 	const exceptionsCount = review.unresolvedConflicts.length + review.stalledProjects.length;
 	const activePoolCount = review.activePoolTasks.length + review.activePoolProjects.length;
 	const waitingPoolCount = review.waitingOnlyProjects.length + review.waitingPoolTasks.length;
-	const inactiveTotal =
-		review.inactivePoolTasks.length +
-		review.inactivePoolProjects.length +
-		review.inactivePoolRecurrences.length;
+	const inactiveTotal = review.inactivePoolTasks.length + review.inactivePoolProjects.length;
 
 	async function runBusy(key: string, fn: () => Promise<void>): Promise<void> {
 		setActionError(null);
@@ -315,336 +312,340 @@ export function ReviewView({
 				) : null}
 			</div>
 
-			{/* Section 1: Exceptions */}
-			<div className="stack-md" data-testid="review-exceptions-section">
-				<div className="review-section-header">
-					<h3>{t.review.sections.exceptionsHeading(exceptionsCount)}</h3>
-					<p className="muted-text">{t.review.sections.exceptionsSubtitle}</p>
-				</div>
+			{/* Section 1: Exceptions (only shown when non-empty) */}
+			{hasExceptions ? (
+				<div className="stack-md" data-testid="review-exceptions-section">
+					<div className="review-section-header">
+						<h3>{t.review.sections.exceptionsHeading(exceptionsCount)}</h3>
+						<p className="muted-text">{t.review.sections.exceptionsSubtitle}</p>
+					</div>
 
-				{review.unresolvedConflicts.length > 0 ? (
-					<div className="panel panel-accent-danger" data-testid="review-conflicts-section">
-						<div className="panel-header">
-							<div>
-								<h3>{t.review.conflictsHeading(review.unresolvedConflicts.length)}</h3>
-								<p className="muted-text">{t.review.conflictsSubtitle}</p>
+					{hasConflicts ? (
+						<div className="panel panel-accent-danger" data-testid="review-conflicts-section">
+							<div className="panel-header">
+								<div>
+									<h3>{t.review.conflictsHeading(review.unresolvedConflicts.length)}</h3>
+									<p className="muted-text">{t.review.conflictsSubtitle}</p>
+								</div>
 							</div>
-						</div>
 
-						<PaginatedList
-							items={review.unresolvedConflicts}
-							initialLimit={25}
-							emptyText={t.review.conflictsEmpty}
-							getKey={(c) => c.id}
-							renderItem={(conflict) => {
-								const original =
-									conflict.conflictOf !== null ? taskById.get(conflict.conflictOf) : undefined;
-								const busy = busyKey === `conflict-${conflict.id}`;
-								const isMerging = mergeDraft?.conflictTaskId === conflict.id;
+							<PaginatedList
+								items={review.unresolvedConflicts}
+								initialLimit={25}
+								emptyText={t.review.conflictsEmpty}
+								getKey={(c) => c.id}
+								renderItem={(conflict) => {
+									const original =
+										conflict.conflictOf !== null ? taskById.get(conflict.conflictOf) : undefined;
+									const busy = busyKey === `conflict-${conflict.id}`;
+									const isMerging = mergeDraft?.conflictTaskId === conflict.id;
 
-								if (original === undefined) {
+									if (original === undefined) {
+										return (
+											<div className="task-card" data-testid={`conflict-item-${conflict.id}`}>
+												<p className="text-danger">
+													{t.review.missingOriginal(conflict.id, String(conflict.conflictOf ?? ""))}
+												</p>
+											</div>
+										);
+									}
+
 									return (
-										<div className="task-card" data-testid={`conflict-item-${conflict.id}`}>
-											<p className="text-danger">
-												{t.review.missingOriginal(conflict.id, String(conflict.conflictOf ?? ""))}
-											</p>
-										</div>
-									);
-								}
-
-								return (
-									<div className="task-card conflict-card" data-testid={`conflict-item-${conflict.id}`}>
-										<div className="panel-header">
-											<div>
-												<span className="badge badge-danger">{t.review.conflictBadge}</span>{" "}
-												<strong className="mono">
-													{t.review.conflictHeader(original.id, original.version, conflict.id)}
-												</strong>
-											</div>
-											<div className="btn-row">
-												<button
-													type="button"
-													className="btn btn-ghost btn-sm"
-													disabled={busy}
-													onClick={() =>
-														void runBusy(`conflict-${conflict.id}`, () =>
-															onResolveConflict(original.id, {
-																conflictTaskId: conflict.id,
-																resolution: "keep_original",
-																expectedOriginalVersion: original.version,
-															}),
-														)
-													}
-												>
-													{t.review.keepOriginal}
-												</button>
-												<button
-													type="button"
-													className="btn btn-ghost btn-sm"
-													disabled={busy}
-													onClick={() =>
-														void runBusy(`conflict-${conflict.id}`, () =>
-															onResolveConflict(original.id, {
-																conflictTaskId: conflict.id,
-																resolution: "overwrite_original",
-																expectedOriginalVersion: original.version,
-															}),
-														)
-													}
-												>
-													{t.review.overwriteOriginal}
-												</button>
-												<button
-													type="button"
-													className="btn btn-primary btn-sm"
-													disabled={busy}
-													onClick={() =>
-														isMerging ? setMergeDraft(null) : openMergeForm(original, conflict)
-													}
-												>
-													{isMerging ? t.review.cancelMerge : t.review.merge}
-												</button>
-											</div>
-										</div>
-
-										<div className="conflict-diff-table-wrap">
-											<table className="conflict-diff-table">
-												<thead>
-													<tr>
-														<th>{t.review.colField}</th>
-														<th>{t.review.colOriginal(original.version)}</th>
-														<th>{t.review.colCopy}</th>
-													</tr>
-												</thead>
-												<tbody>
-													<tr className={original.title !== conflict.title ? "diff-row" : ""}>
-														<td>{t.review.fieldTitle}</td>
-														<td>{original.title}</td>
-														<td>{conflict.title}</td>
-													</tr>
-													<tr
-														className={
-															original.lifecycle.status !== conflict.lifecycle.status ? "diff-row" : ""
-														}
-													>
-														<td>{t.review.fieldStatus}</td>
-														<td>{t.taskStatus[original.lifecycle.status]}</td>
-														<td>{t.taskStatus[conflict.lifecycle.status]}</td>
-													</tr>
-													<tr className={original.alertLevel !== conflict.alertLevel ? "diff-row" : ""}>
-														<td>{t.review.fieldAlertLevel}</td>
-														<td>{formatAlertLevelLabel(original.alertLevel, lang)}</td>
-														<td>{formatAlertLevelLabel(conflict.alertLevel, lang)}</td>
-													</tr>
-													<tr className={original.scheduled !== conflict.scheduled ? "diff-row" : ""}>
-														<td>{t.review.fieldScheduled}</td>
-														<td>
-															{original.scheduled !== null ? formatLocalDate(original.scheduled, lang) : "—"}
-														</td>
-														<td>
-															{conflict.scheduled !== null ? formatLocalDate(conflict.scheduled, lang) : "—"}
-														</td>
-													</tr>
-													<tr
-														className={
-															original.committedForDate !== conflict.committedForDate ? "diff-row" : ""
-														}
-													>
-														<td>{t.review.fieldCommitted}</td>
-														<td>
-															{original.committedForDate !== null
-																? formatLocalDate(original.committedForDate, lang)
-																: "—"}
-														</td>
-														<td>
-															{conflict.committedForDate !== null
-																? formatLocalDate(conflict.committedForDate, lang)
-																: "—"}
-														</td>
-													</tr>
-													<tr className={original.notes !== conflict.notes ? "diff-row" : ""}>
-														<td>{t.review.fieldNotes}</td>
-														<td>{original.notes || "—"}</td>
-														<td>{conflict.notes || "—"}</td>
-													</tr>
-												</tbody>
-											</table>
-										</div>
-
-										{isMerging && mergeDraft !== null ? (
-											<form
-												onSubmit={(e) => void handleMergeSubmit(e)}
-												className="inline-editor detail-grid"
-												data-testid={`conflict-merge-form-${conflict.id}`}
-											>
-												<div className="span-2">
-													<label htmlFor={`merge-title-${conflict.id}`} className="field-label">
-														{t.review.mergedTitle}
-													</label>
-													<div className="btn-row">
-														<input
-															id={`merge-title-${conflict.id}`}
-															type="text"
-															value={mergeDraft.title}
-															onChange={(e) =>
-																setMergeDraft({ ...mergeDraft, title: e.target.value })
-															}
-														/>
-														<button
-															type="button"
-															className="btn btn-ghost btn-sm"
-															onClick={() => setMergeDraft({ ...mergeDraft, title: original.title })}
-														>
-															{t.review.useOriginal}
-														</button>
-														<button
-															type="button"
-															className="btn btn-ghost btn-sm"
-															onClick={() => setMergeDraft({ ...mergeDraft, title: conflict.title })}
-														>
-															{t.review.useCopy}
-														</button>
-													</div>
-												</div>
-
-												<div className="span-2">
-													<label htmlFor={`merge-notes-${conflict.id}`} className="field-label">
-														{t.review.mergedNotes}
-													</label>
-													<textarea
-														id={`merge-notes-${conflict.id}`}
-														rows={2}
-														value={mergeDraft.notes}
-														onChange={(e) => setMergeDraft({ ...mergeDraft, notes: e.target.value })}
-													/>
-												</div>
-
+										<div className="task-card conflict-card" data-testid={`conflict-item-${conflict.id}`}>
+											<div className="panel-header">
 												<div>
-													<label htmlFor={`merge-alert-${conflict.id}`} className="field-label">
-														{t.review.fieldAlertLevel}
-													</label>
-													<select
-														id={`merge-alert-${conflict.id}`}
-														value={mergeDraft.alertLevel}
-														onChange={(e) =>
-															setMergeDraft({
-																...mergeDraft,
-																alertLevel: e.target.value as AlertLevel,
-															})
-														}
-													>
-														<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
-														<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
-														<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
-													</select>
+													<span className="badge badge-danger">{t.review.conflictBadge}</span>{" "}
+													<strong className="mono">
+														{t.review.conflictHeader(original.id, original.version, conflict.id)}
+													</strong>
 												</div>
-
-												<div>
-													<span className="field-label">{t.review.fieldCommitted}</span>
-													<button
-														type="button"
-														id={`merge-commit-${conflict.id}`}
-														aria-pressed={mergeDraft.commitToToday}
-														className={`btn btn-sm ${mergeDraft.commitToToday ? "btn-primary" : "btn-ghost"}`}
-														onClick={() =>
-															setMergeDraft({
-																...mergeDraft,
-																commitToToday: !mergeDraft.commitToToday,
-															})
-														}
-													>
-														{mergeDraft.commitToToday
-															? t.todayToggle.removeFromToday
-															: t.todayToggle.addToToday}
-													</button>
-												</div>
-
-												<div>
-													<label htmlFor={`merge-sched-${conflict.id}`} className="field-label">
-														{t.review.fieldScheduled}
-													</label>
-													<DatePicker
-														id={`merge-sched-${conflict.id}`}
-														value={mergeDraft.scheduled}
-														referenceDate={clock.localDate}
-														ariaLabel={t.review.fieldScheduled}
-														onChange={(nextSched) =>
-															setMergeDraft({ ...mergeDraft, scheduled: nextSched })
-														}
-													/>
-												</div>
-
-												<div className="span-2 btn-row-end">
+												<div className="btn-row">
 													<button
 														type="button"
 														className="btn btn-ghost btn-sm"
-														onClick={() => setMergeDraft(null)}
+														disabled={busy}
+														onClick={() =>
+															void runBusy(`conflict-${conflict.id}`, () =>
+																onResolveConflict(original.id, {
+																	conflictTaskId: conflict.id,
+																	resolution: "keep_original",
+																	expectedOriginalVersion: original.version,
+																}),
+															)
+														}
 													>
-														{t.common.cancel}
+														{t.review.keepOriginal}
 													</button>
-													<button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-														{t.review.confirmMerge}
+													<button
+														type="button"
+														className="btn btn-ghost btn-sm"
+														disabled={busy}
+														onClick={() =>
+															void runBusy(`conflict-${conflict.id}`, () =>
+																onResolveConflict(original.id, {
+																	conflictTaskId: conflict.id,
+																	resolution: "overwrite_original",
+																	expectedOriginalVersion: original.version,
+																}),
+															)
+														}
+													>
+														{t.review.overwriteOriginal}
+													</button>
+													<button
+														type="button"
+														className="btn btn-primary btn-sm"
+														disabled={busy}
+														onClick={() =>
+															isMerging ? setMergeDraft(null) : openMergeForm(original, conflict)
+														}
+													>
+														{isMerging ? t.review.cancelMerge : t.review.merge}
 													</button>
 												</div>
-											</form>
-										) : null}
-									</div>
-								);
-							}}
-						/>
-					</div>
-				) : null}
+											</div>
 
-				<div className="panel" data-testid="review-stalled-projects-section">
-					<div className="panel-header">
-						<div>
-							<h3>{t.review.stalledHeading(review.stalledProjects.length)}</h3>
-							<p className="muted-text">{t.review.stalledSubtitle}</p>
-						</div>
-						<button type="button" className="btn btn-ghost btn-sm" onClick={() => onSwitchTab("projects")}>
-							{t.review.openProjects}
-						</button>
-					</div>
-					<PaginatedList
-						items={review.stalledProjects}
-						initialLimit={25}
-						emptyText={t.review.stalledEmpty}
-						getKey={(p) => p.id}
-						renderItem={(proj) => {
-							const area = proj.areaId !== null ? areaById.get(proj.areaId) : undefined;
-							return (
-								<div
-									className="task-card task-card-clickable"
-									role="button"
-									tabIndex={0}
-									data-testid={`stalled-project-${proj.id}`}
-									onClick={() => onOpenProject(proj.id)}
-									onKeyDown={makeCardKeyHandler(() => onOpenProject(proj.id))}
-								>
-									<div className="task-title-line">
-										<span className="task-title">{proj.title}</span>
-										<span className="badge badge-danger">{t.review.stalledBadge}</span>
-										{proj.areaId !== null ? (
-											<span className="badge badge-neutral">
-												{getAreaLabel(proj.areaId, lang, area?.name)}
-											</span>
-										) : null}
-									</div>
-									{proj.hardDeadline !== null ? (
-										<div className="task-meta-line">
-											<span>
-												{t.today.dueLabel}: {formatDeadline(proj.hardDeadline, clock, lang)}
-											</span>
+											<div className="conflict-diff-table-wrap">
+												<table className="conflict-diff-table">
+													<thead>
+														<tr>
+															<th>{t.review.colField}</th>
+															<th>{t.review.colOriginal(original.version)}</th>
+															<th>{t.review.colCopy}</th>
+														</tr>
+													</thead>
+													<tbody>
+														<tr className={original.title !== conflict.title ? "diff-row" : ""}>
+															<td>{t.review.fieldTitle}</td>
+															<td>{original.title}</td>
+															<td>{conflict.title}</td>
+														</tr>
+														<tr
+															className={
+																original.lifecycle.status !== conflict.lifecycle.status ? "diff-row" : ""
+															}
+														>
+															<td>{t.review.fieldStatus}</td>
+															<td>{t.taskStatus[original.lifecycle.status]}</td>
+															<td>{t.taskStatus[conflict.lifecycle.status]}</td>
+														</tr>
+														<tr className={original.alertLevel !== conflict.alertLevel ? "diff-row" : ""}>
+															<td>{t.review.fieldAlertLevel}</td>
+															<td>{formatAlertLevelLabel(original.alertLevel, lang)}</td>
+															<td>{formatAlertLevelLabel(conflict.alertLevel, lang)}</td>
+														</tr>
+														<tr className={original.scheduled !== conflict.scheduled ? "diff-row" : ""}>
+															<td>{t.review.fieldScheduled}</td>
+															<td>
+																{original.scheduled !== null ? formatLocalDate(original.scheduled, lang) : "—"}
+															</td>
+															<td>
+																{conflict.scheduled !== null ? formatLocalDate(conflict.scheduled, lang) : "—"}
+															</td>
+														</tr>
+														<tr
+															className={
+																original.committedForDate !== conflict.committedForDate ? "diff-row" : ""
+															}
+														>
+															<td>{t.review.fieldCommitted}</td>
+															<td>
+																{original.committedForDate !== null
+																	? formatLocalDate(original.committedForDate, lang)
+																	: "—"}
+															</td>
+															<td>
+																{conflict.committedForDate !== null
+																	? formatLocalDate(conflict.committedForDate, lang)
+																	: "—"}
+															</td>
+														</tr>
+														<tr className={original.notes !== conflict.notes ? "diff-row" : ""}>
+															<td>{t.review.fieldNotes}</td>
+															<td>{original.notes || "—"}</td>
+															<td>{conflict.notes || "—"}</td>
+														</tr>
+													</tbody>
+												</table>
+											</div>
+
+											{isMerging && mergeDraft !== null ? (
+												<form
+													onSubmit={(e) => void handleMergeSubmit(e)}
+													className="inline-editor detail-grid"
+													data-testid={`conflict-merge-form-${conflict.id}`}
+												>
+													<div className="span-2">
+														<label htmlFor={`merge-title-${conflict.id}`} className="field-label">
+															{t.review.mergedTitle}
+														</label>
+														<div className="btn-row">
+															<input
+																id={`merge-title-${conflict.id}`}
+																type="text"
+																value={mergeDraft.title}
+																onChange={(e) =>
+																	setMergeDraft({ ...mergeDraft, title: e.target.value })
+																}
+															/>
+															<button
+																type="button"
+																className="btn btn-ghost btn-sm"
+																onClick={() => setMergeDraft({ ...mergeDraft, title: original.title })}
+															>
+																{t.review.useOriginal}
+															</button>
+															<button
+																type="button"
+																className="btn btn-ghost btn-sm"
+																onClick={() => setMergeDraft({ ...mergeDraft, title: conflict.title })}
+															>
+																{t.review.useCopy}
+															</button>
+														</div>
+													</div>
+
+													<div className="span-2">
+														<label htmlFor={`merge-notes-${conflict.id}`} className="field-label">
+															{t.review.mergedNotes}
+														</label>
+														<textarea
+															id={`merge-notes-${conflict.id}`}
+															rows={2}
+															value={mergeDraft.notes}
+															onChange={(e) => setMergeDraft({ ...mergeDraft, notes: e.target.value })}
+														/>
+													</div>
+
+													<div>
+														<label htmlFor={`merge-alert-${conflict.id}`} className="field-label">
+															{t.review.fieldAlertLevel}
+														</label>
+														<select
+															id={`merge-alert-${conflict.id}`}
+															value={mergeDraft.alertLevel}
+															onChange={(e) =>
+																setMergeDraft({
+																	...mergeDraft,
+																	alertLevel: e.target.value as AlertLevel,
+																})
+															}
+														>
+															<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
+															<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
+															<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
+														</select>
+													</div>
+
+													<div>
+														<span className="field-label">{t.review.fieldCommitted}</span>
+														<button
+															type="button"
+															id={`merge-commit-${conflict.id}`}
+															aria-pressed={mergeDraft.commitToToday}
+															className={`btn btn-sm ${mergeDraft.commitToToday ? "btn-primary" : "btn-ghost"}`}
+															onClick={() =>
+																setMergeDraft({
+																	...mergeDraft,
+																	commitToToday: !mergeDraft.commitToToday,
+																})
+															}
+														>
+															{mergeDraft.commitToToday
+																? t.todayToggle.removeFromToday
+																: t.todayToggle.addToToday}
+														</button>
+													</div>
+
+													<div>
+														<label htmlFor={`merge-sched-${conflict.id}`} className="field-label">
+															{t.review.fieldScheduled}
+														</label>
+														<DatePicker
+															id={`merge-sched-${conflict.id}`}
+															value={mergeDraft.scheduled}
+															referenceDate={clock.localDate}
+															ariaLabel={t.review.fieldScheduled}
+															onChange={(nextSched) =>
+																setMergeDraft({ ...mergeDraft, scheduled: nextSched })
+															}
+														/>
+													</div>
+
+													<div className="span-2 btn-row-end">
+														<button
+															type="button"
+															className="btn btn-ghost btn-sm"
+															onClick={() => setMergeDraft(null)}
+														>
+															{t.common.cancel}
+														</button>
+														<button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+															{t.review.confirmMerge}
+														</button>
+													</div>
+												</form>
+											) : null}
 										</div>
-									) : null}
-								</div>
-							);
-						}}
-					/>
-				</div>
-			</div>
+									);
+								}}
+							/>
+						</div>
+					) : null}
 
-			{/* Section 2: Active Unscheduled / Horizon Pool */}
+					{hasStalled ? (
+						<div className="panel" data-testid="review-stalled-projects-section">
+							<div className="panel-header">
+								<div>
+									<h3>{t.review.stalledHeading(review.stalledProjects.length)}</h3>
+									<p className="muted-text">{t.review.stalledSubtitle}</p>
+								</div>
+								<button type="button" className="btn btn-ghost btn-sm" onClick={() => onSwitchTab("projects")}>
+									{t.review.openProjects}
+								</button>
+							</div>
+							<PaginatedList
+								items={review.stalledProjects}
+								initialLimit={25}
+								emptyText={t.review.stalledEmpty}
+								getKey={(p) => p.id}
+								renderItem={(proj) => {
+									const area = proj.areaId !== null ? areaById.get(proj.areaId) : undefined;
+									return (
+										<div
+											className="task-card task-card-clickable"
+											role="button"
+											tabIndex={0}
+											data-testid={`stalled-project-${proj.id}`}
+											onClick={() => onOpenProject(proj.id)}
+											onKeyDown={makeCardKeyHandler(() => onOpenProject(proj.id))}
+										>
+											<div className="task-title-line">
+												<span className="task-title">{proj.title}</span>
+												<span className="badge badge-danger">{t.review.stalledBadge}</span>
+												{proj.areaId !== null ? (
+													<span className="badge badge-neutral">
+														{getAreaLabel(proj.areaId, lang, area?.name)}
+													</span>
+												) : null}
+											</div>
+											{proj.hardDeadline !== null ? (
+												<div className="task-meta-line">
+													<span>
+														{t.today.dueLabel}: {formatDeadline(proj.hardDeadline, clock, lang)}
+													</span>
+												</div>
+											) : null}
+										</div>
+									);
+								}}
+							/>
+						</div>
+					) : null}
+				</div>
+			) : null}
+
+			{/* Section 2: Active Pool */}
 			<div className="stack-md" data-testid="review-active-pool-section">
 				<div className="review-section-header">
 					<h3>{t.review.sections.activePoolHeading(activePoolCount)}</h3>
@@ -657,7 +658,9 @@ export function ReviewView({
 					</div>
 					<PaginatedList
 						items={review.activePoolTasks}
-						initialLimit={25}
+						mode="paged"
+						pageSize={5}
+						testIdPrefix="review-active-tasks"
 						emptyText={t.review.activeTasksEmpty}
 						getKey={(entry) => entry.task.id}
 						renderItem={(entry) => {
@@ -756,7 +759,9 @@ export function ReviewView({
 					</div>
 					<PaginatedList
 						items={review.activePoolProjects}
-						initialLimit={25}
+						mode="paged"
+						pageSize={5}
+						testIdPrefix="review-active-projects"
 						emptyText={t.review.activeProjectsEmpty}
 						getKey={(entry) => entry.project.id}
 						renderItem={(entry) => {
@@ -805,87 +810,11 @@ export function ReviewView({
 				</div>
 			</div>
 
-			{/* Section 3: Waiting Pool */}
+			{/* Section 3: Waiting Pool (Tasks before Projects) */}
 			<div className="stack-md" data-testid="review-waiting-pool-section">
 				<div className="review-section-header">
 					<h3>{t.review.sections.waitingPoolHeading(waitingPoolCount)}</h3>
 					<p className="muted-text">{t.review.sections.waitingPoolSubtitle}</p>
-				</div>
-
-				<div className="panel" data-testid="review-waiting-projects-section">
-					<div className="panel-header">
-						<div>
-							<h3>{t.review.waitingProjectsHeading(review.waitingOnlyProjects.length)}</h3>
-							<p className="muted-text">{t.review.waitingProjectsSubtitle}</p>
-						</div>
-					</div>
-					<PaginatedList
-						items={review.waitingOnlyProjects}
-						initialLimit={25}
-						emptyText={t.review.waitingProjectsEmpty}
-						getKey={(entry) => entry.project.id}
-						renderItem={(entry) => {
-							const area =
-								entry.project.areaId !== null ? areaById.get(entry.project.areaId) : undefined;
-							return (
-								<div
-									className="task-card task-card-clickable"
-									role="button"
-									tabIndex={0}
-									data-testid={`waiting-project-${entry.project.id}`}
-									onClick={() => onOpenProject(entry.project.id)}
-									onKeyDown={makeCardKeyHandler(() => onOpenProject(entry.project.id))}
-								>
-									<div className="task-title-line">
-										<span className="task-title">{entry.project.title}</span>
-										<span className="badge badge-neutral">
-											{t.review.waitingOnlyBadge(entry.waitingTasks.length)}
-										</span>
-										{entry.isAging ? (
-											<span
-												className="badge badge-warn"
-												data-testid={`aging-waiting-project-badge-${entry.project.id}`}
-											>
-												{t.review.agingBadge(entry.ageDays)}
-											</span>
-										) : null}
-										{entry.project.areaId !== null ? (
-											<span className="badge badge-neutral">
-												{getAreaLabel(entry.project.areaId, lang, area?.name)}
-											</span>
-										) : null}
-									</div>
-									<div className="task-meta-line">
-										<span>
-											{t.review.earliestFollowUp}:{" "}
-											{entry.earliestFollowUpAt !== null
-												? formatUtcLocalized(entry.earliestFollowUpAt, DEFAULT_BEIJING_TZ, lang)
-												: t.review.noneSet}
-										</span>
-									</div>
-									<ul className="compact-list" onClick={(e) => e.stopPropagation()}>
-										{entry.waitingTasks.map((wt) => (
-											<li key={wt.id}>
-												<button
-													type="button"
-													className="task-title-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														onOpenTask(wt.id);
-													}}
-												>
-													{wt.title}
-													{wt.lifecycle.status === "Waiting" && wt.lifecycle.followUpAt !== null
-														? ` · ${formatDateTime(wt.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}`
-														: ""}
-												</button>
-											</li>
-										))}
-									</ul>
-								</div>
-							);
-						}}
-					/>
 				</div>
 
 				<div className="panel" data-testid="review-waiting-tasks-list">
@@ -894,7 +823,9 @@ export function ReviewView({
 					</div>
 					<PaginatedList
 						items={review.waitingPoolTasks}
-						initialLimit={25}
+						mode="paged"
+						pageSize={5}
+						testIdPrefix="review-waiting-tasks"
 						emptyText={t.review.waitingTasksEmpty}
 						getKey={(entry) => entry.task.id}
 						renderItem={(entry) => {
@@ -994,9 +925,87 @@ export function ReviewView({
 						}}
 					/>
 				</div>
+
+				<div className="panel" data-testid="review-waiting-projects-section">
+					<div className="panel-header">
+						<div>
+							<h3>{t.review.waitingProjectsHeading(review.waitingOnlyProjects.length)}</h3>
+							<p className="muted-text">{t.review.waitingProjectsSubtitle}</p>
+						</div>
+					</div>
+					<PaginatedList
+						items={review.waitingOnlyProjects}
+						mode="paged"
+						pageSize={5}
+						testIdPrefix="review-waiting-projects"
+						emptyText={t.review.waitingProjectsEmpty}
+						getKey={(entry) => entry.project.id}
+						renderItem={(entry) => {
+							const area =
+								entry.project.areaId !== null ? areaById.get(entry.project.areaId) : undefined;
+							return (
+								<div
+									className="task-card task-card-clickable"
+									role="button"
+									tabIndex={0}
+									data-testid={`waiting-project-${entry.project.id}`}
+									onClick={() => onOpenProject(entry.project.id)}
+									onKeyDown={makeCardKeyHandler(() => onOpenProject(entry.project.id))}
+								>
+									<div className="task-title-line">
+										<span className="task-title">{entry.project.title}</span>
+										<span className="badge badge-neutral">
+											{t.review.waitingOnlyBadge(entry.waitingTasks.length)}
+										</span>
+										{entry.isAging ? (
+											<span
+												className="badge badge-warn"
+												data-testid={`aging-waiting-project-badge-${entry.project.id}`}
+											>
+												{t.review.agingBadge(entry.ageDays)}
+											</span>
+										) : null}
+										{entry.project.areaId !== null ? (
+											<span className="badge badge-neutral">
+												{getAreaLabel(entry.project.areaId, lang, area?.name)}
+											</span>
+										) : null}
+									</div>
+									<div className="task-meta-line">
+										<span>
+											{t.review.earliestFollowUp}:{" "}
+											{entry.earliestFollowUpAt !== null
+												? formatUtcLocalized(entry.earliestFollowUpAt, DEFAULT_BEIJING_TZ, lang)
+												: t.review.noneSet}
+										</span>
+									</div>
+									<ul className="compact-list" onClick={(e) => e.stopPropagation()}>
+										{entry.waitingTasks.map((wt) => (
+											<li key={wt.id}>
+												<button
+													type="button"
+													className="task-title-btn"
+													onClick={(e) => {
+														e.stopPropagation();
+														onOpenTask(wt.id);
+													}}
+												>
+													{wt.title}
+													{wt.lifecycle.status === "Waiting" && wt.lifecycle.followUpAt !== null
+														? ` · ${formatDateTime(wt.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}`
+														: ""}
+												</button>
+											</li>
+										))}
+									</ul>
+								</div>
+							);
+						}}
+					/>
+				</div>
 			</div>
 
-			{/* Section 4: Inactive Incubation Pool (collapsed by default) */}
+			{/* Section 4: Inactive Pool (collapsed by default, tasks + projects only) */}
 			<div className="panel" data-testid="review-inactive-pool-section">
 				<div className="panel-header">
 					<div>
@@ -1021,7 +1030,9 @@ export function ReviewView({
 							<h4>{t.review.inactiveTasksHeading(review.inactivePoolTasks.length)}</h4>
 							<PaginatedList
 								items={review.inactivePoolTasks}
-								initialLimit={25}
+								mode="paged"
+								pageSize={5}
+								testIdPrefix="review-inactive-tasks"
 								emptyText={t.review.inactiveTasksEmpty}
 								getKey={(task) => task.id}
 								renderItem={(task) => {
@@ -1104,7 +1115,9 @@ export function ReviewView({
 							<h4>{t.review.inactiveProjectsHeading(review.inactivePoolProjects.length)}</h4>
 							<PaginatedList
 								items={review.inactivePoolProjects}
-								initialLimit={25}
+								mode="paged"
+								pageSize={5}
+								testIdPrefix="review-inactive-projects"
 								emptyText={t.review.inactiveProjectsEmpty}
 								getKey={(proj) => proj.id}
 								renderItem={(proj) => {
@@ -1136,58 +1149,6 @@ export function ReviewView({
 													</span>
 												</div>
 											) : null}
-										</div>
-									);
-								}}
-							/>
-						</div>
-
-						{/* Inactive Recurrence Rules (no aging badges) */}
-						<div className="stack-md" data-testid="review-inactive-recurrences-list">
-							<h4>{t.review.inactiveRecurrencesHeading(review.inactivePoolRecurrences.length)}</h4>
-							<PaginatedList
-								items={review.inactivePoolRecurrences}
-								initialLimit={25}
-								emptyText={t.review.inactiveRecurrencesEmpty}
-								getKey={(rule) => rule.id}
-								renderItem={(rule) => {
-									const proj =
-										rule.projectId !== null ? projectById.get(rule.projectId) : undefined;
-									const effectiveAreaId =
-										rule.projectId !== null ? (proj?.areaId ?? null) : rule.areaId;
-									const area =
-										effectiveAreaId !== null ? areaById.get(effectiveAreaId) : undefined;
-									return (
-										<div
-											className="task-card task-card-clickable"
-											role="button"
-											tabIndex={0}
-											data-testid={`inactive-pool-recurrence-${rule.id}`}
-											onClick={() => onOpenRecurrence(rule.id)}
-											onKeyDown={makeCardKeyHandler(() => onOpenRecurrence(rule.id))}
-										>
-											<div className="task-title-line">
-												<span className="task-title">{rule.title}</span>
-												<span className="badge badge-neutral">{t.recurrenceStatus.inactive}</span>
-												<span className="badge badge-info">{t.recurrenceMode[rule.mode]}</span>
-												{proj !== undefined ? (
-													<span className="badge badge-neutral">{proj.title}</span>
-												) : null}
-												{effectiveAreaId !== null ? (
-													<span className="badge badge-neutral">
-														{getAreaLabel(effectiveAreaId, lang, area?.name)}
-													</span>
-												) : null}
-											</div>
-											<div className="task-meta-line">
-												<span>
-													{t.projects.everyInterval(rule.every, t.recurrenceUnit[rule.unit])}
-												</span>
-												<span>
-													{t.recurrenceAnchorField[rule.anchorField]}:{" "}
-													{formatLocalDate(rule.anchorDate, lang)}
-												</span>
-											</div>
 										</div>
 									);
 								}}

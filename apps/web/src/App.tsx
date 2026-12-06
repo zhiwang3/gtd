@@ -522,15 +522,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 								) : null}
 							</select>
 						) : null}
-
-						<button
-							type="button"
-							className="btn btn-primary btn-sm"
-							data-testid="open-quick-capture-btn"
-							onClick={() => setQuickCaptureOpen(true)}
-						>
-							{t.header.quickCaptureBtn}
-						</button>
 					</div>
 				</div>
 
@@ -688,11 +679,13 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							runMutation(() => api.createProject(payload)).then(() => undefined)
 						}
 						onCreateRecurrence={(payload: CreateRecurrencePayload) =>
-							runMutation(() => api.createRecurrence(payload)).then(() => undefined)
+							runMutation(() => api.createRecurrence(payload).then((res) => res.rule))
+						}
+						onUpdateRecurrence={(ruleId: RecurrenceRuleId, payload: UpdateRecurrencePayload) =>
+							runMutation(() => api.updateRecurrence(ruleId, payload).then((res) => res.rule))
 						}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
-						onOpenQuickCapture={() => setQuickCaptureOpen(true)}
 					/>
 				) : activeTab === "today" && todayWindow !== null ? (
 					<TodayView
@@ -752,7 +745,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
-						onOpenRecurrence={(ruleId) => setSelectedRecurrenceId(ruleId)}
 					/>
 				) : activeTab === "projects" ? (
 					<ProjectsDagView
@@ -827,15 +819,19 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				recurrenceRules={snapshot?.recurrenceRules ?? []}
 				clock={clock}
 				onClose={() => setSelectedProjectId(null)}
-				onUpdateProject={(projectId: ProjectId, payload: UpdateProjectPayload) =>
-					runMutation(() => api.updateProject(projectId, payload)).then(() => undefined)
+				onUpdateProject={(projectId: ProjectId, payload: UpdateProjectPayload, options) =>
+					runMutation(() => api.updateProject(projectId, payload).then((res) => res.project), options)
 				}
-				onTransitionProject={(projectId: ProjectId, payload: TransitionProjectPayload) =>
-					runMutation(() => api.transitionProject(projectId, payload)).then(() => undefined)
+				onTransitionProject={(projectId: ProjectId, payload: TransitionProjectPayload, options) =>
+					runMutation(
+						() => api.transitionProject(projectId, payload).then((res) => res.project),
+						options,
+					)
 				}
 				onSoftDeleteProject={(projectId: ProjectId, payload?: SoftDeleteProjectPayload) =>
 					runMutation(() => api.softDeleteProject(projectId, payload)).then(() => undefined)
 				}
+				onRefresh={() => loadTabResources(activeTab, true)}
 			/>
 
 			<RecurrenceEditor

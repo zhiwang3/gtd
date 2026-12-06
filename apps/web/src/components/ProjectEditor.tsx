@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
 	isOpenLifecycleStatus,
+	type AlertLevel,
+	type AnchoredDeadline,
 	type AreaId,
 	type ClockContext,
 	type Project,
@@ -17,10 +19,48 @@ import type {
 	UpdateProjectPayload,
 } from "../api.js";
 import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ } from "../areas.js";
-import { useI18n } from "../i18n.js";
-import { deadlineToDraft, parseDeadlineDraft, type DeadlineDraft } from "../validation.js";
+import { formatAlertLevelLabel, useI18n } from "../i18n.js";
+import {
+	deadlineToDraft,
+	parseDeadlineDraft,
+	parseOptionalPositiveIntField,
+	type DeadlineDraft,
+} from "../validation.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
+import type { MutationOptions } from "./TaskEditor.js";
+
+const ALLOWED_PROJECT_TRANSITIONS: Readonly<Record<ProjectStatus, readonly ProjectStatus[]>> = {
+	Active: ["OnHold", "Completed", "Dropped"],
+	OnHold: ["Active", "Completed", "Dropped"],
+	Completed: ["Active"],
+	Dropped: ["Active"],
+};
+
+const PROJECT_STATUS_ORDER: readonly ProjectStatus[] = [
+	"Active",
+	"OnHold",
+	"Completed",
+	"Dropped",
+];
+
+function getAllowedProjectStatusOptions(status: ProjectStatus): readonly ProjectStatus[] {
+	const allowed = ALLOWED_PROJECT_TRANSITIONS[status];
+	return [status, ...PROJECT_STATUS_ORDER.filter((s) => s !== status && allowed.includes(s))];
+}
+
+function deadlinesEqual(a: AnchoredDeadline | null, b: AnchoredDeadline | null): boolean {
+	if (a === null && b === null) return true;
+	if (a === null || b === null) return false;
+	if (a.kind !== b.kind) return false;
+	if (a.kind === "date" && b.kind === "date") {
+		return a.date === b.date && a.tz === b.tz;
+	}
+	if (a.kind === "instant" && b.kind === "instant") {
+		return a.utc === b.utc && a.originTz === b.originTz;
+	}
+	return false;
+}
 
 export interface ProjectEditorProps {
 	readonly project: Project | null;
@@ -31,21 +71,18 @@ export interface ProjectEditorProps {
 	readonly onUpdateProject: (
 		projectId: ProjectId,
 		payload: UpdateProjectPayload,
-	) => Promise<void>;
+		options?: MutationOptions,
+	) => Promise<Project | undefined>;
 	readonly onTransitionProject: (
 		projectId: ProjectId,
 		payload: TransitionProjectPayload,
-	) => Promise<void>;
+		options?: MutationOptions,
+	) => Promise<Project | undefined>;
 	readonly onSoftDeleteProject: (
 		projectId: ProjectId,
 		payload?: SoftDeleteProjectPayload,
 	) => Promise<void>;
-}
-
-interface PendingClosure {
-	readonly targetStatus: "Completed" | "Dropped";
-	readonly hasOpenChildren: boolean;
-	readonly hasActiveRules: boolean;
+	readonly onRefresh?: (() => Promise<void>) | undefined;
 }
 
 export function ProjectEditor({
@@ -57,17 +94,20 @@ export function ProjectEditor({
 	onUpdateProject,
 	onTransitionProject,
 	onSoftDeleteProject,
+	onRefresh,
 }: ProjectEditorProps) {
-	const { t } = useI18n();
+	const { lang, t } = useI18n();
 
 	const [title, setTitle] = useState("");
 	const [notes, setNotes] = useState("");
 	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
+	const [selectedStatus, setSelectedStatus] = useState<ProjectStatus>("Active");
+	const [alertLevel, setAlertLevel] = useState<AlertLevel>("Silent");
 	const [deadline, setDeadline] = useState<DeadlineDraft>(() =>
 		deadlineToDraft(null, DEFAULT_BEIJING_TZ),
 	);
+	const [warningLeadDays, setWarningLeadDays] = useState("");
 
-	const [pendingClosure, setPendingClosure] = useState<PendingClosure | null>(null);
 	const [childDisp, setChildDisp] = useState<ProjectChildDisposition>("complete_remaining");
 	const [recDisp, setRecDisp] = useState<ProjectRecurrenceDisposition>("end_series");
 
@@ -86,13 +126,18 @@ export function ProjectEditor({
 
 	useEffect(() => {
 		if (project === null) {
+			prevProjectIdRef.current = null;
 			return;
 		}
 		setTitle(project.title);
 		setNotes(project.notes);
 		setAreaId(project.areaId ?? DEFAULT_AREA_ID);
+		setSelectedStatus(project.status);
+		setAlertLevel(project.alertLevel);
 		setDeadline(deadlineToDraft(project.hardDeadline, DEFAULT_BEIJING_TZ));
-		setPendingClosure(null);
+		setWarningLeadDays(project.warningLeadDays !== null ? String(project.warningLeadDays) : "");
+		setChildDisp("complete_remaining");
+		setRecDisp("end_series");
 		setConfirmDelete(false);
 		setDelChildDisp("drop_remaining");
 		setDelRecDisp("end_series");
@@ -129,14 +174,23 @@ export function ProjectEditor({
 		return null;
 	}
 
-	const isClosed =
-		project.deletedAt !== null ||
-		project.status === "Completed" ||
-		project.status === "Dropped";
+	const isTerminalClosed = project.status === "Completed" || project.status === "Dropped";
+	const isReopeningToActive = isTerminalClosed && selectedStatus === "Active";
+	const isFormReadOnly = project.deletedAt !== null || (isTerminalClosed && !isReopeningToActive);
+	const isStatusSelectDisabled = project.deletedAt !== null || busy;
+	const allowedStatusOptions = getAllowedProjectStatusOptions(project.status);
+	const showWarningLeadField = deadline.kind !== "none";
+	const showClosureDispositions =
+		(selectedStatus === "Completed" || selectedStatus === "Dropped") &&
+		selectedStatus !== project.status &&
+		(openChildrenCount > 0 || activeRulesCount > 0);
+	const needsDeleteDisposition =
+		!isTerminalClosed && project.deletedAt === null && (openChildrenCount > 0 || activeRulesCount > 0);
 
 	async function handleSave(e: FormEvent): Promise<void> {
 		e.preventDefault();
-		if (project === null || isClosed) return;
+		if (project === null || isFormReadOnly) return;
+
 		const trimmedTitle = title.trim();
 		if (trimmedTitle.length === 0) {
 			setError(t.projectEditor.titleRequired);
@@ -151,74 +205,82 @@ export function ProjectEditor({
 			return;
 		}
 
-		setError(null);
-		setSavedMessage(null);
-		setBusy(true);
-		try {
-			await onUpdateProject(project.id, {
-				expectedVersion: project.version,
-				title: trimmedTitle,
-				notes,
-				areaId,
-				hardDeadline: dlRes.value,
-			});
-			setSavedMessage(t.projectEditor.savedNotice);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to update project.");
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	async function initiateTransition(targetStatus: ProjectStatus): Promise<void> {
-		if (project === null) return;
-		setError(null);
-		setSavedMessage(null);
-		setConfirmDelete(false);
-
-		if (targetStatus === "Completed" || targetStatus === "Dropped") {
-			const hasOpenChildren = openChildrenCount > 0;
-			const hasActiveRules = activeRulesCount > 0;
-			if (hasOpenChildren || hasActiveRules) {
-				setChildDisp(targetStatus === "Completed" ? "complete_remaining" : "drop_remaining");
-				setRecDisp("end_series");
-				setPendingClosure({ targetStatus, hasOpenChildren, hasActiveRules });
+		let parsedLead: number | null = null;
+		if (deadline.kind !== "none") {
+			const leadRes = parseOptionalPositiveIntField(
+				warningLeadDays,
+				0,
+				t.projectEditor.warningLeadLabel,
+				{
+					mustBeInt: t.settings.errors.mustBeInt,
+					minValue: t.settings.errors.minValue,
+				},
+			);
+			if (!leadRes.ok) {
+				setError(leadRes.error);
 				return;
 			}
+			parsedLead = leadRes.value;
 		}
 
-		setBusy(true);
-		try {
-			await onTransitionProject(project.id, {
-				targetStatus,
-				expectedVersion: project.version,
-			});
-			setPendingClosure(null);
-			setSavedMessage(t.projectEditor.savedNotice);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Project transition failed.");
-		} finally {
-			setBusy(false);
-		}
-	}
+		const statusChanged = selectedStatus !== project.status;
+		const titleChanged = trimmedTitle !== project.title;
+		const notesChanged = notes !== project.notes;
+		const areaChanged = areaId !== (project.areaId ?? DEFAULT_AREA_ID);
+		const alertChanged = alertLevel !== project.alertLevel;
+		const deadlineChanged = !deadlinesEqual(dlRes.value, project.hardDeadline);
+		const leadChanged = parsedLead !== project.warningLeadDays;
+		const hasFieldChanges =
+			titleChanged || notesChanged || areaChanged || alertChanged || deadlineChanged || leadChanged;
 
-	async function confirmClosure(e: FormEvent): Promise<void> {
-		e.preventDefault();
-		if (project === null || pendingClosure === null) return;
 		setError(null);
 		setSavedMessage(null);
 		setBusy(true);
+		let didMutate = false;
 		try {
-			await onTransitionProject(project.id, {
-				targetStatus: pendingClosure.targetStatus,
-				expectedVersion: project.version,
-				...(pendingClosure.hasOpenChildren ? { childDisposition: childDisp } : {}),
-				...(pendingClosure.hasActiveRules ? { recurrenceDisposition: recDisp } : {}),
-			});
-			setPendingClosure(null);
+			let currentProject: Project = project;
+
+			if (statusChanged) {
+				const isClosing = selectedStatus === "Completed" || selectedStatus === "Dropped";
+				const transitioned = await onTransitionProject(
+					project.id,
+					{
+						targetStatus: selectedStatus,
+						expectedVersion: currentProject.version,
+						...(isClosing && openChildrenCount > 0 ? { childDisposition: childDisp } : {}),
+						...(isClosing && activeRulesCount > 0 ? { recurrenceDisposition: recDisp } : {}),
+					},
+					hasFieldChanges ? { skipRefresh: true } : undefined,
+				);
+				didMutate = true;
+				if (transitioned !== undefined) {
+					currentProject = transitioned;
+				}
+			}
+
+			if (!statusChanged || hasFieldChanges) {
+				await onUpdateProject(project.id, {
+					expectedVersion: currentProject.version,
+					title: trimmedTitle,
+					notes,
+					areaId,
+					alertLevel,
+					hardDeadline: dlRes.value,
+					warningLeadDays: parsedLead,
+				});
+				didMutate = true;
+			}
+
 			setSavedMessage(t.projectEditor.savedNotice);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to close project.");
+			if (didMutate && onRefresh !== undefined) {
+				try {
+					await onRefresh();
+				} catch {
+					// Preserve primary mutation error message below.
+				}
+			}
+			setError(err instanceof Error ? err.message : "Failed to update project.");
 		} finally {
 			setBusy(false);
 		}
@@ -230,12 +292,10 @@ export function ProjectEditor({
 		setSavedMessage(null);
 		setBusy(true);
 		try {
-			const needsDisposition =
-				project.status !== "Completed" && project.status !== "Dropped";
 			await onSoftDeleteProject(project.id, {
 				expectedVersion: project.version,
-				...(needsDisposition && openChildrenCount > 0 ? { childDisposition: delChildDisp } : {}),
-				...(needsDisposition && activeRulesCount > 0 ? { recurrenceDisposition: delRecDisp } : {}),
+				...(!isTerminalClosed && openChildrenCount > 0 ? { childDisposition: delChildDisp } : {}),
+				...(!isTerminalClosed && activeRulesCount > 0 ? { recurrenceDisposition: delRecDisp } : {}),
 			});
 			onClose();
 		} catch (err) {
@@ -244,9 +304,6 @@ export function ProjectEditor({
 			setBusy(false);
 		}
 	}
-
-	const needsDeleteDisposition =
-		!isClosed && (openChildrenCount > 0 || activeRulesCount > 0);
 
 	return (
 		<div className="modal-backdrop" role="presentation" onClick={onClose}>
@@ -260,7 +317,12 @@ export function ProjectEditor({
 			>
 				<div className="modal-header">
 					<div>
-						<h2 id="project-editor-heading">{t.projectEditor.heading}</h2>
+						<div className="task-title-line">
+							<h2 id="project-editor-heading">{t.projectEditor.heading}</h2>
+							<span className="badge badge-neutral" data-testid="project-editor-entity-badge">
+								{t.projectEditor.entityBadge}
+							</span>
+						</div>
 						<div className="task-meta-line mono">
 							<span>
 								{t.common.idPrefix} {project.id}
@@ -286,10 +348,13 @@ export function ProjectEditor({
 						<span className={`badge badge-proj-${project.status.toLowerCase()}`}>
 							{t.projectEditor.statusLabel}: {t.projectStatus[project.status]}
 						</span>
+						<span className={`badge badge-alert-${project.alertLevel.toLowerCase()}`}>
+							{formatAlertLevelLabel(project.alertLevel, lang)}
+						</span>
 					</div>
 				</div>
 
-				{isClosed ? (
+				{isFormReadOnly ? (
 					<div className="readonly-banner" role="status" data-testid="project-editor-readonly-notice">
 						{t.projectEditor.readonlyNotice}
 					</div>
@@ -318,7 +383,7 @@ export function ProjectEditor({
 						<input
 							id="pe-title"
 							type="text"
-							disabled={isClosed || busy}
+							disabled={isFormReadOnly || busy}
 							value={title}
 							onChange={(e) => setTitle(e.target.value)}
 						/>
@@ -331,10 +396,56 @@ export function ProjectEditor({
 						<textarea
 							id="pe-notes"
 							rows={2}
-							disabled={isClosed || busy}
+							disabled={isFormReadOnly || busy}
 							value={notes}
 							onChange={(e) => setNotes(e.target.value)}
 						/>
+					</div>
+
+					<div>
+						<label htmlFor="pe-status" className="field-label">
+							{t.projectEditor.statusFieldLabel}
+						</label>
+						<select
+							id="pe-status"
+							data-testid="project-editor-status"
+							disabled={isStatusSelectDisabled}
+							value={selectedStatus}
+							onChange={(e) => {
+								const next = e.target.value as ProjectStatus;
+								setSelectedStatus(next);
+								if (next === "Completed") {
+									setChildDisp("complete_remaining");
+									setRecDisp("end_series");
+								} else if (next === "Dropped") {
+									setChildDisp("drop_remaining");
+									setRecDisp("end_series");
+								}
+							}}
+						>
+							{allowedStatusOptions.map((st) => (
+								<option key={st} value={st}>
+									{t.projectStatus[st]}
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div>
+						<label htmlFor="pe-alert" className="field-label">
+							{t.projectEditor.alertLevelLabel}
+						</label>
+						<select
+							id="pe-alert"
+							data-testid="project-editor-alert"
+							disabled={isFormReadOnly || busy}
+							value={alertLevel}
+							onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
+						>
+							<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
+							<option value="Nudge">{formatAlertLevelLabel("Nudge", lang)}</option>
+							<option value="Critical">{formatAlertLevelLabel("Critical", lang)}</option>
+						</select>
 					</div>
 
 					<div className="span-2">
@@ -342,7 +453,7 @@ export function ProjectEditor({
 						<AreaRadioGroup
 							name="pe-area"
 							value={areaId}
-							disabled={isClosed || busy}
+							disabled={isFormReadOnly || busy}
 							ariaLabel={t.projectEditor.areaLabel}
 							testIdPrefix="pe-area"
 							onChange={(next) => {
@@ -351,21 +462,84 @@ export function ProjectEditor({
 						/>
 					</div>
 
-					<div className="span-2">
+					<div className={showWarningLeadField ? "" : "span-2"}>
 						<DeadlineEditor
 							idPrefix="pe-dl"
 							value={deadline}
 							referenceDate={clock.localDate}
-							disabled={isClosed || busy}
+							disabled={isFormReadOnly || busy}
 							onChange={setDeadline}
 						/>
 					</div>
+
+					{showWarningLeadField ? (
+						<div>
+							<label htmlFor="pe-lead" className="field-label">
+								{t.projectEditor.warningLeadLabel}
+							</label>
+							<input
+								id="pe-lead"
+								data-testid="project-editor-lead"
+								type="number"
+								min={0}
+								disabled={isFormReadOnly || busy}
+								value={warningLeadDays}
+								onChange={(e) => setWarningLeadDays(e.target.value)}
+							/>
+						</div>
+					) : null}
+
+					{showClosureDispositions ? (
+						<div className="span-2 batch-box" data-testid="project-editor-closure-prompt">
+							<strong>
+								{t.projectEditor.closingPrompt(
+									project.title,
+									t.projectStatus[selectedStatus],
+								)}
+							</strong>
+							<div className="detail-grid">
+								{openChildrenCount > 0 ? (
+									<div>
+										<label htmlFor="pe-child-disp" className="field-label">
+											{t.projectEditor.childDisposition}
+										</label>
+										<select
+											id="pe-child-disp"
+											disabled={busy}
+											value={childDisp}
+											onChange={(e) => setChildDisp(e.target.value as ProjectChildDisposition)}
+										>
+											<option value="complete_remaining">{t.childDisposition.complete_remaining}</option>
+											<option value="drop_remaining">{t.childDisposition.drop_remaining}</option>
+											<option value="detach">{t.childDisposition.detach}</option>
+										</select>
+									</div>
+								) : null}
+								{activeRulesCount > 0 ? (
+									<div>
+										<label htmlFor="pe-rec-disp" className="field-label">
+											{t.projectEditor.recurrenceDisposition}
+										</label>
+										<select
+											id="pe-rec-disp"
+											disabled={busy}
+											value={recDisp}
+											onChange={(e) => setRecDisp(e.target.value as ProjectRecurrenceDisposition)}
+										>
+											<option value="end_series">{t.recurrenceDisposition.end_series}</option>
+											<option value="detach">{t.recurrenceDisposition.detach}</option>
+										</select>
+									</div>
+								) : null}
+							</div>
+						</div>
+					) : null}
 
 					<div className="span-2 btn-row-end">
 						<button
 							type="submit"
 							className="btn btn-primary"
-							disabled={isClosed || busy}
+							disabled={isFormReadOnly || busy}
 							data-testid="project-editor-save"
 						>
 							{busy ? t.projectEditor.saving : t.projectEditor.saveChanges}
@@ -374,86 +548,37 @@ export function ProjectEditor({
 				</form>
 
 				{project.deletedAt === null ? (
-					<>
-						<div className="inline-editor stack-md" data-testid="project-editor-transitions">
-							<h3>{t.projectEditor.transitionsHeading}</h3>
+					<div className="stack-md divider-top" data-testid="project-editor-delete-zone">
+						{!confirmDelete ? (
 							<div className="btn-row">
-								{project.status === "Completed" || project.status === "Dropped" ? (
-									<button
-										type="button"
-										className="btn btn-primary btn-sm"
-										disabled={busy}
-										data-testid="project-editor-reopen"
-										onClick={() => void initiateTransition("Active")}
-									>
-										{t.projectEditor.reopenProject}
-									</button>
-								) : (
-									<>
-										{project.status === "OnHold" ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												disabled={busy}
-												onClick={() => void initiateTransition("Active")}
-											>
-												{t.projectEditor.setActive}
-											</button>
-										) : null}
-										{project.status === "Active" ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												disabled={busy}
-												onClick={() => void initiateTransition("OnHold")}
-											>
-												{t.projectEditor.hold}
-											</button>
-										) : null}
-										<button
-											type="button"
-											className="btn btn-primary btn-sm"
-											disabled={busy}
-											data-testid="project-editor-complete"
-											onClick={() => void initiateTransition("Completed")}
-										>
-											{t.projectEditor.complete}
-										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm text-danger"
-											disabled={busy}
-											data-testid="project-editor-drop"
-											onClick={() => void initiateTransition("Dropped")}
-										>
-											{t.projectEditor.drop}
-										</button>
-									</>
-								)}
-							</div>
-
-							{pendingClosure !== null ? (
-								<form
-									onSubmit={(e) => void confirmClosure(e)}
-									className="batch-box"
-									data-testid="project-editor-closure-prompt"
+								<button
+									type="button"
+									className="btn btn-ghost btn-sm text-danger"
+									disabled={busy}
+									data-testid="project-editor-delete"
+									onClick={() => {
+										setDelChildDisp("drop_remaining");
+										setDelRecDisp("end_series");
+										setConfirmDelete(true);
+									}}
 								>
-									<strong>
-										{t.projectEditor.closingPrompt(
-											project.title,
-											t.projectStatus[pendingClosure.targetStatus],
-										)}
-									</strong>
+									{t.projectEditor.deleteProject}
+								</button>
+							</div>
+						) : (
+							<div className="batch-box" data-testid="project-editor-delete-prompt">
+								<strong className="text-danger">{t.projectEditor.confirmDeletePrompt}</strong>
+								{needsDeleteDisposition ? (
 									<div className="detail-grid">
-										{pendingClosure.hasOpenChildren ? (
+										{openChildrenCount > 0 ? (
 											<div>
-												<label htmlFor="pe-child-disp" className="field-label">
+												<label htmlFor="pe-del-child-disp" className="field-label">
 													{t.projectEditor.childDisposition}
 												</label>
 												<select
-													id="pe-child-disp"
-													value={childDisp}
-													onChange={(e) => setChildDisp(e.target.value as ProjectChildDisposition)}
+													id="pe-del-child-disp"
+													value={delChildDisp}
+													onChange={(e) => setDelChildDisp(e.target.value as ProjectChildDisposition)}
 												>
 													<option value="complete_remaining">{t.childDisposition.complete_remaining}</option>
 													<option value="drop_remaining">{t.childDisposition.drop_remaining}</option>
@@ -461,15 +586,15 @@ export function ProjectEditor({
 												</select>
 											</div>
 										) : null}
-										{pendingClosure.hasActiveRules ? (
+										{activeRulesCount > 0 ? (
 											<div>
-												<label htmlFor="pe-rec-disp" className="field-label">
+												<label htmlFor="pe-del-rec-disp" className="field-label">
 													{t.projectEditor.recurrenceDisposition}
 												</label>
 												<select
-													id="pe-rec-disp"
-													value={recDisp}
-													onChange={(e) => setRecDisp(e.target.value as ProjectRecurrenceDisposition)}
+													id="pe-del-rec-disp"
+													value={delRecDisp}
+													onChange={(e) => setDelRecDisp(e.target.value as ProjectRecurrenceDisposition)}
 												>
 													<option value="end_series">{t.recurrenceDisposition.end_series}</option>
 													<option value="detach">{t.recurrenceDisposition.detach}</option>
@@ -477,102 +602,29 @@ export function ProjectEditor({
 											</div>
 										) : null}
 									</div>
-									<div className="btn-row">
-										<button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-											{t.projectEditor.confirmClose(t.projectStatus[pendingClosure.targetStatus])}
-										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											onClick={() => setPendingClosure(null)}
-										>
-											{t.common.cancel}
-										</button>
-									</div>
-								</form>
-							) : null}
-						</div>
-
-						{/* Soft Delete Project */}
-						<div className="stack-md" data-testid="project-editor-delete-zone">
-							{!confirmDelete ? (
+								) : null}
 								<div className="btn-row">
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm text-danger"
 										disabled={busy}
-										data-testid="project-editor-delete"
-										onClick={() => {
-											setPendingClosure(null);
-											setDelChildDisp("drop_remaining");
-											setDelRecDisp("end_series");
-											setConfirmDelete(true);
-										}}
+										data-testid="project-editor-confirm-delete"
+										onClick={() => void handleDeleteProject()}
 									>
-										{t.projectEditor.deleteProject}
+										{t.projectEditor.confirmDelete}
+									</button>
+									<button
+										type="button"
+										className="btn btn-ghost btn-sm"
+										disabled={busy}
+										onClick={() => setConfirmDelete(false)}
+									>
+										{t.common.cancel}
 									</button>
 								</div>
-							) : (
-								<div className="batch-box" data-testid="project-editor-delete-prompt">
-									<strong className="text-danger">{t.projectEditor.confirmDeletePrompt}</strong>
-									{needsDeleteDisposition ? (
-										<div className="detail-grid">
-											{openChildrenCount > 0 ? (
-												<div>
-													<label htmlFor="pe-del-child-disp" className="field-label">
-														{t.projectEditor.childDisposition}
-													</label>
-													<select
-														id="pe-del-child-disp"
-														value={delChildDisp}
-														onChange={(e) => setDelChildDisp(e.target.value as ProjectChildDisposition)}
-													>
-														<option value="complete_remaining">{t.childDisposition.complete_remaining}</option>
-														<option value="drop_remaining">{t.childDisposition.drop_remaining}</option>
-														<option value="detach">{t.childDisposition.detach}</option>
-													</select>
-												</div>
-											) : null}
-											{activeRulesCount > 0 ? (
-												<div>
-													<label htmlFor="pe-del-rec-disp" className="field-label">
-														{t.projectEditor.recurrenceDisposition}
-													</label>
-													<select
-														id="pe-del-rec-disp"
-														value={delRecDisp}
-														onChange={(e) => setDelRecDisp(e.target.value as ProjectRecurrenceDisposition)}
-													>
-														<option value="end_series">{t.recurrenceDisposition.end_series}</option>
-														<option value="detach">{t.recurrenceDisposition.detach}</option>
-													</select>
-												</div>
-											) : null}
-										</div>
-									) : null}
-									<div className="btn-row">
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm text-danger"
-											disabled={busy}
-											data-testid="project-editor-confirm-delete"
-											onClick={() => void handleDeleteProject()}
-										>
-											{t.projectEditor.confirmDelete}
-										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											disabled={busy}
-											onClick={() => setConfirmDelete(false)}
-										>
-											{t.common.cancel}
-										</button>
-									</div>
-								</div>
-							)}
-						</div>
-					</>
+							</div>
+						)}
+					</div>
 				) : null}
 			</div>
 		</div>

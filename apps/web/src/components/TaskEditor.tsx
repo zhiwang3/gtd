@@ -32,19 +32,39 @@ import { DeadlineEditor } from "./DeadlineEditor.js";
 
 const ALLOWED_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
 	Inbox: ["Active", "Waiting", "Someday", "Dropped"],
-	Active: ["Waiting", "Someday", "Done", "Dropped"],
-	InProgress: ["Active", "Waiting", "Done", "Dropped"],
-	Waiting: ["Active", "Done", "Dropped"],
+	Active: ["InProgress", "Waiting", "Someday", "Done", "Skipped", "Dropped"],
+	InProgress: ["Active", "Waiting", "Done", "Skipped", "Dropped"],
+	Waiting: ["Active", "InProgress", "Done", "Skipped", "Dropped"],
 	Someday: ["Active", "Dropped"],
 	Done: ["Active"],
 	Skipped: ["Active"],
 	Dropped: ["Active"],
 };
 
+const UI_TASK_STATUSES: readonly TaskStatus[] = [
+	"Inbox",
+	"Active",
+	"Waiting",
+	"Someday",
+	"Done",
+	"Dropped",
+];
+
 function toDisplayStatus(status: TaskStatus): TaskStatus {
 	if (status === "InProgress") return "Active";
 	if (status === "Skipped") return "Dropped";
 	return status;
+}
+
+function getAllowedTaskStatusOptions(status: TaskStatus): readonly TaskStatus[] {
+	const current = toDisplayStatus(status);
+	const allowedSet = new Set<TaskStatus>([current]);
+	for (const target of ALLOWED_TRANSITIONS[status]) {
+		if (UI_TASK_STATUSES.includes(target)) {
+			allowedSet.add(target);
+		}
+	}
+	return [current, ...UI_TASK_STATUSES.filter((s) => s !== current && allowedSet.has(s))];
 }
 
 function deadlinesEqual(a: AnchoredDeadline | null, b: AnchoredDeadline | null): boolean {
@@ -180,6 +200,7 @@ export function TaskEditor({
 	const isConflictCopy = task.conflictOf !== null;
 	const isTerminal = isTerminalLifecycleStatus(task.lifecycle.status);
 	const currentDisplayStatus = toDisplayStatus(task.lifecycle.status);
+	const allowedStatusOptions = getAllowedTaskStatusOptions(task.lifecycle.status);
 	const isReopeningToActive = isTerminal && selectedStatus === "Active";
 	const isFormReadOnly = task.deletedAt !== null || (isTerminal && !isReopeningToActive);
 	const isStatusSelectDisabled = task.deletedAt !== null || busy;
@@ -187,6 +208,9 @@ export function TaskEditor({
 	const displayedAreaId: AreaId = isProjectBound
 		? (currentProject?.areaId ?? DEFAULT_AREA_ID)
 		: areaId;
+	const displayedAlertLevel: AlertLevel = isProjectBound
+		? (currentProject?.alertLevel ?? task.alertLevel)
+		: alertLevel;
 	const needsSeriesAction = isRecurringSeriesEndingCheckNeeded(task);
 	const showSchedulingFields = selectedStatus === "Active" || selectedStatus === "Someday";
 	const showWarningLeadField = showSchedulingFields && deadline.kind !== "none";
@@ -238,17 +262,17 @@ export function TaskEditor({
 		const nextScheduled = scheduled === "" ? null : scheduled;
 		const nextFollowUpAt = followUpAt === "" ? null : followUpAt;
 
-		const statusChanged = selectedStatus !== task.lifecycle.status;
+		const statusChanged =
+			task.lifecycle.status === "Skipped"
+				? selectedStatus !== "Dropped"
+				: selectedStatus !== task.lifecycle.status;
 		const titleChanged = trimmedTitle !== task.title;
 		const notesChanged = notes !== task.notes;
 		const areaChanged = !isProjectBound && areaId !== (task.areaId ?? DEFAULT_AREA_ID);
-		const alertChanged = alertLevel !== task.alertLevel;
+		const alertChanged = !isProjectBound && alertLevel !== task.alertLevel;
 		const scheduledChanged = showSchedulingFields && nextScheduled !== task.scheduled;
 		const deadlineChanged = showSchedulingFields && !deadlinesEqual(parsedDeadline, task.hardDeadline);
-		const leadChanged =
-			showSchedulingFields &&
-			((deadline.kind !== "none" && parsedLead !== task.warningLeadDays) ||
-				(deadline.kind === "none" && task.hardDeadline !== null && task.warningLeadDays !== null));
+		const leadChanged = showSchedulingFields && parsedLead !== task.warningLeadDays;
 		const followUpChanged =
 			!statusChanged &&
 			selectedStatus === "Waiting" &&
@@ -319,8 +343,7 @@ export function TaskEditor({
 					expectedVersion: currentTask.version,
 					title: trimmedTitle,
 					notes,
-					...(!isProjectBound ? { areaId } : {}),
-					alertLevel,
+					...(!isProjectBound ? { areaId, alertLevel } : {}),
 					...(showSchedulingFields
 						? {
 								scheduled: nextScheduled,
@@ -390,7 +413,12 @@ export function TaskEditor({
 			>
 				<div className="modal-header">
 					<div>
-						<h2 id="task-editor-heading">{t.taskEditor.heading}</h2>
+						<div className="task-title-line">
+							<h2 id="task-editor-heading">{t.taskEditor.heading}</h2>
+							<span className="badge badge-neutral" data-testid="task-editor-entity-badge">
+								{t.taskEditor.entityBadge}
+							</span>
+						</div>
 						<div className="task-meta-line mono">
 							<span>
 								{t.common.idPrefix} {task.id}
@@ -523,33 +551,28 @@ export function TaskEditor({
 									value={selectedStatus}
 									onChange={(e) => setSelectedStatus(e.target.value as TaskStatus)}
 								>
-									{task.lifecycle.status === "Inbox" ? (
-										<option value="Inbox">{t.taskStatus.Inbox}</option>
-									) : null}
-									<option value="Active">{t.taskStatus.Active}</option>
-									<option value="Someday" disabled={isTerminal && currentDisplayStatus !== "Someday"}>
-										{t.taskStatus.Someday}
-									</option>
-									<option value="Waiting" disabled={isTerminal && currentDisplayStatus !== "Waiting"}>
-										{t.taskStatus.Waiting}
-									</option>
-									<option value="Done" disabled={isTerminal && currentDisplayStatus !== "Done"}>
-										{t.taskStatus.Done}
-									</option>
-									<option value="Dropped" disabled={isTerminal && currentDisplayStatus !== "Dropped"}>
-										{t.taskStatus.Dropped}
-									</option>
+									{allowedStatusOptions.map((st) => (
+										<option key={st} value={st}>
+											{t.taskStatus[st]}
+										</option>
+									))}
 								</select>
 							</div>
 
 							<div>
 								<label htmlFor="te-alert" className="field-label">
 									{t.taskEditor.alertLevelLabel}
+									{currentProject !== null ? (
+										<span className="muted-text">
+											{" "}
+											({t.taskEditor.derivedFromProject(currentProject.title)})
+										</span>
+									) : null}
 								</label>
 								<select
 									id="te-alert"
-									disabled={isFormReadOnly || busy}
-									value={alertLevel}
+									disabled={isFormReadOnly || busy || isProjectBound}
+									value={displayedAlertLevel}
 									onChange={(e) => setAlertLevel(e.target.value as AlertLevel)}
 								>
 									<option value="Silent">{formatAlertLevelLabel("Silent", lang)}</option>
@@ -691,6 +714,7 @@ export function TaskEditor({
 									type="button"
 									className="btn btn-ghost btn-sm text-danger"
 									disabled={task.deletedAt !== null || busy}
+									data-testid="task-editor-delete"
 									onClick={() => setConfirmDelete(true)}
 								>
 									{t.taskEditor.deleteTask}

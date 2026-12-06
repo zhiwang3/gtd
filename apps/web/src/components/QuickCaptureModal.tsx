@@ -83,10 +83,13 @@ export function QuickCaptureModal({
 			setError(dlRes.error);
 			return;
 		}
-		const leadRes = parseOptionalPositiveIntField(warningLeadDays, 0, t.quickCapture.warningLeadDays, {
-			mustBeInt: t.settings.errors.mustBeInt,
-			minValue: t.settings.errors.minValue,
-		});
+		const leadRes =
+			deadline.kind !== "none"
+				? parseOptionalPositiveIntField(warningLeadDays, 0, t.quickCapture.warningLeadDays, {
+						mustBeInt: t.settings.errors.mustBeInt,
+						minValue: t.settings.errors.minValue,
+					})
+				: ({ ok: true, value: null } as const);
 		if (!leadRes.ok) {
 			setError(leadRes.error);
 			return;
@@ -235,18 +238,20 @@ export function QuickCaptureModal({
 								/>
 							</div>
 
-							<div>
-								<label htmlFor="qc-lead" className="field-label">
-									{t.quickCapture.warningLeadDays}
-								</label>
-								<input
-									id="qc-lead"
-									type="number"
-									min={0}
-									value={warningLeadDays}
-									onChange={(e) => setWarningLeadDays(e.target.value)}
-								/>
-							</div>
+							{deadline.kind !== "none" ? (
+								<div>
+									<label htmlFor="qc-lead" className="field-label">
+										{t.quickCapture.warningLeadDays}
+									</label>
+									<input
+										id="qc-lead"
+										type="number"
+										min={0}
+										value={warningLeadDays}
+										onChange={(e) => setWarningLeadDays(e.target.value)}
+									/>
+								</div>
+							) : null}
 
 							<div className="span-2">
 								<DeadlineEditor

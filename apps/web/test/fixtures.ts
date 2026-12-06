@@ -91,6 +91,8 @@ export function makeProject(
 		areaId: null,
 		internalTargetDate: null,
 		hardDeadline: null,
+		warningLeadDays: null,
+		alertLevel: "Silent",
 		completedAt: null,
 		droppedAt: null,
 		version: 1,

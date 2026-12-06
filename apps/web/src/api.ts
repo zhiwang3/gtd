@@ -202,6 +202,8 @@ export interface CreateProjectPayload {
 	readonly areaId?: AreaId | null | undefined;
 	readonly internalTargetDate?: PlainDate | null | undefined;
 	readonly hardDeadline?: AnchoredDeadline | null | undefined;
+	readonly warningLeadDays?: number | null | undefined;
+	readonly alertLevel?: AlertLevel | undefined;
 }
 
 export interface UpdateProjectPayload {
@@ -211,6 +213,8 @@ export interface UpdateProjectPayload {
 	readonly areaId?: AreaId | null | undefined;
 	readonly internalTargetDate?: PlainDate | null | undefined;
 	readonly hardDeadline?: AnchoredDeadline | null | undefined;
+	readonly warningLeadDays?: number | null | undefined;
+	readonly alertLevel?: AlertLevel | undefined;
 }
 
 export interface TransitionProjectPayload {
@@ -241,6 +245,7 @@ export interface UpdateRecurrencePayload {
 	readonly anchorDate?: PlainDate | undefined;
 	readonly every?: number | undefined;
 	readonly unit?: RecurrenceUnit | undefined;
+	readonly projectId?: ProjectId | null | undefined;
 	readonly areaId?: AreaId | null | undefined;
 	readonly alertLevel?: AlertLevel | undefined;
 	readonly active?: boolean | undefined;
