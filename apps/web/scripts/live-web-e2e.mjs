@@ -524,10 +524,15 @@ try {
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.waitFor({ state: "detached" });
 
-	// Transition Live Gamma to Waiting in Today without waitingOn input -> verifies waitingOn === "外部" and Waiting->Active button appears
+	// Transition Live Gamma to Waiting via TaskEditor -> verifies Today committed shows [Done, Remove, ★] cleanly and waitingOn === "外部"
 	const gammaTodayRow = page.locator('[data-testid^="today-item-"]', { hasText: "Live Gamma" });
-	await gammaTodayRow.locator('button:has-text("等待")').click();
-	await gammaTodayRow.locator('button:has-text("确认")').click();
+	assert.equal(await gammaTodayRow.locator('button:has-text("等待")').count(), 0);
+	assert.equal(await gammaTodayRow.locator('button:has-text("放弃")').count(), 0);
+	await gammaTodayRow.click();
+	await taskEditor.waitFor({ state: "visible" });
+	await taskEditor.locator('[data-testid="task-editor-status"]').selectOption("Waiting");
+	await taskEditor.locator('[data-testid="task-editor-save"]').click();
+	await taskEditor.waitFor({ state: "detached" });
 	await waitFor(
 		async () => {
 			const snap = await daemonHttpJson(portInfo, "GET", "/snapshot");
@@ -538,7 +543,7 @@ try {
 		80,
 		"Gamma Waiting auto waitingOn=外部",
 	);
-	await gammaTodayRow.locator('[data-testid^="today-activate-"]').waitFor({ state: "visible" });
+	assert.equal(await gammaTodayRow.locator('[data-testid^="today-activate-"]').count(), 0);
 
 	// 5. Gentle Overdue Triage (all 3 kinds: scheduled, hardDeadline, waitingFollowUp)
 	const overdueSchedRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
@@ -700,6 +705,15 @@ try {
 	assert.equal(await recPanel.locator("h3").count(), 0);
 	const recRuleCard = recPanel.locator('[data-testid^="recurrence-rule-"]', { hasText: "Daily Filter Check" });
 	await recRuleCard.waitFor({ state: "visible" });
+	// Toggle Recurrence Rule star (P2 -> P1) + verify Starred-Only filter & deadline sort
+	await recRuleCard.locator('[data-testid^="recurrence-priority-star-"]').click();
+	await page.waitForSelector('[data-testid="browse-starred-only-toggle"]');
+	await page.click('[data-testid="browse-starred-only-toggle"]');
+	await recRuleCard.waitFor({ state: "visible" });
+	await page.locator('[data-testid^="recurrence-rule-"]', { hasText: "Disposable Rule" }).waitFor({ state: "detached" });
+	await page.click('[data-testid="browse-starred-only-toggle"]');
+	await page.selectOption('[data-testid="browse-sort-select"]', "deadline");
+	await page.selectOption('[data-testid="browse-sort-select"]', "createdAt");
 	await recRuleCard.click();
 	const recEditor = page.locator('[data-testid="recurrence-editor-modal"]');
 	await recEditor.waitFor({ state: "visible" });
@@ -863,6 +877,9 @@ try {
 	assert.equal(await bufferRow.locator(".buffer-gauge, .wip-bar-track").count(), 0);
 	const bufferTextZh = await bufferRow.textContent();
 	assert.ok(bufferTextZh && bufferTextZh.includes("截止日期：") && !/基准|剩余 \d+ 天/.test(bufferTextZh) && !bufferTextZh.includes(daemonTz), `Unexpected Lookahead buffer text: ${bufferTextZh}`);
+	await bufferRow.click();
+	await page.locator('[data-testid^="lookahead-project-children-"]').waitFor({ state: "visible" });
+	assert.equal(await projectEditor.count(), 0);
 	await bufferRow.click();
 	await projectEditor.waitFor({ state: "visible" });
 	await page.keyboard.press("Escape");

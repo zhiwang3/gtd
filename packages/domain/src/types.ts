@@ -851,6 +851,7 @@ export type RecurrenceCommand =
 			readonly unit?: RecurrenceUnit | undefined;
 			readonly projectId?: ProjectId | null | undefined;
 			readonly areaId?: AreaId | null | undefined;
+			readonly priority?: Priority | undefined;
 			readonly alertLevel?: AlertLevel | undefined;
 			readonly active?: boolean | undefined;
 	  }

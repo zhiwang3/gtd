@@ -5,6 +5,7 @@ import type {
 	AreaId,
 	ClockContext,
 	PlainDate,
+	Priority,
 	Project,
 	ProjectId,
 	RecurrenceAnchorField,
@@ -40,7 +41,7 @@ import { DatePicker } from "./DatePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
-import { PriorityStarButton } from "./PriorityStarButton.js";
+import { DraftPriorityStarButton, PriorityStarButton } from "./PriorityStarButton.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
 
@@ -112,6 +113,7 @@ export function InboxView({
 	// New Recurrence form
 	const [recTitle, setRecTitle] = useState("");
 	const [recNotes, setRecNotes] = useState("");
+	const [recPriority, setRecPriority] = useState<Priority>("P2");
 	const [recAnchorField, setRecAnchorField] = useState<RecurrenceAnchorField>("scheduled");
 	const [recAnchorDate, setRecAnchorDate] = useState<PlainDate | "">(clock.localDate);
 	const [recEvery, setRecEvery] = useState("1");
@@ -311,6 +313,7 @@ export function InboxView({
 				anchorDate: recAnchorDate,
 				every: Number(recEvery.trim()),
 				unit: recUnit,
+				priority: recPriority,
 				projectId: recProjectId ? (recProjectId as ProjectId) : null,
 				...(recProjectId
 					? { areaId: null }
@@ -324,6 +327,7 @@ export function InboxView({
 			}
 			setRecTitle("");
 			setRecNotes("");
+			setRecPriority("P2");
 			setRecProjectId("");
 			setRecAreaId(DEFAULT_AREA_ID);
 			setRecPopupAlert(defaultAlertLevel === "Critical");
@@ -702,13 +706,20 @@ export function InboxView({
 								>
 									{t.projects.seriesTitle}
 								</label>
-								<input
-									id="rec-title"
-									data-testid="rec-create-title"
-									type="text"
-									value={recTitle}
-									onChange={(e) => setRecTitle(e.target.value)}
-								/>
+								<div className="btn-row">
+									<input
+										id="rec-title"
+										data-testid="rec-create-title"
+										type="text"
+										value={recTitle}
+										onChange={(e) => setRecTitle(e.target.value)}
+									/>
+									<DraftPriorityStarButton
+										priority={recPriority}
+										onToggle={setRecPriority}
+										testId="rec-create-priority-star"
+									/>
+								</div>
 							</div>
 
 							<div className="span-2">

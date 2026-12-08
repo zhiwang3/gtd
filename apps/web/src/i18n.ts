@@ -553,13 +553,20 @@ export interface Translations {
 		readonly dropBtn: string;
 		readonly clickAgainToEdit: string;
 		readonly projectNoChildren: string;
+		readonly sortLabel: string;
+		readonly sortAging: string;
+		readonly sortDeadline: string;
+		readonly sortCreatedAt: string;
+		readonly sortName: string;
 	};
 	readonly projects: {
 		readonly browseTitle: string;
 		readonly searchPlaceholder: string;
 		readonly searchAria: string;
+		readonly starredOnly: string;
 		readonly sortLabel: string;
 		readonly sortCreatedAt: string;
+		readonly sortDeadline: string;
 		readonly sortName: string;
 		readonly subtabProjects: (count: number) => string;
 		readonly subtabTasks: (count: number) => string;

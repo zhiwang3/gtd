@@ -18,6 +18,7 @@ import {
 	type DomainSnapshot,
 	type LookaheadWindow,
 	type ProjectId,
+	type RecurrenceRule,
 	type RecurrenceRuleId,
 	type ReviewWindow,
 	type SeriesEndAction,
@@ -319,6 +320,38 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 					expectedVersion: task.version,
 				}),
 			);
+		},
+		[api, runMutation],
+	);
+
+	const handleToggleRecurrencePriority = useCallback(
+		async (rule: RecurrenceRule): Promise<void> => {
+			const nextPriority = rule.priority === "P1" ? "P2" : "P1";
+			await runMutation(() =>
+				api.updateRecurrence(rule.id, {
+					priority: nextPriority,
+					expectedVersion: rule.version,
+				}),
+			);
+		},
+		[api, runMutation],
+	);
+
+	const handleAddToToday = useCallback(
+		async (taskId: TaskId, expectedVersion: number, activateIfWaiting = false): Promise<void> => {
+			await runMutation(async () => {
+				let targetVersion = expectedVersion;
+				if (activateIfWaiting) {
+					const res = await api.transitionTask(taskId, {
+						targetStatus: "Active",
+						expectedVersion,
+					});
+					if (res.status === "applied") {
+						targetVersion = res.task.version;
+					}
+				}
+				await api.commitForToday(taskId, { expectedVersion: targetVersion });
+			});
 		},
 		[api, runMutation],
 	);
@@ -725,9 +758,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
-						onAddToToday={(taskId: TaskId, expectedVersion: number) =>
-							runMutation(() => api.commitForToday(taskId, { expectedVersion })).then(() => undefined)
-						}
+						onAddToToday={handleAddToToday}
 						onRemoveFromToday={handleRemoveFromToday}
 						onBatchOverdueTriage={(items: readonly BatchOverdueTriagePayloadItem[]) =>
 							runMutation(() => api.batchOverdueTriage(items)).then(() => undefined)
@@ -738,11 +769,10 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				) : activeTab === "lookahead" && lookaheadWindow !== null ? (
 					<LookaheadView
 						lookahead={lookaheadWindow}
+						tasks={snapshot.tasks}
 						projects={snapshot.projects}
 						clock={clock}
-						onAddToToday={(taskId: TaskId, expectedVersion: number) =>
-							runMutation(() => api.commitForToday(taskId, { expectedVersion })).then(() => undefined)
-						}
+						onAddToToday={handleAddToToday}
 						onTransitionTask={(taskId, payload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
@@ -757,6 +787,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						projects={snapshot.projects}
 						areas={snapshot.areas}
 						clock={clock}
+						inProgressAgingDays={snapshot.settings.inProgressAgingDays}
 						onTransitionTask={(taskId, payload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
@@ -803,6 +834,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							)
 						}
 						onTogglePriority={handleTogglePriority}
+						onToggleRecurrencePriority={handleToggleRecurrencePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
 						onOpenRecurrence={(ruleId) => setSelectedRecurrenceId(ruleId)}

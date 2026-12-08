@@ -987,6 +987,7 @@ export function parseUpdateRecurrenceBody(
 		unit: expectOptionalEnum(obj, "unit", RECURRENCE_UNITS),
 		projectId: expectOptionalNullableString(obj, "projectId"),
 		areaId: expectOptionalNullableString(obj, "areaId"),
+		priority: expectOptionalEnum(obj, "priority", PRIORITIES),
 		alertLevel: expectOptionalEnum(obj, "alertLevel", ALERT_LEVELS),
 		active: expectOptionalBoolean(obj, "active"),
 	};
@@ -1651,6 +1652,7 @@ function parseProposalRecurrenceCommand(obj: JsonObject, prefix: string): Recurr
 				parseAreaId,
 				`${prefix}.areaId`,
 			),
+			priority: expectOptionalEnum(obj, "priority", PRIORITIES, prefix),
 			alertLevel: expectOptionalEnum(obj, "alertLevel", ALERT_LEVELS, prefix),
 			active: expectOptionalBoolean(obj, "active", prefix),
 		};

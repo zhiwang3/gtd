@@ -343,6 +343,7 @@ export interface UpdateRecurrenceRuleInput {
 	readonly unit?: RecurrenceUnit | undefined;
 	readonly projectId?: string | null | undefined;
 	readonly areaId?: string | null | undefined;
+	readonly priority?: Priority | undefined;
 	readonly alertLevel?: AlertLevel | undefined;
 	readonly active?: boolean | undefined;
 }
@@ -2412,6 +2413,7 @@ export class GtdAppService {
 					unit: input.unit,
 					projectId: projectIdRes.value,
 					areaId: areaIdRes.value,
+					priority: input.priority,
 					alertLevel: input.alertLevel,
 					active: input.active,
 				},

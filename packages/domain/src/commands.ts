@@ -560,6 +560,18 @@ export function applyTaskCommand(
 			if (numErr !== null) {
 				return err(numErr);
 			}
+			if (
+				cmd.priority !== undefined &&
+				cmd.priority !== "P1" &&
+				cmd.priority !== "P2" &&
+				cmd.priority !== "P3"
+			) {
+				return err({
+					code: "INVALID_INPUT",
+					field: "priority",
+					message: "Invalid recurrence priority.",
+				});
+			}
 			const alertErr = validateAlertLevel(cmd.alertLevel);
 			if (alertErr !== null) {
 				return err(alertErr);
@@ -3185,6 +3197,7 @@ export function applyRecurrenceCommand(
 				cmd.unit === undefined &&
 				cmd.projectId === undefined &&
 				cmd.areaId === undefined &&
+				cmd.priority === undefined &&
 				cmd.alertLevel === undefined &&
 				cmd.active === undefined
 			) {
@@ -3257,6 +3270,18 @@ export function applyRecurrenceCommand(
 					message: "Invalid recurrence unit.",
 				});
 			}
+			if (
+				cmd.priority !== undefined &&
+				cmd.priority !== "P1" &&
+				cmd.priority !== "P2" &&
+				cmd.priority !== "P3"
+			) {
+				return err({
+					code: "INVALID_INPUT",
+					field: "priority",
+					message: "Invalid recurrence priority.",
+				});
+			}
 			const alertErr = validateAlertLevel(cmd.alertLevel);
 			if (alertErr !== null) {
 				return err(alertErr);
@@ -3322,6 +3347,7 @@ export function applyRecurrenceCommand(
 				unit: cmd.unit !== undefined ? cmd.unit : existing.unit,
 				projectId: nextProjectId,
 				areaId: nextAreaId,
+				priority: cmd.priority !== undefined ? cmd.priority : existing.priority,
 				alertLevel: nextAlertLevel,
 				active: cmd.active !== undefined ? cmd.active : existing.active,
 				version: existing.version + 1,

@@ -20,16 +20,22 @@ import {
 	formatLocalDate,
 	useI18n,
 } from "../i18n.js";
+import {
+	compareBySortMode,
+	projectSortDeadlineMs,
+	ruleSortDeadlineMs,
+	taskSortDeadlineMs,
+	type BrowseSortBy,
+} from "../sort.js";
 import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
 import { PaginatedList } from "./PaginatedList.js";
-import { PriorityStarButton } from "./PriorityStarButton.js";
+import { PriorityStarButton, RecurrenceStarButton } from "./PriorityStarButton.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
 
 const EMPTY_UPSTREAMS: readonly Task[] = [];
 
 type BrowseSubTab = "projects" | "tasks" | "recurrences" | "closed" | "trash";
-type BrowseSortBy = "createdAt" | "name";
 
 type ClosedItem =
 	| { readonly kind: "task"; readonly item: Task }
@@ -47,6 +53,7 @@ export interface ProjectsDagViewProps {
 	readonly onRestoreProject?: ((projectId: ProjectId, expectedVersion?: number) => Promise<void>) | undefined;
 	readonly onRestoreRecurrence?: ((ruleId: RecurrenceRuleId, expectedVersion?: number) => Promise<void>) | undefined;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
+	readonly onToggleRecurrencePriority?: ((rule: RecurrenceRule) => Promise<void>) | undefined;
 	readonly onOpenTask: (taskId: TaskId) => void;
 	readonly onOpenProject: (projectId: ProjectId) => void;
 	readonly onOpenRecurrence: (ruleId: RecurrenceRuleId) => void;
@@ -63,6 +70,7 @@ export function ProjectsDagView({
 	onRestoreProject,
 	onRestoreRecurrence,
 	onTogglePriority,
+	onToggleRecurrencePriority,
 	onOpenTask,
 	onOpenProject,
 	onOpenRecurrence,
@@ -71,6 +79,7 @@ export function ProjectsDagView({
 
 	const [subTab, setSubTab] = useState<BrowseSubTab>("projects");
 	const [search, setSearch] = useState("");
+	const [starredOnly, setStarredOnly] = useState(false);
 	const [sortBy, setSortBy] = useState<BrowseSortBy>("createdAt");
 
 	// Selected project in Projects master-detail + inline task creation
@@ -121,18 +130,23 @@ export function ProjectsDagView({
 		return false;
 	}
 
-	function compareItems(
-		a: { readonly id: string; readonly title: string; readonly createdAt: string },
-		b: { readonly id: string; readonly title: string; readonly createdAt: string },
+	function compareSortMeta(
+		a: { readonly id: string; readonly title: string; readonly createdAt: string; readonly deadlineMs: number },
+		b: { readonly id: string; readonly title: string; readonly createdAt: string; readonly deadlineMs: number },
 	): number {
-		if (sortBy === "name") {
-			const cmp = a.title.localeCompare(b.title, locale);
-			if (cmp !== 0) return cmp;
-		}
-		const createdCmp = b.createdAt.localeCompare(a.createdAt);
-		if (createdCmp !== 0) return createdCmp;
-		return a.id.localeCompare(b.id);
+		return compareBySortMode(a, b, sortBy, locale);
 	}
+
+	const projectsWithStarredTasks = useMemo(() => {
+		if (!starredOnly) return null;
+		const set = new Set<ProjectId>();
+		for (const tItem of liveTasks) {
+			if (tItem.projectId !== null && tItem.priority === "P1" && isOpenLifecycleStatus(tItem.lifecycle.status)) {
+				set.add(tItem.projectId);
+			}
+		}
+		return set;
+	}, [liveTasks, starredOnly]);
 
 	// 1. Projects sub-tab: ALL non-deleted non-closed projects (Active / OnHold)
 	const openProjects = useMemo(
@@ -141,10 +155,16 @@ export function ProjectsDagView({
 				.filter(
 					(p) =>
 						(p.status === "Active" || p.status === "OnHold") &&
+						(!starredOnly || (projectsWithStarredTasks?.has(p.id) ?? false)) &&
 						matchesSearch(p.title, p.notes, p.areaId),
 				)
-				.sort(compareItems),
-		[liveProjects, needle, sortBy, lang, areaById],
+				.sort((a, b) =>
+					compareSortMeta(
+						{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: projectSortDeadlineMs(a) },
+						{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: projectSortDeadlineMs(b) },
+					),
+				),
+		[liveProjects, starredOnly, projectsWithStarredTasks, needle, sortBy, lang, areaById],
 	);
 
 	const selectedProject = useMemo(() => {
@@ -158,10 +178,18 @@ export function ProjectsDagView({
 	const selectedProjectTasks = useMemo(() => {
 		if (selectedProject === null) return [] as readonly Task[];
 		return liveTasks
-			.filter((tItem) => tItem.projectId === selectedProject.id)
+			.filter(
+				(tItem) =>
+					tItem.projectId === selectedProject.id && (!starredOnly || tItem.priority === "P1"),
+			)
 			.slice()
-			.sort(compareItems);
-	}, [selectedProject, liveTasks, sortBy, lang]);
+			.sort((a, b) =>
+				compareSortMeta(
+					{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: taskSortDeadlineMs(a) },
+					{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: taskSortDeadlineMs(b) },
+				),
+			);
+	}, [selectedProject, liveTasks, starredOnly, sortBy, lang]);
 
 	// 2. Tasks sub-tab: ALL non-deleted open standalone tasks
 	const openStandaloneTasks = useMemo(
@@ -171,10 +199,16 @@ export function ProjectsDagView({
 					(tItem) =>
 						tItem.projectId === null &&
 						isOpenLifecycleStatus(tItem.lifecycle.status) &&
+						(!starredOnly || tItem.priority === "P1") &&
 						matchesSearch(tItem.title, tItem.notes, tItem.areaId),
 				)
-				.sort(compareItems),
-		[liveTasks, needle, sortBy, lang, areaById],
+				.sort((a, b) =>
+					compareSortMeta(
+						{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: taskSortDeadlineMs(a) },
+						{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: taskSortDeadlineMs(b) },
+					),
+				),
+		[liveTasks, starredOnly, needle, sortBy, lang, areaById],
 	);
 
 	// 3. Recurrences sub-tab: ALL non-deleted recurrence rules (active and inactive)
@@ -182,12 +216,18 @@ export function ProjectsDagView({
 		() =>
 			liveRules
 				.filter((rule) => {
+					if (starredOnly && rule.priority !== "P1") return false;
 					const proj = rule.projectId !== null ? projectById.get(rule.projectId) : undefined;
 					const effectiveAreaId = rule.projectId !== null ? (proj?.areaId ?? null) : rule.areaId;
 					return matchesSearch(rule.title, rule.notes, effectiveAreaId);
 				})
-				.sort(compareItems),
-		[liveRules, projectById, needle, sortBy, lang, areaById],
+				.sort((a, b) =>
+					compareSortMeta(
+						{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: ruleSortDeadlineMs(a) },
+						{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: ruleSortDeadlineMs(b) },
+					),
+				),
+		[liveRules, projectById, starredOnly, needle, sortBy, lang, areaById],
 	);
 
 	// 4. Closed sub-tab: Done/Skipped/Dropped tasks, Completed/Dropped projects, Inactive recurrence rules
@@ -195,29 +235,57 @@ export function ProjectsDagView({
 		const out: ClosedItem[] = [];
 		for (const tItem of liveTasks) {
 			if (!isTerminalLifecycleStatus(tItem.lifecycle.status)) continue;
+			if (starredOnly && tItem.priority !== "P1") continue;
 			const proj = tItem.projectId !== null ? allProjectById.get(tItem.projectId) : undefined;
 			const effectiveAreaId = tItem.projectId !== null ? (proj?.areaId ?? null) : tItem.areaId;
 			if (matchesSearch(tItem.title, tItem.notes, effectiveAreaId)) {
 				out.push({ kind: "task", item: tItem });
 			}
 		}
-		for (const proj of liveProjects) {
-			if (proj.status !== "Completed" && proj.status !== "Dropped") continue;
-			if (matchesSearch(proj.title, proj.notes, proj.areaId)) {
-				out.push({ kind: "project", item: proj });
+		if (!starredOnly) {
+			for (const proj of liveProjects) {
+				if (proj.status !== "Completed" && proj.status !== "Dropped") continue;
+				if (matchesSearch(proj.title, proj.notes, proj.areaId)) {
+					out.push({ kind: "project", item: proj });
+				}
 			}
 		}
 		for (const rule of liveRules) {
 			if (rule.active) continue;
+			if (starredOnly && rule.priority !== "P1") continue;
 			const proj = rule.projectId !== null ? allProjectById.get(rule.projectId) : undefined;
 			const effectiveAreaId = rule.projectId !== null ? (proj?.areaId ?? null) : rule.areaId;
 			if (matchesSearch(rule.title, rule.notes, effectiveAreaId)) {
 				out.push({ kind: "rule", item: rule });
 			}
 		}
-		out.sort((a, b) => compareItems(a.item, b.item));
+		const entryMeta = (entry: ClosedItem) => {
+			if (entry.kind === "task") {
+				return {
+					id: entry.item.id,
+					title: entry.item.title,
+					createdAt: entry.item.createdAt,
+					deadlineMs: taskSortDeadlineMs(entry.item),
+				};
+			}
+			if (entry.kind === "project") {
+				return {
+					id: entry.item.id,
+					title: entry.item.title,
+					createdAt: entry.item.createdAt,
+					deadlineMs: projectSortDeadlineMs(entry.item),
+				};
+			}
+			return {
+				id: entry.item.id,
+				title: entry.item.title,
+				createdAt: entry.item.createdAt,
+				deadlineMs: ruleSortDeadlineMs(entry.item),
+			};
+		};
+		out.sort((a, b) => compareSortMeta(entryMeta(a), entryMeta(b)));
 		return out;
-	}, [liveTasks, liveProjects, liveRules, allProjectById, needle, sortBy, lang, areaById]);
+	}, [liveTasks, liveProjects, liveRules, allProjectById, starredOnly, needle, sortBy, lang, areaById]);
 
 	// 5. Trash sub-tab: Soft-deleted tasks, projects, and recurrence rules
 	const deletedTasks = useMemo(
@@ -225,33 +293,50 @@ export function ProjectsDagView({
 			tasks
 				.filter((tItem) => {
 					if (tItem.deletedAt === null || tItem.conflictOf !== null) return false;
+					if (starredOnly && tItem.priority !== "P1") return false;
 					const proj = tItem.projectId !== null ? allProjectById.get(tItem.projectId) : undefined;
 					const effectiveAreaId = tItem.projectId !== null ? (proj?.areaId ?? null) : tItem.areaId;
 					return matchesSearch(tItem.title, tItem.notes, effectiveAreaId);
 				})
 				.sort((a, b) =>
-					sortBy === "name"
-						? compareItems(a, b)
-						: (b.deletedAt ?? "").localeCompare(a.deletedAt ?? "") || compareItems(a, b),
+					sortBy === "createdAt"
+						? (b.deletedAt ?? "").localeCompare(a.deletedAt ?? "") ||
+							compareSortMeta(
+								{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: taskSortDeadlineMs(a) },
+								{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: taskSortDeadlineMs(b) },
+							)
+						: compareSortMeta(
+								{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: taskSortDeadlineMs(a) },
+								{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: taskSortDeadlineMs(b) },
+							),
 				),
-		[tasks, allProjectById, needle, sortBy, lang, areaById],
+		[tasks, allProjectById, starredOnly, needle, sortBy, lang, areaById],
 	);
 
 	const deletedProjects = useMemo(
 		() =>
-			projects
-				.filter(
-					(p) =>
-						p.deletedAt !== null &&
-						p.conflictOf === null &&
-						matchesSearch(p.title, p.notes, p.areaId),
-				)
-				.sort((a, b) =>
-					sortBy === "name"
-						? compareItems(a, b)
-						: (b.deletedAt ?? "").localeCompare(a.deletedAt ?? "") || compareItems(a, b),
-				),
-		[projects, needle, sortBy, lang, areaById],
+			starredOnly
+				? []
+				: projects
+						.filter(
+							(p) =>
+								p.deletedAt !== null &&
+								p.conflictOf === null &&
+								matchesSearch(p.title, p.notes, p.areaId),
+						)
+						.sort((a, b) =>
+							sortBy === "createdAt"
+								? (b.deletedAt ?? "").localeCompare(a.deletedAt ?? "") ||
+									compareSortMeta(
+										{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: projectSortDeadlineMs(a) },
+										{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: projectSortDeadlineMs(b) },
+									)
+								: compareSortMeta(
+										{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: projectSortDeadlineMs(a) },
+										{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: projectSortDeadlineMs(b) },
+									),
+						),
+		[projects, starredOnly, needle, sortBy, lang, areaById],
 	);
 
 	const deletedRules = useMemo(
@@ -259,16 +344,24 @@ export function ProjectsDagView({
 			recurrenceRules
 				.filter((r) => {
 					if (r.deletedAt === null || r.conflictOf !== null) return false;
+					if (starredOnly && r.priority !== "P1") return false;
 					const proj = r.projectId !== null ? allProjectById.get(r.projectId) : undefined;
 					const effectiveAreaId = r.projectId !== null ? (proj?.areaId ?? null) : r.areaId;
 					return matchesSearch(r.title, r.notes, effectiveAreaId);
 				})
 				.sort((a, b) =>
-					sortBy === "name"
-						? compareItems(a, b)
-						: (b.deletedAt ?? "").localeCompare(a.deletedAt ?? "") || compareItems(a, b),
+					sortBy === "createdAt"
+						? (b.deletedAt ?? "").localeCompare(a.deletedAt ?? "") ||
+							compareSortMeta(
+								{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: ruleSortDeadlineMs(a) },
+								{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: ruleSortDeadlineMs(b) },
+							)
+						: compareSortMeta(
+								{ id: a.id, title: a.title, createdAt: a.createdAt, deadlineMs: ruleSortDeadlineMs(a) },
+								{ id: b.id, title: b.title, createdAt: b.createdAt, deadlineMs: ruleSortDeadlineMs(b) },
+							),
 				),
-		[recurrenceRules, allProjectById, needle, sortBy, lang, areaById],
+		[recurrenceRules, allProjectById, starredOnly, needle, sortBy, lang, areaById],
 	);
 
 	const totalDeletedCount = deletedTasks.length + deletedProjects.length + deletedRules.length;
@@ -367,6 +460,15 @@ export function ProjectsDagView({
 						onChange={(e) => setSearch(e.target.value)}
 						className="search-input"
 					/>
+					<button
+						type="button"
+						data-testid="browse-starred-only-toggle"
+						aria-pressed={starredOnly}
+						className={`chip ${starredOnly ? "chip-active" : ""}`}
+						onClick={() => setStarredOnly((prev) => !prev)}
+					>
+						{t.projects.starredOnly}
+					</button>
 					<select
 						data-testid="browse-sort-select"
 						aria-label={t.projects.sortLabel}
@@ -375,6 +477,7 @@ export function ProjectsDagView({
 						onChange={(e) => setSortBy(e.target.value as BrowseSortBy)}
 					>
 						<option value="createdAt">{t.projects.sortCreatedAt}</option>
+						<option value="deadline">{t.projects.sortDeadline}</option>
 						<option value="name">{t.projects.sortName}</option>
 					</select>
 				</div>
@@ -833,6 +936,14 @@ export function ProjectsDagView({
 												</UiHint>
 											</div>
 										</div>
+										{onToggleRecurrencePriority !== undefined ? (
+											<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+												<RecurrenceStarButton
+													rule={rule}
+													onTogglePriority={onToggleRecurrencePriority}
+												/>
+											</div>
+										) : null}
 									</div>
 								</div>
 							);

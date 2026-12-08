@@ -8,7 +8,6 @@ import type {
 	Project,
 	ProjectId,
 	ReviewWindow,
-	SeriesEndAction,
 	Task,
 	TaskId,
 } from "@gtd/domain";
@@ -22,6 +21,13 @@ import {
 	formatUtcLocalized,
 	useI18n,
 } from "../i18n.js";
+import {
+	compareBySortMode,
+	computeAgeDays,
+	projectSortDeadlineMs,
+	taskSortDeadlineMs,
+	type ReviewSortBy,
+} from "../sort.js";
 import { parseTagsInput } from "../validation.js";
 import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
 import { DatePicker } from "./DatePicker.js";
@@ -36,6 +42,7 @@ export interface ReviewViewProps {
 	readonly projects: readonly Project[];
 	readonly areas: readonly Area[];
 	readonly clock: ClockContext;
+	readonly inProgressAgingDays?: number | undefined;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
 	readonly onAddToToday: (task: Task) => Promise<void>;
 	readonly onMoveToInactive: (task: Task) => Promise<void>;
@@ -75,6 +82,7 @@ export function ReviewView({
 	projects,
 	areas,
 	clock,
+	inProgressAgingDays = 7,
 	onTransitionTask,
 	onAddToToday,
 	onMoveToInactive,
@@ -89,9 +97,9 @@ export function ReviewView({
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 	const [inactiveExpanded, setInactiveExpanded] = useState(false);
-	const [dropPromptTask, setDropPromptTask] = useState<Task | null>(null);
-	const [dropSeriesAction, setDropSeriesAction] = useState<SeriesEndAction>("advance_next");
 	const [expandedProjectId, setExpandedProjectId] = useState<ProjectId | null>(null);
+	const [sortBy, setSortBy] = useState<ReviewSortBy>("aging");
+	const locale = lang === "zh" ? "zh-Hans-CN" : "en";
 
 	const taskById = useMemo(() => new Map(tasks.map((tItem) => [tItem.id, tItem])), [tasks]);
 	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -120,6 +128,186 @@ export function ReviewView({
 	const waitingPoolCount = review.waitingOnlyProjects.length + review.waitingPoolTasks.length;
 	const inactiveTotal = review.inactivePoolTasks.length + review.inactivePoolProjects.length;
 
+	const sortedActivePoolTasks = useMemo(
+		() =>
+			review.activePoolTasks
+				.slice()
+				.sort((a, b) =>
+					compareBySortMode(
+						{
+							id: a.task.id,
+							title: a.task.title,
+							createdAt: a.task.createdAt,
+							deadlineMs: taskSortDeadlineMs(a.task),
+							ageDays: a.ageDays,
+							updatedAt: a.task.updatedAt,
+						},
+						{
+							id: b.task.id,
+							title: b.task.title,
+							createdAt: b.task.createdAt,
+							deadlineMs: taskSortDeadlineMs(b.task),
+							ageDays: b.ageDays,
+							updatedAt: b.task.updatedAt,
+						},
+						sortBy,
+						locale,
+					),
+				),
+		[review.activePoolTasks, sortBy, locale],
+	);
+
+	const sortedActivePoolProjects = useMemo(
+		() =>
+			review.activePoolProjects
+				.slice()
+				.sort((a, b) =>
+					compareBySortMode(
+						{
+							id: a.project.id,
+							title: a.project.title,
+							createdAt: a.project.createdAt,
+							deadlineMs: projectSortDeadlineMs(a.project),
+							ageDays: a.ageDays,
+							updatedAt: a.latestActivityAt,
+						},
+						{
+							id: b.project.id,
+							title: b.project.title,
+							createdAt: b.project.createdAt,
+							deadlineMs: projectSortDeadlineMs(b.project),
+							ageDays: b.ageDays,
+							updatedAt: b.latestActivityAt,
+						},
+						sortBy,
+						locale,
+					),
+				),
+		[review.activePoolProjects, sortBy, locale],
+	);
+
+	const sortedWaitingPoolTasks = useMemo(
+		() =>
+			review.waitingPoolTasks
+				.slice()
+				.sort((a, b) =>
+					compareBySortMode(
+						{
+							id: a.task.id,
+							title: a.task.title,
+							createdAt: a.task.createdAt,
+							deadlineMs: taskSortDeadlineMs(a.task),
+							ageDays: a.ageDays,
+							updatedAt: a.task.updatedAt,
+						},
+						{
+							id: b.task.id,
+							title: b.task.title,
+							createdAt: b.task.createdAt,
+							deadlineMs: taskSortDeadlineMs(b.task),
+							ageDays: b.ageDays,
+							updatedAt: b.task.updatedAt,
+						},
+						sortBy,
+						locale,
+					),
+				),
+		[review.waitingPoolTasks, sortBy, locale],
+	);
+
+	const sortedWaitingOnlyProjects = useMemo(
+		() =>
+			review.waitingOnlyProjects
+				.slice()
+				.sort((a, b) =>
+					compareBySortMode(
+						{
+							id: a.project.id,
+							title: a.project.title,
+							createdAt: a.project.createdAt,
+							deadlineMs:
+								a.earliestFollowUpAt !== null
+									? Date.parse(a.earliestFollowUpAt)
+									: projectSortDeadlineMs(a.project),
+							ageDays: a.ageDays,
+							updatedAt: a.project.updatedAt,
+						},
+						{
+							id: b.project.id,
+							title: b.project.title,
+							createdAt: b.project.createdAt,
+							deadlineMs:
+								b.earliestFollowUpAt !== null
+									? Date.parse(b.earliestFollowUpAt)
+									: projectSortDeadlineMs(b.project),
+							ageDays: b.ageDays,
+							updatedAt: b.project.updatedAt,
+						},
+						sortBy,
+						locale,
+					),
+				),
+		[review.waitingOnlyProjects, sortBy, locale],
+	);
+
+	const sortedInactivePoolTasks = useMemo(
+		() =>
+			review.inactivePoolTasks
+				.slice()
+				.sort((a, b) =>
+					compareBySortMode(
+						{
+							id: a.id,
+							title: a.title,
+							createdAt: a.createdAt,
+							deadlineMs: taskSortDeadlineMs(a),
+							ageDays: computeAgeDays(a.updatedAt, clock.nowUtc),
+							updatedAt: a.updatedAt,
+						},
+						{
+							id: b.id,
+							title: b.title,
+							createdAt: b.createdAt,
+							deadlineMs: taskSortDeadlineMs(b),
+							ageDays: computeAgeDays(b.updatedAt, clock.nowUtc),
+							updatedAt: b.updatedAt,
+						},
+						sortBy,
+						locale,
+					),
+				),
+		[review.inactivePoolTasks, sortBy, locale, clock.nowUtc],
+	);
+
+	const sortedInactivePoolProjects = useMemo(
+		() =>
+			review.inactivePoolProjects
+				.slice()
+				.sort((a, b) =>
+					compareBySortMode(
+						{
+							id: a.id,
+							title: a.title,
+							createdAt: a.createdAt,
+							deadlineMs: projectSortDeadlineMs(a),
+							ageDays: computeAgeDays(a.updatedAt, clock.nowUtc),
+							updatedAt: a.updatedAt,
+						},
+						{
+							id: b.id,
+							title: b.title,
+							createdAt: b.createdAt,
+							deadlineMs: projectSortDeadlineMs(b),
+							ageDays: computeAgeDays(b.updatedAt, clock.nowUtc),
+							updatedAt: b.updatedAt,
+						},
+						sortBy,
+						locale,
+					),
+				),
+		[review.inactivePoolProjects, sortBy, locale, clock.nowUtc],
+	);
+
 	async function runBusy(key: string, fn: () => Promise<void>): Promise<void> {
 		setActionError(null);
 		setBusyKey(key);
@@ -130,88 +318,6 @@ export function ReviewView({
 		} finally {
 			setBusyKey(null);
 		}
-	}
-
-	function triggerDropTask(task: Task): void {
-		if (task.recurrenceRuleId !== null) {
-			setDropSeriesAction("advance_next");
-			setDropPromptTask(task);
-			return;
-		}
-		void runBusy(`drop-${task.id}`, () =>
-			onTransitionTask(task.id, {
-				targetStatus: "Dropped",
-				expectedVersion: task.version,
-				dropReason: "cancelled",
-			}),
-		);
-	}
-
-	async function handleConfirmDropSeries(e: FormEvent): Promise<void> {
-		e.preventDefault();
-		if (dropPromptTask === null) return;
-		const target = dropPromptTask;
-		await runBusy(`drop-${target.id}`, async () => {
-			await onTransitionTask(target.id, {
-				targetStatus: "Dropped",
-				expectedVersion: target.version,
-				dropReason: "cancelled",
-				seriesAction: dropSeriesAction,
-			});
-			setDropPromptTask(null);
-		});
-	}
-
-	function renderDropSeriesPrompt(taskId: TaskId) {
-		if (dropPromptTask === null || dropPromptTask.id !== taskId) {
-			return null;
-		}
-		const busy = busyKey === `drop-${taskId}`;
-		return (
-			<form
-				onSubmit={(e) => void handleConfirmDropSeries(e)}
-				onClick={(e) => e.stopPropagation()}
-				className="inline-editor inline-prompt"
-				data-testid={`review-drop-series-form-${taskId}`}
-			>
-				<UiHint
-					id="review.dropSeriesPrompt"
-					i18nKey="review.dropSeriesPrompt"
-					as="span"
-					className="muted-text"
-				>
-					{t.review.dropSeriesPrompt}
-				</UiHint>
-				<select
-					aria-label={t.today.seriesActionAria}
-					value={dropSeriesAction}
-					onChange={(e) => setDropSeriesAction(e.target.value as SeriesEndAction)}
-				>
-					<option value="advance_next">{t.seriesAction.advance_next}</option>
-					<option value="end_series">{t.seriesAction.end_series}</option>
-				</select>
-				<div className="btn-row">
-					<button
-						type="submit"
-						className="btn btn-primary btn-sm"
-						disabled={busy}
-						data-testid={`review-drop-series-confirm-${taskId}`}
-						data-i18n-key={import.meta.env.DEV ? "sharedActions.confirm" : undefined}
-					>
-						{t.common.confirm}
-					</button>
-					<button
-						type="button"
-						className="btn btn-ghost btn-sm"
-						disabled={busy}
-						data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
-						onClick={() => setDropPromptTask(null)}
-					>
-						{t.common.cancel}
-					</button>
-				</div>
-			</form>
-		);
 	}
 
 	function openMergeForm(original: Task, conflict: Task): void {
@@ -272,7 +378,7 @@ export function ReviewView({
 		}
 	}
 
-	function renderExpandedProjectChildren(projectId: ProjectId) {
+	function renderExpandedProjectChildren(projectId: ProjectId, isActiveProject = false) {
 		if (expandedProjectId !== projectId) {
 			return null;
 		}
@@ -286,39 +392,57 @@ export function ReviewView({
 				{children.length === 0 ? (
 					<span className="muted-text">{t.review.projectNoChildren}</span>
 				) : (
-					children.map((child) => (
-						<div
-							key={child.id}
-							className="review-child-task-row"
-							role="button"
-							tabIndex={0}
-							data-testid={`review-project-child-${child.id}`}
-							onClick={(e) => {
-								e.stopPropagation();
-								onOpenTask(child.id);
-							}}
-							onKeyDown={(e) => {
-								if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-									e.preventDefault();
+					children.map((child) => {
+						const childAgeDays = computeAgeDays(child.updatedAt, clock.nowUtc);
+						const showChildAgingBadge =
+							isActiveProject &&
+							child.lifecycle.status === "Active" &&
+							!taskHasDate(child) &&
+							childAgeDays >= inProgressAgingDays;
+
+						return (
+							<div
+								key={child.id}
+								className="review-child-task-row"
+								role="button"
+								tabIndex={0}
+								data-testid={`review-project-child-${child.id}`}
+								onClick={(e) => {
 									e.stopPropagation();
 									onOpenTask(child.id);
-								}
-							}}
-						>
-							<div className="task-title-line">
-								<AlertColorBar alertLevel={child.alertLevel} hasDate={taskHasDate(child)} />
-								<span className="task-title">{child.title}</span>
-								<UiBadge
-									category="status"
-									i18nKey={`taskStatus.${child.lifecycle.status}`}
-									className="badge badge-neutral"
-								>
-									{t.taskStatus[child.lifecycle.status]}
-								</UiBadge>
+								}}
+								onKeyDown={(e) => {
+									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+										e.preventDefault();
+										e.stopPropagation();
+										onOpenTask(child.id);
+									}
+								}}
+							>
+								<div className="task-title-line">
+									<AlertColorBar alertLevel={child.alertLevel} hasDate={taskHasDate(child)} />
+									<span className="task-title">{child.title}</span>
+									{showChildAgingBadge ? (
+										<UiBadge
+											category="aging"
+											className="badge badge-warn"
+											testId={`review-child-aged-${child.id}`}
+										>
+											{t.review.agingBadge(childAgeDays)}
+										</UiBadge>
+									) : null}
+									<UiBadge
+										category="status"
+										i18nKey={`taskStatus.${child.lifecycle.status}`}
+										className="badge badge-neutral"
+									>
+										{t.taskStatus[child.lifecycle.status]}
+									</UiBadge>
+								</div>
+								<PriorityStarButton task={child} onTogglePriority={onTogglePriority} />
 							</div>
-							<PriorityStarButton task={child} onTogglePriority={onTogglePriority} />
-						</div>
-					))
+						);
+					})
 				)}
 			</div>
 		);
@@ -386,6 +510,21 @@ export function ReviewView({
 						</span>
 						<strong>{inactiveTotal}</strong>
 					</div>
+				</div>
+
+				<div className="review-toolbar">
+					<select
+						data-testid="review-sort-select"
+						aria-label={t.review.sortLabel}
+						className="browse-sort-select"
+						value={sortBy}
+						onChange={(e) => setSortBy(e.target.value as ReviewSortBy)}
+					>
+						<option value="aging">{t.review.sortAging}</option>
+						<option value="deadline">{t.review.sortDeadline}</option>
+						<option value="createdAt">{t.review.sortCreatedAt}</option>
+						<option value="name">{t.review.sortName}</option>
+					</select>
 				</div>
 
 				{actionError !== null ? (
@@ -798,7 +937,7 @@ export function ReviewView({
 						<h3>{t.review.activeTasksHeading(review.activePoolTasks.length)}</h3>
 					</div>
 					<PaginatedList
-						items={review.activePoolTasks}
+						items={sortedActivePoolTasks}
 						mode="paged"
 						pageSize={5}
 						testIdPrefix="review-active-tasks"
@@ -807,9 +946,9 @@ export function ReviewView({
 						renderItem={(entry) => {
 							const { task } = entry;
 							const busy =
+								busyKey === `done-${task.id}` ||
 								busyKey === `today-${task.id}` ||
-								busyKey === `inactive-${task.id}` ||
-								busyKey === `drop-${task.id}`;
+								busyKey === `inactive-${task.id}`;
 							return (
 								<div
 									className="task-card task-card-clickable"
@@ -853,6 +992,23 @@ export function ReviewView({
 										<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 											<button
 												type="button"
+												className="btn btn-ghost btn-sm"
+												data-testid={`review-active-done-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
+												disabled={busy}
+												onClick={() =>
+													void runBusy(`done-${task.id}`, () =>
+														onTransitionTask(task.id, {
+															targetStatus: "Done",
+															expectedVersion: task.version,
+														}),
+													)
+												}
+											>
+												{t.today.done}
+											</button>
+											<button
+												type="button"
 												className="btn btn-primary btn-sm"
 												data-testid={`review-active-today-${task.id}`}
 												data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
@@ -875,16 +1031,6 @@ export function ReviewView({
 											>
 												{t.review.moveToInactive}
 											</button>
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm text-danger"
-												data-testid={`review-active-drop-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
-												disabled={busy}
-												onClick={() => triggerDropTask(task)}
-											>
-												{t.review.dropBtn}
-											</button>
 											<PriorityStarButton
 												task={task}
 												onTogglePriority={onTogglePriority}
@@ -892,7 +1038,6 @@ export function ReviewView({
 											/>
 										</div>
 									</div>
-									{renderDropSeriesPrompt(task.id)}
 								</div>
 							);
 						}}
@@ -904,7 +1049,7 @@ export function ReviewView({
 						<h3>{t.review.activeProjectsHeading(review.activePoolProjects.length)}</h3>
 					</div>
 					<PaginatedList
-						items={review.activePoolProjects}
+						items={sortedActivePoolProjects}
 						mode="paged"
 						pageSize={5}
 						testIdPrefix="review-active-projects"
@@ -967,7 +1112,7 @@ export function ReviewView({
 											</span>
 										) : null}
 									</div>
-									{renderExpandedProjectChildren(project.id)}
+									{renderExpandedProjectChildren(project.id, true)}
 								</div>
 							);
 						}}
@@ -994,7 +1139,7 @@ export function ReviewView({
 						<h3>{t.review.waitingTasksHeading(review.waitingPoolTasks.length)}</h3>
 					</div>
 					<PaginatedList
-						items={review.waitingPoolTasks}
+						items={sortedWaitingPoolTasks}
 						mode="paged"
 						pageSize={5}
 						testIdPrefix="review-waiting-tasks"
@@ -1003,10 +1148,9 @@ export function ReviewView({
 						renderItem={(entry) => {
 							const { task } = entry;
 							const busy =
+								busyKey === `done-${task.id}` ||
 								busyKey === `today-${task.id}` ||
-								busyKey === `reset-${task.id}` ||
-								busyKey === `inactive-${task.id}` ||
-								busyKey === `drop-${task.id}`;
+								busyKey === `reset-${task.id}`;
 							return (
 								<div
 									className="task-card task-card-clickable"
@@ -1044,6 +1188,23 @@ export function ReviewView({
 										<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 											<button
 												type="button"
+												className="btn btn-ghost btn-sm"
+												data-testid={`review-waiting-done-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
+												disabled={busy}
+												onClick={() =>
+													void runBusy(`done-${task.id}`, () =>
+														onTransitionTask(task.id, {
+															targetStatus: "Done",
+															expectedVersion: task.version,
+														}),
+													)
+												}
+											>
+												{t.today.done}
+											</button>
+											<button
+												type="button"
 												className="btn btn-primary btn-sm"
 												data-testid={`review-waiting-today-${task.id}`}
 												data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
@@ -1068,28 +1229,6 @@ export function ReviewView({
 											>
 												{t.review.resetWaitingAging}
 											</button>
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`review-waiting-inactive-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.setInactive" : undefined}
-												disabled={busy}
-												onClick={() =>
-													void runBusy(`inactive-${task.id}`, () => onMoveToInactive(task))
-												}
-											>
-												{t.review.moveToInactive}
-											</button>
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm text-danger"
-												data-testid={`review-waiting-drop-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
-												disabled={busy}
-												onClick={() => triggerDropTask(task)}
-											>
-												{t.review.dropBtn}
-											</button>
 											<PriorityStarButton
 												task={task}
 												onTogglePriority={onTogglePriority}
@@ -1097,7 +1236,6 @@ export function ReviewView({
 											/>
 										</div>
 									</div>
-									{renderDropSeriesPrompt(task.id)}
 								</div>
 							);
 						}}
@@ -1119,7 +1257,7 @@ export function ReviewView({
 						</div>
 					</div>
 					<PaginatedList
-						items={review.waitingOnlyProjects}
+						items={sortedWaitingOnlyProjects}
 						mode="paged"
 						pageSize={5}
 						testIdPrefix="review-waiting-projects"
@@ -1221,7 +1359,7 @@ export function ReviewView({
 						<div className="stack-md" data-testid="review-inactive-tasks-list">
 							<h4>{t.review.inactiveTasksHeading(review.inactivePoolTasks.length)}</h4>
 							<PaginatedList
-								items={review.inactivePoolTasks}
+								items={sortedInactivePoolTasks}
 								mode="paged"
 								pageSize={5}
 								testIdPrefix="review-inactive-tasks"
@@ -1229,9 +1367,7 @@ export function ReviewView({
 								getKey={(task) => task.id}
 								renderItem={(task) => {
 									const busy =
-										busyKey === `today-${task.id}` ||
-										busyKey === `act-${task.id}` ||
-										busyKey === `drop-${task.id}`;
+										busyKey === `today-${task.id}` || busyKey === `act-${task.id}`;
 									return (
 										<div
 											className="task-card task-card-clickable"
@@ -1286,16 +1422,6 @@ export function ReviewView({
 													>
 														{t.review.activateBtn}
 													</button>
-													<button
-														type="button"
-														className="btn btn-ghost btn-sm text-danger"
-														data-testid={`review-inactive-drop-${task.id}`}
-														data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
-														disabled={busy}
-														onClick={() => triggerDropTask(task)}
-													>
-														{t.review.dropBtn}
-													</button>
 													<PriorityStarButton
 														task={task}
 														onTogglePriority={onTogglePriority}
@@ -1303,7 +1429,6 @@ export function ReviewView({
 													/>
 												</div>
 											</div>
-											{renderDropSeriesPrompt(task.id)}
 										</div>
 									);
 								}}
@@ -1314,7 +1439,7 @@ export function ReviewView({
 						<div className="stack-md" data-testid="review-inactive-projects-list">
 							<h4>{t.review.inactiveProjectsHeading(review.inactivePoolProjects.length)}</h4>
 							<PaginatedList
-								items={review.inactivePoolProjects}
+								items={sortedInactivePoolProjects}
 								mode="paged"
 								pageSize={5}
 								testIdPrefix="review-inactive-projects"

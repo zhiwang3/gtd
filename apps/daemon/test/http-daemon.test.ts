@@ -946,15 +946,17 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		expect(createRec.status).toBe(201);
 		expect((createRec.data["rule"] as Record<string, unknown>)["areaId"]).toBe("area-http");
 
-		// PATCH /recurrence/:id with projectId clears areaId and inherits project alertLevel (Nudge)
+		// PATCH /recurrence/:id with projectId clears areaId, inherits project alertLevel (Nudge), and updates priority
 		const attachRec = await authed("PATCH", "/recurrence/r-http-stand", {
 			projectId: "p-alert-http",
+			priority: "P1",
 		});
 		expect(attachRec.status).toBe(200);
 		const attachedRule = attachRec.data["rule"] as Record<string, unknown>;
 		expect(attachedRule["projectId"]).toBe("p-alert-http");
 		expect(attachedRule["areaId"]).toBeNull();
 		expect(attachedRule["alertLevel"]).toBe("Nudge");
+		expect(attachedRule["priority"]).toBe("P1");
 
 		// PATCH /projects/:id updates warningLeadDays & propagates alertLevel Critical to open child task & rule
 		const patchProj = await authed("PATCH", "/projects/p-alert-http", {

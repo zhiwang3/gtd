@@ -2385,6 +2385,28 @@ describe("RestoreProject & RestoreRecurrenceRule domain commands", () => {
 		expect(resProjDeleted.changedRecurrenceRules[0]!.active).toBe(true);
 		snap = resProjDeleted.snapshot;
 
+		// UpdateRecurrenceRule supports updating priority ("P1" <-> "P2") and rejects invalid priority
+		const prioRes = must(
+			applyRecurrenceCommand(
+				snap,
+				{ kind: "UpdateRecurrenceRule", ruleId: rAreaAlive, priority: "P1" },
+				t2,
+			),
+		);
+		expect(prioRes.changedRecurrenceRules[0]!.priority).toBe("P1");
+		snap = prioRes.snapshot;
+
+		const badPrio = applyRecurrenceCommand(
+			snap,
+			{ kind: "UpdateRecurrenceRule", ruleId: rAreaAlive, priority: "INVALID" as Priority },
+			t2,
+		);
+		expect(badPrio.ok).toBe(false);
+		if (!badPrio.ok) {
+			expect(badPrio.error.code).toBe("INVALID_INPUT");
+			expect(badPrio.error.field).toBe("priority");
+		}
+
 		expect(checkDomainInvariants(snap).ok).toBe(true);
 	});
 });

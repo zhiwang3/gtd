@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type {
 	ClockContext,
 	LookaheadWindow,
@@ -24,9 +24,14 @@ import { UiHint } from "./UiHint.js";
 
 export interface LookaheadViewProps {
 	readonly lookahead: LookaheadWindow;
+	readonly tasks: readonly Task[];
 	readonly projects: readonly Project[];
 	readonly clock: ClockContext;
-	readonly onAddToToday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
+	readonly onAddToToday: (
+		taskId: TaskId,
+		expectedVersion: number,
+		activateIfWaiting?: boolean,
+	) => Promise<void>;
 	readonly onTransitionTask: (
 		taskId: TaskId,
 		payload: Pick<TransitionTaskPayload, "targetStatus" | "expectedVersion">,
@@ -38,6 +43,7 @@ export interface LookaheadViewProps {
 
 export function LookaheadView({
 	lookahead,
+	tasks,
 	projects,
 	clock,
 	onAddToToday,
@@ -47,7 +53,68 @@ export function LookaheadView({
 	onOpenProject,
 }: LookaheadViewProps) {
 	const { lang, t } = useI18n();
+	const [expandedProjectId, setExpandedProjectId] = useState<ProjectId | null>(null);
 	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+
+	const tasksByProjectId = useMemo(() => {
+		const map = new Map<ProjectId, Task[]>();
+		for (const task of tasks) {
+			if (
+				task.deletedAt !== null ||
+				task.conflictOf !== null ||
+				task.projectId === null ||
+				task.lifecycle.status === "Done" ||
+				task.lifecycle.status === "Skipped" ||
+				task.lifecycle.status === "Dropped"
+			) {
+				continue;
+			}
+			const list = map.get(task.projectId) ?? [];
+			list.push(task);
+			map.set(task.projectId, list);
+		}
+		return map;
+	}, [tasks]);
+
+	function handleProjectBufferClick(projectId: ProjectId): void {
+		if (expandedProjectId === projectId) {
+			onOpenProject(projectId);
+		} else {
+			setExpandedProjectId(projectId);
+		}
+	}
+
+	function renderLookaheadTaskActions(task: Task) {
+		const isWaiting = task.lifecycle.status === "Waiting";
+		return (
+			<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+				<button
+					type="button"
+					className="btn btn-ghost btn-sm"
+					data-testid={`lookahead-add-today-${task.id}`}
+					data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
+					onClick={() => void onAddToToday(task.id, task.version, isWaiting)}
+				>
+					{t.todayToggle.addToToday}
+				</button>
+				<button
+					type="button"
+					className="btn btn-primary btn-sm"
+					data-testid={`lookahead-done-${task.id}`}
+					data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
+					onClick={() =>
+						void onTransitionTask(task.id, {
+							targetStatus: "Done",
+							expectedVersion: task.version,
+						})
+					}
+				>
+					{t.lookahead.done}
+				</button>
+				<PriorityStarButton task={task} onTogglePriority={onTogglePriority} />
+			</div>
+		);
+	}
 
 	return (
 		<section className="stack-lg" data-testid="lookahead-view">
@@ -71,18 +138,21 @@ export function LookaheadView({
 					getKey={(b) => b.projectId}
 					renderItem={(buffer: ProjectBuffer) => {
 						const proj = projectById.get(buffer.projectId);
+						const isExpanded = expandedProjectId === buffer.projectId;
+						const children = isExpanded ? (tasksByProjectId.get(buffer.projectId) ?? []) : [];
 
 						return (
 							<div
 								className="task-card task-card-clickable"
 								role="button"
 								tabIndex={0}
+								aria-expanded={isExpanded}
 								data-testid={`project-buffer-${buffer.projectId}`}
-								onClick={() => onOpenProject(buffer.projectId)}
+								onClick={() => handleProjectBufferClick(buffer.projectId)}
 								onKeyDown={(e) => {
 									if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
 										e.preventDefault();
-										onOpenProject(buffer.projectId);
+										handleProjectBufferClick(buffer.projectId);
 									}
 								}}
 							>
@@ -93,7 +163,16 @@ export function LookaheadView({
 												alertLevel={proj?.alertLevel ?? "Silent"}
 												hasDate={proj !== undefined ? projectHasDate(proj) : true}
 											/>
-											<span className="task-title">{proj?.title ?? buffer.projectId}</span>
+											<span
+												className="task-title"
+												data-testid={`buffer-title-${buffer.projectId}`}
+												onClick={(e) => {
+													e.stopPropagation();
+													onOpenProject(buffer.projectId);
+												}}
+											>
+												{proj?.title ?? buffer.projectId}
+											</span>
 											{buffer.isOverdue ? (
 												<UiBadge category="buffer" i18nKey="lookahead.overdue" className="badge badge-danger">
 													{t.lookahead.overdue}
@@ -107,6 +186,9 @@ export function LookaheadView({
 													{t.lookahead.healthyBuffer}
 												</UiBadge>
 											)}
+											{isExpanded ? (
+												<span className="muted-text">({t.review.clickAgainToEdit})</span>
+											) : null}
 										</div>
 										<div className="task-meta-line">
 											<span>
@@ -116,6 +198,57 @@ export function LookaheadView({
 										</div>
 									</div>
 								</div>
+								{isExpanded ? (
+									<div
+										className="review-project-children"
+										data-testid={`lookahead-project-children-${buffer.projectId}`}
+										onClick={(e) => e.stopPropagation()}
+									>
+										{children.length === 0 ? (
+											<span className="muted-text">{t.review.projectNoChildren}</span>
+										) : (
+											children.map((child) => (
+												<div
+													key={child.id}
+													className="review-child-task-row"
+													role="button"
+													tabIndex={0}
+													data-testid={`lookahead-project-child-${child.id}`}
+													onClick={(e) => {
+														e.stopPropagation();
+														onOpenTask(child.id);
+													}}
+													onKeyDown={(e) => {
+														if (
+															e.target === e.currentTarget &&
+															(e.key === "Enter" || e.key === " ")
+														) {
+															e.preventDefault();
+															e.stopPropagation();
+															onOpenTask(child.id);
+														}
+													}}
+												>
+													<div className="task-title-line">
+														<AlertColorBar
+															alertLevel={child.alertLevel}
+															hasDate={taskHasDate(child)}
+														/>
+														<span className="task-title">{child.title}</span>
+														<UiBadge
+															category="status"
+															i18nKey={`taskStatus.${child.lifecycle.status}`}
+															className="badge badge-neutral"
+														>
+															{t.taskStatus[child.lifecycle.status]}
+														</UiBadge>
+													</div>
+													<PriorityStarButton task={child} onTogglePriority={onTogglePriority} />
+												</div>
+											))
+										)}
+									</div>
+								) : null}
 							</div>
 						);
 					}}
@@ -171,9 +304,7 @@ export function LookaheadView({
 										</span>
 									</div>
 								</div>
-								<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-									<PriorityStarButton task={item.task} onTogglePriority={onTogglePriority} />
-								</div>
+								{renderLookaheadTaskActions(item.task)}
 							</div>
 						</div>
 					)}
@@ -225,9 +356,7 @@ export function LookaheadView({
 										) : null}
 									</div>
 								</div>
-								<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-									<PriorityStarButton task={item.task} onTogglePriority={onTogglePriority} />
-								</div>
+								{renderLookaheadTaskActions(item.task)}
 							</div>
 						</div>
 					)}
@@ -283,19 +412,7 @@ export function LookaheadView({
 										</span>
 									</div>
 								</div>
-								<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-									{item.task.lifecycle.status === "Active" ? (
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
-											onClick={() => void onAddToToday(item.task.id, item.task.version)}
-										>
-											{t.todayToggle.addToToday}
-										</button>
-									) : null}
-									<PriorityStarButton task={item.task} onTogglePriority={onTogglePriority} />
-								</div>
+								{renderLookaheadTaskActions(item.task)}
 							</div>
 						</div>
 					)}
@@ -344,35 +461,7 @@ export function LookaheadView({
 										</span>
 									</div>
 								</div>
-								<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm"
-										data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
-										onClick={() =>
-											void onTransitionTask(item.task.id, {
-												targetStatus: "Active",
-												expectedVersion: item.task.version,
-											})
-										}
-									>
-										{t.lookahead.moveToActive}
-									</button>
-									<button
-										type="button"
-										className="btn btn-primary btn-sm"
-										data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
-										onClick={() =>
-											void onTransitionTask(item.task.id, {
-												targetStatus: "Done",
-												expectedVersion: item.task.version,
-											})
-										}
-									>
-										{t.lookahead.done}
-									</button>
-									<PriorityStarButton task={item.task} onTogglePriority={onTogglePriority} />
-								</div>
+								{renderLookaheadTaskActions(item.task)}
 							</div>
 						</div>
 					)}

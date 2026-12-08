@@ -39,7 +39,11 @@ export interface TodayViewProps {
 	readonly areas: readonly Area[];
 	readonly clock: ClockContext;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
-	readonly onAddToToday: (taskId: TaskId, expectedVersion: number) => Promise<void>;
+	readonly onAddToToday: (
+		taskId: TaskId,
+		expectedVersion: number,
+		activateIfWaiting?: boolean,
+	) => Promise<void>;
 	readonly onRemoveFromToday: (
 		taskId: TaskId,
 		expectedVersion: number,
@@ -49,10 +53,6 @@ export interface TodayViewProps {
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
 }
-
-type PromptKind =
-	| { readonly kind: "wait"; readonly task: Task }
-	| { readonly kind: "drop"; readonly task: Task };
 
 type OverdueInlinePrompt =
 	| { readonly kind: "reschedule_scheduled"; readonly task: Task }
@@ -98,9 +98,6 @@ export function TodayView({
 		setAreaFilter(today.activeAreaId ?? "__all__");
 	}, [today.activeAreaId]);
 
-	const [prompt, setPrompt] = useState<PromptKind | null>(null);
-	const [waitFollowUp, setWaitFollowUp] = useState<IsoUtc | "">("");
-	const [seriesAction, setSeriesAction] = useState<SeriesEndAction>("advance_next");
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [busyTaskId, setBusyTaskId] = useState<TaskId | null>(null);
 
@@ -200,34 +197,6 @@ export function TodayView({
 		} finally {
 			setBusyTaskId(null);
 		}
-	}
-
-	async function handlePromptSubmit(e: FormEvent): Promise<void> {
-		e.preventDefault();
-		if (prompt === null) return;
-		const { task } = prompt;
-		if (prompt.kind === "wait") {
-			await runTaskAction(task.id, async () => {
-				await onTransitionTask(task.id, {
-					targetStatus: "Waiting",
-					expectedVersion: task.version,
-					waitingOn: DEFAULT_WAITING_ON,
-					followUpAt: waitFollowUp === "" ? null : waitFollowUp,
-				});
-				setPrompt(null);
-				setWaitFollowUp("");
-			});
-			return;
-		}
-		await runTaskAction(task.id, async () => {
-			await onTransitionTask(task.id, {
-				targetStatus: "Dropped",
-				expectedVersion: task.version,
-				dropReason: "cancelled",
-				...(task.recurrenceRuleId !== null ? { seriesAction } : {}),
-			});
-			setPrompt(null);
-		});
 	}
 
 	async function handleOverdueInlineSubmit(e: FormEvent): Promise<void> {
@@ -401,57 +370,6 @@ export function TodayView({
 		);
 	}
 
-	function renderPromptForm(taskId: TaskId) {
-		if (prompt === null || prompt.task.id !== taskId) {
-			return null;
-		}
-		return (
-			<form
-				onSubmit={(e) => void handlePromptSubmit(e)}
-				onClick={(e) => e.stopPropagation()}
-				className="inline-editor inline-prompt"
-			>
-				{prompt.kind === "wait" ? (
-					<DateTimePicker
-						value={waitFollowUp}
-						tz={DEFAULT_BEIJING_TZ}
-						referenceDate={clock.localDate}
-						ariaLabel={t.today.followUpAt}
-						onChange={setWaitFollowUp}
-					/>
-				) : null}
-				{prompt.kind === "drop" && prompt.task.recurrenceRuleId !== null ? (
-					<select
-						aria-label={t.today.seriesActionAria}
-						value={seriesAction}
-						onChange={(e) => setSeriesAction(e.target.value as SeriesEndAction)}
-					>
-						<option value="advance_next">{t.seriesAction.advance_next}</option>
-						<option value="end_series">{t.seriesAction.end_series}</option>
-					</select>
-				) : null}
-				<div className="btn-row">
-					<button
-						type="submit"
-						className="btn btn-primary btn-sm"
-						data-i18n-key={import.meta.env.DEV ? "sharedActions.confirm" : undefined}
-						disabled={busyTaskId === taskId}
-					>
-						{t.common.confirm}
-					</button>
-					<button
-						type="button"
-						className="btn btn-ghost btn-sm"
-						data-i18n-key={import.meta.env.DEV ? "sharedActions.cancel" : undefined}
-						onClick={() => setPrompt(null)}
-					>
-						{t.common.cancel}
-					</button>
-				</div>
-			</form>
-		);
-	}
-
 	function renderOverdueInlineForm(taskId: TaskId) {
 		if (overduePrompt === null || overduePrompt.task.id !== taskId) {
 			return null;
@@ -544,21 +462,6 @@ export function TodayView({
 					</button>
 				</div>
 			</form>
-		);
-	}
-
-	function triggerAbandonTask(task: Task): void {
-		if (task.recurrenceRuleId !== null) {
-			setSeriesAction("advance_next");
-			setPrompt({ kind: "drop", task });
-			return;
-		}
-		void runTaskAction(task.id, () =>
-			onTransitionTask(task.id, {
-				targetStatus: "Dropped",
-				expectedVersion: task.version,
-				dropReason: "cancelled",
-			}),
 		);
 	}
 
@@ -699,39 +602,6 @@ export function TodayView({
 										</div>
 									</div>
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										{isWaiting ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`today-activate-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
-												disabled={busy}
-												onClick={() =>
-													void runTaskAction(task.id, () =>
-														onTransitionTask(task.id, {
-															targetStatus: "Active",
-															expectedVersion: task.version,
-														}),
-													)
-												}
-											>
-												{t.today.setActive}
-											</button>
-										) : null}
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`today-toggle-${task.id}`}
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.removeFromToday" : undefined}
-											disabled={busy}
-											onClick={() =>
-												void runTaskAction(task.id, () =>
-													onRemoveFromToday(task.id, task.version, task.lifecycle.status),
-												)
-											}
-										>
-											{t.todayToggle.removeFromToday}
-										</button>
 										<button
 											type="button"
 											className="btn btn-primary btn-sm"
@@ -748,28 +618,19 @@ export function TodayView({
 										>
 											{t.today.done}
 										</button>
-										{!isWaiting ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.wait" : undefined}
-												disabled={busy}
-												onClick={() => {
-													setWaitFollowUp("");
-													setPrompt({ kind: "wait", task });
-												}}
-											>
-												{t.today.wait}
-											</button>
-										) : null}
 										<button
 											type="button"
-											className="btn btn-ghost btn-sm text-danger"
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
+											className="btn btn-ghost btn-sm"
+											data-testid={`today-toggle-${task.id}`}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.removeFromToday" : undefined}
 											disabled={busy}
-											onClick={() => triggerAbandonTask(task)}
+											onClick={() =>
+												void runTaskAction(task.id, () =>
+													onRemoveFromToday(task.id, task.version, task.lifecycle.status),
+												)
+											}
 										>
-											{t.today.drop}
+											{t.todayToggle.removeFromToday}
 										</button>
 										<PriorityStarButton
 											task={task}
@@ -778,7 +639,6 @@ export function TodayView({
 										/>
 									</div>
 								</div>
-								{renderPromptForm(task.id)}
 							</div>
 						);
 					}}
@@ -840,34 +700,32 @@ export function TodayView({
 										</div>
 									</div>
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										{isWaiting ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`due-activate-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
-												disabled={busy}
-												onClick={() =>
-													void runTaskAction(task.id, () =>
-														onTransitionTask(task.id, {
-															targetStatus: "Active",
-															expectedVersion: task.version,
-														}),
-													)
-												}
-											>
-												{t.today.setActive}
-											</button>
-										) : null}
 										<button
 											type="button"
 											className="btn btn-primary btn-sm"
+											data-testid={`due-done-${task.id}`}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
+											disabled={busy}
+											onClick={() =>
+												void runTaskAction(task.id, () =>
+													onTransitionTask(task.id, {
+														targetStatus: "Done",
+														expectedVersion: task.version,
+													}),
+												)
+											}
+										>
+											{t.today.done}
+										</button>
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm"
 											data-testid={`today-toggle-${task.id}`}
 											data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
 											disabled={busy}
 											onClick={() =>
 												void runTaskAction(task.id, () =>
-													onAddToToday(task.id, task.version),
+													onAddToToday(task.id, task.version, isWaiting),
 												)
 											}
 										>

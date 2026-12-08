@@ -11,6 +11,7 @@ import {
 	parseIanaTimeZone,
 	parseIsoUtc,
 	parsePlainDate,
+	parseRecurrenceRuleId,
 	type Area,
 	type DomainSnapshot,
 	type LookaheadWindow,
@@ -800,30 +801,37 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		expect(within(committedSection).getByTestId("today-item-today-1")).toBeInTheDocument();
 		expect(committedSection).not.toHaveTextContent(/就绪|Ready/);
 		const committedWaitingRow = within(committedSection).getByTestId("today-item-today-wait");
-		// Committed Waiting item shows Set Active button and hides Wait button
+		// Committed items strictly render [Complete, Remove from Today, ★] (no Wait/Drop/Set Active on row)
 		expect(within(committedWaitingRow).queryByRole("button", { name: zh.today.wait })).toBeNull();
-		fireEvent.click(within(committedWaitingRow).getByTestId("today-activate-today-wait"));
+		expect(within(committedWaitingRow).queryByRole("button", { name: zh.today.drop })).toBeNull();
+		expect(within(committedWaitingRow).queryByTestId("today-activate-today-wait")).toBeNull();
+		expect(within(committedWaitingRow).getByRole("button", { name: zh.today.done })).toBeInTheDocument();
+		expect(within(committedWaitingRow).getByTestId("today-toggle-today-wait")).toHaveTextContent(
+			zh.todayToggle.removeFromToday,
+		);
+		expect(within(committedWaitingRow).getByTestId("priority-star-today-wait")).toBeInTheDocument();
+
+		// Clicking Done on committed task transitions directly to Done
+		fireEvent.click(
+			within(screen.getByTestId("today-item-today-1")).getByRole("button", { name: zh.today.done }),
+		);
 		await waitFor(() => expect(transitionCalls).toHaveLength(1));
 		expect(transitionCalls[0]).toEqual({
-			id: "today-wait",
-			payload: { targetStatus: "Active", expectedVersion: 4 },
-		});
-
-		// Direct Abandon on non-recurring committed task passes dropReason="cancelled" silently without select
-		fireEvent.click(within(screen.getByTestId("today-item-today-1")).getByRole("button", { name: zh.today.drop }));
-		await waitFor(() => expect(transitionCalls).toHaveLength(2));
-		expect(transitionCalls[1]).toEqual({
 			id: "today-1",
-			payload: { targetStatus: "Dropped", expectedVersion: 3, dropReason: "cancelled" },
+			payload: { targetStatus: "Done", expectedVersion: 3 },
 		});
 
-		// Due Today section ("到期 (3)") renders dueKind badges ("到期" / "等待到期") and Waiting -> Active button
+		// Due Today section ("到期 (3)") renders dueKind badges ("到期" / "等待到期") and [Complete, Add to Today, ★]
 		const dueSection = screen.getByTestId("today-scheduled-section");
 		expect(dueSection).toHaveTextContent("到期 (3)");
 		expect(within(dueSection).getByTestId("due-kind-badge-sched-1")).toHaveTextContent("到期");
 		expect(within(dueSection).getByTestId("due-kind-badge-due-dl-1")).toHaveTextContent("到期");
 		expect(within(dueSection).getByTestId("due-kind-badge-due-fu-1")).toHaveTextContent("等待到期");
-		expect(within(dueSection).getByTestId("due-activate-due-fu-1")).toHaveTextContent("转为活跃");
+		expect(within(dueSection).queryByTestId("due-activate-due-fu-1")).toBeNull();
+		expect(within(dueSection).getByTestId("due-done-due-fu-1")).toHaveTextContent(zh.today.done);
+		expect(within(dueSection).getByTestId("today-toggle-due-fu-1")).toHaveTextContent(
+			zh.todayToggle.addToToday,
+		);
 
 		// Overdue section ("逾期 (3)"): check 3 distinct category badges + tailored actions
 		const overdueSection = screen.getByTestId("today-overdue-section");
@@ -907,21 +915,11 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			payload: { priority: "P1", expectedVersion: 3 },
 		});
 
-		// Inline Wait prompt hides waitingOn input and auto-sends waitingOn: "外部"
+		// Committed row strictly exposes [Complete, Remove from Today, ★] (Wait/Drop live inside TaskEditor)
 		const todayCard = screen.getByTestId("today-item-today-1");
-		fireEvent.click(within(todayCard).getByRole("button", { name: zh.today.wait }));
-		expect(within(todayCard).queryByLabelText(zh.today.waitingOnAria)).toBeNull();
-		fireEvent.click(within(todayCard).getByRole("button", { name: zh.common.confirm }));
-		await waitFor(() => expect(transitionCalls).toHaveLength(3));
-		expect(transitionCalls[2]).toEqual({
-			id: "today-1",
-			payload: {
-				targetStatus: "Waiting",
-				expectedVersion: 3,
-				waitingOn: DEFAULT_WAITING_ON,
-				followUpAt: null,
-			},
-		});
+		expect(within(todayCard).queryByRole("button", { name: zh.today.wait })).toBeNull();
+		expect(within(todayCard).queryByRole("button", { name: zh.today.drop })).toBeNull();
+		expect(within(todayCard).getAllByRole("button")).toHaveLength(3);
 
 		// Today toggles
 		fireEvent.click(screen.getByTestId("today-toggle-today-1"));
@@ -1461,6 +1459,10 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(bufferCard).not.toHaveTextContent(/基准|剩余 \d+ 天/);
 		expect(bufferCard.querySelector(".buffer-gauge")).toBeNull();
 		expect(bufferCard.querySelector(".wip-bar-track")).toBeNull();
+		// First click expands inline children container; second click opens shared ProjectEditor
+		fireEvent.click(bufferCard);
+		expect(screen.getByTestId("lookahead-project-children-proj-act")).toBeInTheDocument();
+		expect(screen.queryByTestId("project-editor-modal")).toBeNull();
 		fireEvent.click(bufferCard);
 
 		const projModal = await screen.findByTestId("project-editor-modal");
@@ -2185,22 +2187,13 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 			payload: { targetStatus: "Someday", expectedVersion: 2 },
 		});
 
-		// Abandon recurring task in Active Pool prompts seriesAction inline
-		fireEvent.click(within(activeSection).getByTestId("review-active-drop-ap-fresh"));
-		const dropForm = await within(activeSection).findByTestId("review-drop-series-form-ap-fresh");
-		fireEvent.change(within(dropForm).getByLabelText(zh.today.seriesActionAria), {
-			target: { value: "end_series" },
-		});
-		fireEvent.click(within(dropForm).getByTestId("review-drop-series-confirm-ap-fresh"));
+		// Complete recurring task directly from Active Pool ([Complete, Add to Today, Set Inactive, ★])
+		expect(within(activeSection).queryByTestId("review-active-drop-ap-fresh")).toBeNull();
+		fireEvent.click(within(activeSection).getByTestId("review-active-done-ap-fresh"));
 		await waitFor(() => expect(transitionCalls).toHaveLength(2));
 		expect(transitionCalls[1]).toEqual({
 			id: "ap-fresh",
-			payload: {
-				targetStatus: "Dropped",
-				expectedVersion: 2,
-				dropReason: "cancelled",
-				seriesAction: "end_series",
-			},
+			payload: { targetStatus: "Done", expectedVersion: 2 },
 		});
 
 		// Waiting Pool: waitingOnlyProject + waitingPoolTasks with Reset Aging + Move to Inactive + Add to Today
@@ -2231,16 +2224,13 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		});
 		expect(commitCalls[1]).toEqual({ id: "wp-aging", expectedVersion: 6 });
 
-		// Move to Inactive on Waiting task transitions Waiting -> Active -> Someday
-		fireEvent.click(within(waitingSection).getByTestId("review-waiting-inactive-wp-fresh"));
-		await waitFor(() => expect(transitionCalls).toHaveLength(5));
+		// Complete on Waiting task transitions Waiting -> Done cleanly ([Complete, Add to Today, Reset Aging, ★])
+		expect(within(waitingSection).queryByTestId("review-waiting-inactive-wp-fresh")).toBeNull();
+		fireEvent.click(within(waitingSection).getByTestId("review-waiting-done-wp-fresh"));
+		await waitFor(() => expect(transitionCalls).toHaveLength(4));
 		expect(transitionCalls[3]).toEqual({
 			id: "wp-fresh",
-			payload: { targetStatus: "Active", expectedVersion: 2 },
-		});
-		expect(transitionCalls[4]).toEqual({
-			id: "wp-fresh",
-			payload: { targetStatus: "Someday", expectedVersion: 3 },
+			payload: { targetStatus: "Done", expectedVersion: 2 },
 		});
 
 		// Inactive Pool: collapsed by default, total excludes inactive recurrences
@@ -2259,7 +2249,7 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		// Add to Today from Inactive Pool transitions Someday -> Active -> commitForToday
 		fireEvent.click(within(inactiveExpanded).getByTestId("review-inactive-today-in-task"));
 		await waitFor(() => expect(commitCalls).toHaveLength(3));
-		expect(transitionCalls[5]).toEqual({
+		expect(transitionCalls[4]).toEqual({
 			id: "in-task",
 			payload: { targetStatus: "Active", expectedVersion: 6 },
 		});
@@ -3475,5 +3465,357 @@ describe("UI calibration visibility & runtime locale overrides", () => {
 		} finally {
 			fetchSpy.mockRestore();
 		}
+	});
+});
+
+describe("v1.1 UX polish: copy unification, Lookahead expansion, Recurrence star, Review subtask aging, Star filter, Multi-sort", () => {
+	function must<T>(
+		res: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly message: string } },
+	): T {
+		if (!res.ok) throw new Error(res.error.message);
+		return res.value;
+	}
+
+	it("enforces zero 纳入今日 / 重选* copy, Lookahead 2-click project buffer expansion + uniform Add-to-Today/Done/★, and Waiting->Active on Add to Today", async () => {
+		const zhRaw = JSON.stringify(zh);
+		expect(zhRaw).not.toContain("纳入今日");
+		expect(zhRaw).not.toContain("重选开始日期");
+		expect(zhRaw).not.toContain("重选截止日期");
+		expect(zhRaw).not.toContain("重选跟进日期");
+		expect(zh.today.overdueRescheduleScheduled).toBe("改期");
+		expect(zh.today.overdueRescheduleDeadline).toBe("改期");
+		expect(zh.today.overdueRescheduleFollowUp).toBe("改期");
+
+		const projId = pid("proj-look");
+		const warnTask = makeTask({
+			id: tid("warn-t"),
+			title: "Warning Lead Task",
+			projectId: projId,
+			hardDeadline: { kind: "date", date: must(parsePlainDate("2026-04-15")), tz: DEFAULT_BEIJING_TZ },
+			warningLeadDays: 3,
+			alertLevel: "Nudge",
+		});
+		const dlTask = makeTask({
+			id: tid("dl-t"),
+			title: "Hard Deadline Task",
+			hardDeadline: { kind: "date", date: must(parsePlainDate("2026-04-14")), tz: DEFAULT_BEIJING_TZ },
+			alertLevel: "Nudge",
+		});
+		const schedTask = makeTask({
+			id: tid("sched-t"),
+			title: "Scheduled Future Task",
+			scheduled: must(parsePlainDate("2026-04-12")),
+			alertLevel: "Nudge",
+		});
+		const waitTask = makeTask({
+			id: tid("wait-t"),
+			title: "Waiting Future Task",
+			lifecycle: {
+				status: "Waiting",
+				waitingOn: "外部",
+				waitingSince: "2026-04-01T10:00:00.000Z",
+				followUpAt: "2026-04-13T09:00:00.000Z",
+			},
+			alertLevel: "Nudge",
+		});
+		const proj = makeProject({
+			id: projId,
+			title: "Lookahead Buffer Proj",
+			areaId: aid("area-work"),
+			hardDeadline: { kind: "date", date: must(parsePlainDate("2026-04-18")), tz: DEFAULT_BEIJING_TZ },
+			alertLevel: "Nudge",
+		});
+
+		const transitionCalls: Array<{ id: string; payload: TransitionTaskPayload }> = [];
+		const commitCalls: Array<{ id: string; expectedVersion: number }> = [];
+
+		const lookaheadWindow: LookaheadWindow = {
+			localDate: TEST_DATE,
+			horizonEndDate: must(parsePlainDate("2026-04-24")),
+			warningLeadItems: [
+				{
+					task: warnTask,
+					effectiveAreaId: aid("area-work"),
+					warningStartUtc: "2026-04-12T01:00:00.000Z",
+					breachUtc: "2026-04-15T15:59:59.000Z",
+					isActiveNow: false,
+				},
+			],
+			hardDeadlineItems: [
+				{
+					task: dlTask,
+					effectiveAreaId: null,
+					anchorDate: must(parsePlainDate("2026-04-14")),
+					breachUtc: "2026-04-14T15:59:59.000Z",
+					isOverdue: false,
+				},
+			],
+			scheduledItems: [
+				{
+					task: schedTask,
+					effectiveAreaId: null,
+					scheduled: must(parsePlainDate("2026-04-12")),
+					isPastDue: false,
+				},
+			],
+			waitingFollowUpItems: [
+				{
+					task: waitTask,
+					effectiveAreaId: null,
+					followUpAt: "2026-04-13T09:00:00.000Z",
+					isDueNow: false,
+				},
+			],
+			projectBuffers: [
+				{
+					projectId: projId,
+					plannedBufferDays: 2,
+					remainingBufferDays: 2,
+					anchorDeadlineDate: must(parsePlainDate("2026-04-18")),
+					breachUtc: "2026-04-18T15:59:59.000Z",
+					isOverdue: false,
+					isBufferConsumed: false,
+				},
+			],
+		};
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				projects: [proj],
+				tasks: [warnTask, dlTask, schedTask, waitTask],
+			}),
+			getLookaheadWindow: async () => lookaheadWindow,
+			transitionTask: async (id, payload) => {
+				transitionCalls.push({ id, payload });
+				return { status: "applied", task: { ...waitTask, version: waitTask.version + 1, lifecycle: { status: "Active" } } };
+			},
+			commitForToday: async (id, payload) => {
+				commitCalls.push({ id, expectedVersion: payload.expectedVersion });
+				return { status: "applied", task: waitTask };
+			},
+		});
+
+		render(<App api={api} initialTab="lookahead" pollAlertsMs={0} />);
+
+		// First click on buffer card expands inline children without opening ProjectEditor
+		const bufferCard = await screen.findByTestId("project-buffer-proj-look");
+		fireEvent.click(bufferCard);
+		const childrenList = await screen.findByTestId("lookahead-project-children-proj-look");
+		expect(within(childrenList).getByTestId("lookahead-project-child-warn-t")).toHaveTextContent("Warning Lead Task");
+		expect(screen.queryByTestId("project-editor-modal")).toBeNull();
+
+		// Clicking child opens TaskEditor; Escape closes it
+		fireEvent.click(within(childrenList).getByTestId("lookahead-project-child-warn-t"));
+		expect(await screen.findByTestId("task-editor-modal")).toBeInTheDocument();
+		fireEvent.keyDown(document, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).toBeNull());
+
+		// Clicking project title directly opens ProjectEditor
+		fireEvent.click(screen.getByTestId("buffer-title-proj-look"));
+		expect(await screen.findByTestId("project-editor-modal")).toBeInTheDocument();
+		fireEvent.keyDown(document, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByTestId("project-editor-modal")).toBeNull());
+
+		// All 4 Lookahead task sections expose [加入今日, 完成, ★]
+		expect(screen.getByTestId("lookahead-add-today-warn-t")).toHaveTextContent("加入今日");
+		expect(screen.getByTestId("lookahead-add-today-dl-t")).toHaveTextContent("加入今日");
+		expect(screen.getByTestId("lookahead-add-today-sched-t")).toHaveTextContent("加入今日");
+		expect(screen.getByTestId("lookahead-add-today-wait-t")).toHaveTextContent("加入今日");
+		expect(screen.queryByRole("button", { name: zh.lookahead.moveToActive })).toBeNull();
+
+		// Clicking 加入今日 on Waiting task transitions Waiting -> Active then commits for Today
+		fireEvent.click(screen.getByTestId("lookahead-add-today-wait-t"));
+		await waitFor(() => expect(commitCalls).toHaveLength(1));
+		expect(transitionCalls[0]).toEqual({
+			id: "wait-t",
+			payload: { targetStatus: "Active", expectedVersion: 1 },
+		});
+		expect(commitCalls[0]).toEqual({ id: "wait-t", expectedVersion: 2 });
+
+		// Clicking 完成 on deadline task transitions to Done
+		fireEvent.click(screen.getByTestId("lookahead-done-dl-t"));
+		await waitFor(() => expect(transitionCalls).toHaveLength(2));
+		expect(transitionCalls[1]).toEqual({
+			id: "dl-t",
+			payload: { targetStatus: "Done", expectedVersion: 1 },
+		});
+	});
+
+	it("renders Review expanded active project child aging badges, Review multi-sort, Recurrence star, Browse starred-only filter & deadline sort", async () => {
+		const projActive = makeProject({
+			id: pid("proj-act-sort"),
+			title: "Beta Project",
+			areaId: aid("area-work"),
+			hardDeadline: { kind: "date", date: must(parsePlainDate("2026-04-20")), tz: DEFAULT_BEIJING_TZ },
+			createdAt: "2026-04-02T10:00:00.000Z",
+			updatedAt: "2026-04-01T10:00:00.000Z",
+		});
+		const agedChildDateless = makeTask({
+			id: tid("child-aged"),
+			title: "Dateless Aged Child",
+			projectId: projActive.id,
+			updatedAt: "2026-04-01T10:00:00.000Z", // 9 days old relative to TEST_NOW_UTC (2026-04-10)
+		});
+		const datedChild = makeTask({
+			id: tid("child-dated"),
+			title: "Dated Child",
+			projectId: projActive.id,
+			scheduled: must(parsePlainDate("2026-04-15")),
+			updatedAt: "2026-04-01T10:00:00.000Z",
+		});
+		const taskAlpha = makeTask({
+			id: tid("t-alpha"),
+			title: "Alpha Urgent",
+			priority: "P1",
+			scheduled: must(parsePlainDate("2026-04-12")),
+			createdAt: "2026-04-01T10:00:00.000Z",
+			updatedAt: "2026-04-09T10:00:00.000Z",
+		});
+		const taskZeta = makeTask({
+			id: tid("t-zeta"),
+			title: "Zeta Aged",
+			priority: "P2",
+			createdAt: "2026-04-09T10:00:00.000Z",
+			updatedAt: "2026-04-01T10:00:00.000Z",
+		});
+		const starredRule: RecurrenceRule = {
+			id: must(parseRecurrenceRuleId("rule-star")),
+			title: "Alpha Starred Rule",
+			notes: "",
+			mode: "StrictCalendar",
+			anchorField: "scheduled",
+			anchorDate: must(parsePlainDate("2026-04-11")),
+			every: 1,
+			unit: "week",
+			relativeOffsets: { scheduledDeltaDays: null, deadlineDeltaDays: null },
+			deadlineSpec: null,
+			anchorTz: null,
+			projectId: null,
+			areaId: aid("area-life"),
+			tags: [],
+			priority: "P1",
+			estimatedMinutes: null,
+			timeboxCapMinutes: null,
+			warningLeadDays: null,
+			alertLevel: "Nudge",
+			lastOccurrenceIndex: 1,
+			active: true,
+			version: 1,
+			conflictOf: null,
+			deletedAt: null,
+			createdAt: "2026-04-01T10:00:00.000Z",
+			updatedAt: "2026-04-01T10:00:00.000Z",
+		};
+		const plainRule: RecurrenceRule = {
+			...starredRule,
+			id: must(parseRecurrenceRuleId("rule-plain")),
+			title: "Beta Plain Rule",
+			anchorDate: must(parsePlainDate("2026-04-15")),
+			priority: "P2",
+			createdAt: "2026-04-09T10:00:00.000Z",
+		};
+
+		const updateRecurrenceCalls: Array<{ id: string; payload: Record<string, unknown> }> = [];
+		const reviewWindow: ReviewWindow = {
+			localDate: TEST_DATE,
+			stalledProjects: [],
+			waitingOnlyProjects: [],
+			agingInProgressTasks: [],
+			agingWaitingTasks: [],
+			dueSomedayTasks: [],
+			unresolvedConflicts: [],
+			inboxCount: 0,
+			activePoolTasks: [
+				{ task: taskAlpha, ageDays: 1, isAging: false, thresholdDays: 7 },
+				{ task: taskZeta, ageDays: 9, isAging: true, thresholdDays: 7 },
+			],
+			activePoolProjects: [
+				{
+					project: projActive,
+					latestActivityAt: "2026-04-01T10:00:00.000Z",
+					ageDays: 9,
+					isAging: true,
+					thresholdDays: 7,
+					childTaskCount: 2,
+				},
+			],
+			waitingPoolTasks: [],
+			inactivePoolTasks: [],
+			inactivePoolProjects: [],
+			inactivePoolRecurrences: [],
+		};
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+				projects: [projActive],
+				tasks: [agedChildDateless, datedChild, taskAlpha, taskZeta],
+				recurrenceRules: [starredRule, plainRule],
+			}),
+			getReviewWindow: async () => reviewWindow,
+			updateRecurrence: async (id, payload) => {
+				updateRecurrenceCalls.push({ id, payload: { ...payload } });
+				return { rule: { ...plainRule, priority: payload.priority ?? "P1", version: plainRule.version + 1 } };
+			},
+		});
+
+		const { unmount } = render(<App api={api} initialTab="review" pollAlertsMs={0} />);
+
+		// Default Review sort is aging -> Zeta Aged (9d) before Alpha Urgent (1d)
+		const activeList = await screen.findByTestId("review-active-tasks-list");
+		let taskCards = within(activeList).getAllByTestId(/^active-pool-task-/);
+		expect(taskCards[0]).toHaveAttribute("data-testid", "active-pool-task-t-zeta");
+		expect(taskCards[1]).toHaveAttribute("data-testid", "active-pool-task-t-alpha");
+
+		// Switch Review sort to deadline -> Alpha Urgent (2026-04-12) before Zeta Aged (undated)
+		fireEvent.change(screen.getByTestId("review-sort-select"), { target: { value: "deadline" } });
+		taskCards = within(activeList).getAllByTestId(/^active-pool-task-/);
+		expect(taskCards[0]).toHaveAttribute("data-testid", "active-pool-task-t-alpha");
+
+		// Expand active project in Review -> dateless aged child gets aging badge, dated child does not
+		fireEvent.click(screen.getByTestId("active-pool-project-proj-act-sort"));
+		const reviewChildren = await screen.findByTestId("review-project-children-proj-act-sort");
+		expect(within(reviewChildren).getByTestId("review-child-aged-child-aged")).toHaveTextContent("已老化 9 天");
+		expect(within(reviewChildren).queryByTestId("review-child-aged-child-dated")).toBeNull();
+
+		// Switch to Browse ('projects') -> test deadline sort, starred-only filter, and recurrence star toggle
+		unmount();
+		render(<App api={api} initialTab="projects" pollAlertsMs={0} />);
+		fireEvent.click(await screen.findByTestId("browse-subtab-tasks"));
+		const tasksPanel = await screen.findByTestId("browse-tasks-panel");
+		expect(within(tasksPanel).getAllByTestId(/^browse-task-/)).toHaveLength(2);
+
+		// Toggle Starred-Only filter -> only P1 task remains
+		fireEvent.click(screen.getByTestId("browse-starred-only-toggle"));
+		const filteredTasks = within(tasksPanel).getAllByTestId(/^browse-task-/);
+		expect(filteredTasks).toHaveLength(1);
+		expect(filteredTasks[0]).toHaveAttribute("data-testid", "browse-task-t-alpha");
+
+		// Turn off filter, switch to Recurrences, check deadline sort + star toggle + RecurrenceEditor star
+		fireEvent.click(screen.getByTestId("browse-starred-only-toggle"));
+		fireEvent.click(screen.getByTestId("browse-subtab-recurrences"));
+		const recPanel = await screen.findByTestId("browse-recurrences-panel");
+		fireEvent.change(screen.getByTestId("browse-sort-select"), { target: { value: "deadline" } });
+		const recRows = within(recPanel).getAllByTestId(/^recurrence-rule-/);
+		expect(recRows[0]).toHaveAttribute("data-testid", "recurrence-rule-rule-star");
+
+		// Toggle star on Beta Plain Rule -> sends priority: "P1"
+		fireEvent.click(within(recPanel).getByTestId("recurrence-priority-star-rule-plain"));
+		await waitFor(() => expect(updateRecurrenceCalls).toHaveLength(1));
+		expect(updateRecurrenceCalls[0]).toEqual({
+			id: "rule-plain",
+			payload: { priority: "P1", expectedVersion: 1 },
+		});
+
+		// Open RecurrenceEditor -> toggle priority star & Save sends priority
+		fireEvent.click(screen.getByTestId("recurrence-rule-rule-plain"));
+		const recModal = await screen.findByTestId("recurrence-editor-modal");
+		fireEvent.click(within(recModal).getByTestId("recurrence-editor-priority-star"));
+		fireEvent.click(within(recModal).getByTestId("recurrence-editor-save"));
+		await waitFor(() => expect(updateRecurrenceCalls).toHaveLength(2));
+		expect(updateRecurrenceCalls[1]?.payload["priority"]).toBe("P1");
 	});
 });
