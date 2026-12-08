@@ -11,12 +11,6 @@
 - **Node.js `>= 22.0.0`**（使用内置 `node:sqlite`）
 - **Google Chrome**（可选，仅在运行无头 Chrome E2E 与性能基准时需要）
 
-在 Windows PowerShell 中，若 `node` 未加入默认 `PATH`，请先在当前会话前置：
-
-```powershell
-$env:Path = "C:\Users\zongpc\AppData\Local\Programs\nodejs;$env:Path"
-```
-
 ## 快速开始
 
 1. 安装依赖并编译全部工作区包：

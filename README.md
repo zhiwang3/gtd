@@ -11,12 +11,6 @@ Built around a deterministic domain core (`packages/domain`), ACID WAL SQLite st
 - **Node.js `>= 22.0.0`** (uses built-in `node:sqlite`)
 - **Google Chrome** (optional, required only for headless Chrome E2E & performance benchmarks)
 
-On Windows PowerShell, if `node` is not on your default `PATH`, prepend it for the session:
-
-```powershell
-$env:Path = "C:\Users\zongpc\AppData\Local\Programs\nodejs;$env:Path"
-```
-
 ## Quick Start
 
 1. Install dependencies and compile all workspace packages:
