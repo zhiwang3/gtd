@@ -579,17 +579,17 @@ try {
 
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
-	assert.equal(await page.locator('#overdue-action-kind option[value="defer"]').count(), 0);
+	assert.equal(await page.locator('[data-testid="overdue-triage-form"]').count(), 0);
 	assert.ok((await page.locator('[data-testid="today-overdue-section"] h3').textContent())?.startsWith("逾期 ("));
 	assert.equal(await page.locator('[data-testid="today-view"] .task-meta-line').count(), 0);
 
-	// 5a) Scheduled overdue -> batch Add to Today
+	// 5a) Scheduled overdue -> single-row Add to Today ([改期, 加入今日 (primary), 完成, ★])
 	const overdueSchedRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Expense Report" });
 	await overdueSchedRow.locator('[data-testid^="overdue-kind-badge-"]').filter({ hasText: "开始日期逾期" }).waitFor({ state: "visible" });
-	await overdueSchedRow.locator('input[type="checkbox"]').check();
-	await page.selectOption("#overdue-action-kind", "reschedule");
-	await page.selectOption("#overdue-resched-mode", "today");
-	await page.click('[data-testid="overdue-triage-form"] button[type="submit"]');
+	assert.equal(await overdueSchedRow.locator('input[type="checkbox"]').count(), 0);
+	assert.equal(await overdueSchedRow.locator('[data-testid^="overdue-wait-"]').count(), 0);
+	assert.equal(await overdueSchedRow.locator('[data-testid^="overdue-drop-"]').count(), 0);
+	await overdueSchedRow.locator('[data-testid^="overdue-today-"]').click();
 	await overdueSchedRow.waitFor({ state: "detached" });
 	await page.locator('[data-testid="today-committed-section"]', { hasText: "Overdue Expense Report" }).waitFor({ state: "visible" });
 
@@ -1019,18 +1019,7 @@ try {
 		hasText: "Waiting Pool Standalone",
 	});
 	await wpCard.waitFor({ state: "visible" });
-	const wpVersionBefore = wpTaskRes.data.task.version + 1;
-	await wpCard.locator('[data-testid^="review-reset-aging-"]').click();
-	await waitFor(
-		async () => {
-			const snap = await daemonHttpJson(portInfo, "GET", "/snapshot");
-			const t = snap.data.tasks.find((item) => item.id === wpTaskRes.data.task.id);
-			return t && t.version > wpVersionBefore;
-		},
-		4000,
-		80,
-		"Reset Waiting Aging updates task version",
-	);
+	assert.equal(await wpCard.locator('[data-testid^="review-reset-aging-"]').count(), 0);
 
 	// Inactive Incubation Pool: collapsed by default, expanding shows Someday task (no aging badge), OnHold project, and inactive rule
 	const inactiveToggle = page.locator('[data-testid="review-inactive-toggle"]');

@@ -46,7 +46,6 @@ export interface ReviewViewProps {
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
 	readonly onAddToToday: (task: Task) => Promise<void>;
 	readonly onMoveToInactive: (task: Task) => Promise<void>;
-	readonly onResetWaitingAging: (taskId: TaskId, expectedVersion: number) => Promise<void>;
 	readonly onResolveConflict: (originalTaskId: TaskId, payload: ResolveConflictPayload) => Promise<void>;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
@@ -86,7 +85,6 @@ export function ReviewView({
 	onTransitionTask,
 	onAddToToday,
 	onMoveToInactive,
-	onResetWaitingAging,
 	onResolveConflict,
 	onTogglePriority,
 	onOpenTask,
@@ -993,19 +991,14 @@ export function ReviewView({
 											<button
 												type="button"
 												className="btn btn-ghost btn-sm"
-												data-testid={`review-active-done-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
+												data-testid={`review-active-inactive-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.setInactive" : undefined}
 												disabled={busy}
 												onClick={() =>
-													void runBusy(`done-${task.id}`, () =>
-														onTransitionTask(task.id, {
-															targetStatus: "Done",
-															expectedVersion: task.version,
-														}),
-													)
+													void runBusy(`inactive-${task.id}`, () => onMoveToInactive(task))
 												}
 											>
-												{t.today.done}
+												{t.review.moveToInactive}
 											</button>
 											<button
 												type="button"
@@ -1022,14 +1015,19 @@ export function ReviewView({
 											<button
 												type="button"
 												className="btn btn-ghost btn-sm"
-												data-testid={`review-active-inactive-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.setInactive" : undefined}
+												data-testid={`review-active-done-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
 												disabled={busy}
 												onClick={() =>
-													void runBusy(`inactive-${task.id}`, () => onMoveToInactive(task))
+													void runBusy(`done-${task.id}`, () =>
+														onTransitionTask(task.id, {
+															targetStatus: "Done",
+															expectedVersion: task.version,
+														}),
+													)
 												}
 											>
-												{t.review.moveToInactive}
+												{t.today.done}
 											</button>
 											<PriorityStarButton
 												task={task}
@@ -1148,9 +1146,7 @@ export function ReviewView({
 						renderItem={(entry) => {
 							const { task } = entry;
 							const busy =
-								busyKey === `done-${task.id}` ||
-								busyKey === `today-${task.id}` ||
-								busyKey === `reset-${task.id}`;
+								busyKey === `done-${task.id}` || busyKey === `today-${task.id}`;
 							return (
 								<div
 									className="task-card task-card-clickable"
@@ -1188,6 +1184,18 @@ export function ReviewView({
 										<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 											<button
 												type="button"
+												className="btn btn-primary btn-sm"
+												data-testid={`review-waiting-today-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
+												disabled={busy}
+												onClick={() =>
+													void runBusy(`today-${task.id}`, () => onAddToToday(task))
+												}
+											>
+												{t.todayToggle.addToToday}
+											</button>
+											<button
+												type="button"
 												className="btn btn-ghost btn-sm"
 												data-testid={`review-waiting-done-${task.id}`}
 												data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
@@ -1202,32 +1210,6 @@ export function ReviewView({
 												}
 											>
 												{t.today.done}
-											</button>
-											<button
-												type="button"
-												className="btn btn-primary btn-sm"
-												data-testid={`review-waiting-today-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
-												disabled={busy}
-												onClick={() =>
-													void runBusy(`today-${task.id}`, () => onAddToToday(task))
-												}
-											>
-												{t.todayToggle.addToToday}
-											</button>
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`review-reset-aging-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.resetAging" : undefined}
-												disabled={busy}
-												onClick={() =>
-													void runBusy(`reset-${task.id}`, () =>
-														onResetWaitingAging(task.id, task.version),
-													)
-												}
-											>
-												{t.review.resetWaitingAging}
 											</button>
 											<PriorityStarButton
 												task={task}
@@ -1395,18 +1377,6 @@ export function ReviewView({
 												<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 													<button
 														type="button"
-														className="btn btn-primary btn-sm"
-														data-testid={`review-inactive-today-${task.id}`}
-														data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
-														disabled={busy}
-														onClick={() =>
-															void runBusy(`today-${task.id}`, () => onAddToToday(task))
-														}
-													>
-														{t.todayToggle.addToToday}
-													</button>
-													<button
-														type="button"
 														className="btn btn-ghost btn-sm"
 														data-testid={`review-inactive-activate-${task.id}`}
 														data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
@@ -1421,6 +1391,18 @@ export function ReviewView({
 														}
 													>
 														{t.review.activateBtn}
+													</button>
+													<button
+														type="button"
+														className="btn btn-primary btn-sm"
+														data-testid={`review-inactive-today-${task.id}`}
+														data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
+														disabled={busy}
+														onClick={() =>
+															void runBusy(`today-${task.id}`, () => onAddToToday(task))
+														}
+													>
+														{t.todayToggle.addToToday}
 													</button>
 													<PriorityStarButton
 														task={task}

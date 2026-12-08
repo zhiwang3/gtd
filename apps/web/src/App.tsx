@@ -793,11 +793,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						}
 						onAddToToday={handleReviewAddToToday}
 						onMoveToInactive={handleReviewMoveToInactive}
-						onResetWaitingAging={(taskId, expectedVersion) =>
-							runMutation(() =>
-								api.updateTask(taskId, { resetWaitingSince: true, expectedVersion }),
-							).then(() => undefined)
-						}
 						onResolveConflict={(originalTaskId: TaskId, payload: ResolveConflictPayload) =>
 							runMutation(() => api.resolveConflict(originalTaskId, payload)).then(() => undefined)
 						}

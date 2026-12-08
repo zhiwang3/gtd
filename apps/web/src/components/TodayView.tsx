@@ -8,7 +8,6 @@ import {
 	type OverdueTriageAction,
 	type PlainDate,
 	type Project,
-	type SeriesEndAction,
 	type Task,
 	type TaskId,
 	type TaskStatus,
@@ -18,7 +17,7 @@ import {
 	type TodayWindowItem,
 } from "@gtd/domain";
 import type { BatchOverdueTriagePayloadItem, TransitionTaskPayload } from "../api.js";
-import { DEFAULT_BEIJING_TZ, DEFAULT_WAITING_ON, FIXED_AREAS, getAreaLabel } from "../areas.js";
+import { DEFAULT_BEIJING_TZ, FIXED_AREAS, getAreaLabel } from "../areas.js";
 import {
 	formatLocalDate,
 	useI18n,
@@ -57,12 +56,7 @@ export interface TodayViewProps {
 type OverdueInlinePrompt =
 	| { readonly kind: "reschedule_scheduled"; readonly task: Task }
 	| { readonly kind: "reschedule_deadline"; readonly task: Task }
-	| { readonly kind: "reschedule_followup"; readonly task: Task }
-	| { readonly kind: "wait"; readonly task: Task }
-	| { readonly kind: "drop"; readonly task: Task };
-
-type BatchOverdueKind = "reschedule" | "wait" | "someday" | "done" | "drop";
-type RescheduleMode = "today" | "scheduled";
+	| { readonly kind: "reschedule_followup"; readonly task: Task };
 
 function dueKindBadgeClass(dueKind: "scheduled" | "hardDeadline" | "waitingFollowUp"): string {
 	switch (dueKind) {
@@ -113,20 +107,7 @@ export function TodayView({
 		tz: DEFAULT_BEIJING_TZ,
 	}));
 	const [itemFollowUp, setItemFollowUp] = useState<IsoUtc | "">("");
-	const [itemWaitFollowUp, setItemWaitFollowUp] = useState<IsoUtc | "">("");
-	const [itemSeriesAction, setItemSeriesAction] = useState<SeriesEndAction>("advance_next");
-
-	// Batch overdue triage state
-	const [selectedOverdue, setSelectedOverdue] = useState<ReadonlySet<TaskId>>(() => new Set());
-	const [overdueKind, setOverdueKind] = useState<BatchOverdueKind>("reschedule");
-	const [rescheduleMode, setRescheduleMode] = useState<RescheduleMode>("today");
-	const [overdueScheduledDate, setOverdueScheduledDate] = useState<PlainDate | "">(() =>
-		addCalendarDays(today.localDate, 1),
-	);
-	const [overdueWaitFollowUp, setOverdueWaitFollowUp] = useState<IsoUtc | "">("");
-	const [overdueSeriesAction, setOverdueSeriesAction] = useState<SeriesEndAction>("advance_next");
 	const [overdueError, setOverdueError] = useState<string | null>(null);
-	const [overdueSubmitting, setOverdueSubmitting] = useState(false);
 
 	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 	const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
@@ -158,14 +139,6 @@ export function TodayView({
 	const overdueItems = useMemo(
 		() => today.overdueTriageItems.filter((item) => matchesFilters(item.effectiveAreaId)),
 		[today.overdueTriageItems, areaFilter, today.activeAreaId],
-	);
-
-	const selectedOverdueHasRecurring = useMemo(
-		() =>
-			overdueItems.some(
-				(item) => selectedOverdue.has(item.task.id) && item.task.recurrenceRuleId !== null,
-			),
-		[overdueItems, selectedOverdue],
 	);
 
 	async function runTaskAction(taskId: TaskId, fn: () => Promise<void>): Promise<void> {
@@ -243,102 +216,6 @@ export function TodayView({
 				});
 				return;
 			}
-			case "wait": {
-				await runSingleOverdueAction(task, {
-					kind: "wait",
-					waitingOn: DEFAULT_WAITING_ON,
-					followUpAt: itemWaitFollowUp === "" ? null : itemWaitFollowUp,
-				});
-				return;
-			}
-			case "drop": {
-				await runSingleOverdueAction(task, {
-					kind: "drop",
-					dropReason: "cancelled",
-					...(task.recurrenceRuleId !== null ? { seriesAction: itemSeriesAction } : {}),
-				});
-				return;
-			}
-		}
-	}
-
-	async function handleBatchOverdueSubmit(e: FormEvent): Promise<void> {
-		e.preventDefault();
-		const targetItems = overdueItems.filter((item) => selectedOverdue.has(item.task.id));
-		if (targetItems.length === 0) {
-			setOverdueError(t.today.selectOverdueError);
-			return;
-		}
-
-		let action: OverdueTriageAction;
-		switch (overdueKind) {
-			case "reschedule": {
-				if (rescheduleMode === "today") {
-					action = {
-						kind: "reschedule",
-						committedForDate: today.localDate,
-						activateIfWaiting: true,
-					};
-				} else {
-					if (overdueScheduledDate === "") {
-						setOverdueError(t.today.scheduledDateError);
-						return;
-					}
-					action = {
-						kind: "reschedule",
-						committedForDate: null,
-						scheduled: overdueScheduledDate,
-					};
-				}
-				break;
-			}
-			case "wait": {
-				action = {
-					kind: "wait",
-					waitingOn: DEFAULT_WAITING_ON,
-					followUpAt: overdueWaitFollowUp === "" ? null : overdueWaitFollowUp,
-				};
-				break;
-			}
-			case "someday":
-				action = { kind: "someday" };
-				break;
-			case "done":
-				action = { kind: "done" };
-				break;
-			case "drop":
-				action = {
-					kind: "drop",
-					dropReason: "cancelled",
-					seriesAction: overdueSeriesAction,
-				};
-				break;
-		}
-
-		const payload: BatchOverdueTriagePayloadItem[] = targetItems.map((item) => {
-			if (action.kind === "drop" && item.task.recurrenceRuleId === null) {
-				return {
-					taskId: item.task.id,
-					expectedVersion: item.task.version,
-					action: { kind: "drop", dropReason: "cancelled" },
-				};
-			}
-			return {
-				taskId: item.task.id,
-				expectedVersion: item.task.version,
-				action,
-			};
-		});
-
-		setOverdueError(null);
-		setOverdueSubmitting(true);
-		try {
-			await onBatchOverdueTriage(payload);
-			setSelectedOverdue(new Set());
-		} catch (err) {
-			setOverdueError(err instanceof Error ? err.message : "Batch overdue triage failed.");
-		} finally {
-			setOverdueSubmitting(false);
 		}
 	}
 
@@ -411,36 +288,6 @@ export function TodayView({
 						onChange={setItemFollowUp}
 					/>
 				) : null}
-				{overduePrompt.kind === "wait" ? (
-					<DateTimePicker
-						id={`overdue-item-wait-${taskId}`}
-						value={itemWaitFollowUp}
-						tz={DEFAULT_BEIJING_TZ}
-						referenceDate={today.localDate}
-						ariaLabel={t.today.followUpAt}
-						onChange={setItemWaitFollowUp}
-					/>
-				) : null}
-				{overduePrompt.kind === "drop" && overduePrompt.task.recurrenceRuleId !== null ? (
-					<>
-						<UiHint
-							id="today.overdueDropPrompt"
-							i18nKey="today.overdueDropConfirmPrompt"
-							as="span"
-							className="muted-text"
-						>
-							{t.today.overdueDropConfirmPrompt}
-						</UiHint>
-						<select
-							aria-label={t.today.seriesActionAria}
-							value={itemSeriesAction}
-							onChange={(e) => setItemSeriesAction(e.target.value as SeriesEndAction)}
-						>
-							<option value="advance_next">{t.seriesAction.advance_next}</option>
-							<option value="end_series">{t.seriesAction.end_series}</option>
-						</select>
-					</>
-				) : null}
 				<div className="btn-row">
 					<button
 						type="submit"
@@ -463,16 +310,6 @@ export function TodayView({
 				</div>
 			</form>
 		);
-	}
-
-	function triggerOverdueAbandon(task: Task): void {
-		if (task.recurrenceRuleId !== null) {
-			setOverdueError(null);
-			setItemSeriesAction("advance_next");
-			setOverduePrompt({ kind: "drop", task });
-			return;
-		}
-		void runSingleOverdueAction(task, { kind: "drop", dropReason: "cancelled" });
 	}
 
 	return (
@@ -604,6 +441,20 @@ export function TodayView({
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 										<button
 											type="button"
+											className="btn btn-ghost btn-sm"
+											data-testid={`today-toggle-${task.id}`}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.removeFromToday" : undefined}
+											disabled={busy}
+											onClick={() =>
+												void runTaskAction(task.id, () =>
+													onRemoveFromToday(task.id, task.version, task.lifecycle.status),
+												)
+											}
+										>
+											{t.todayToggle.removeFromToday}
+										</button>
+										<button
+											type="button"
 											className="btn btn-primary btn-sm"
 											data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
 											disabled={busy}
@@ -617,20 +468,6 @@ export function TodayView({
 											}
 										>
 											{t.today.done}
-										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`today-toggle-${task.id}`}
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.removeFromToday" : undefined}
-											disabled={busy}
-											onClick={() =>
-												void runTaskAction(task.id, () =>
-													onRemoveFromToday(task.id, task.version, task.lifecycle.status),
-												)
-											}
-										>
-											{t.todayToggle.removeFromToday}
 										</button>
 										<PriorityStarButton
 											task={task}
@@ -703,6 +540,20 @@ export function TodayView({
 										<button
 											type="button"
 											className="btn btn-primary btn-sm"
+											data-testid={`today-toggle-${task.id}`}
+											data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
+											disabled={busy}
+											onClick={() =>
+												void runTaskAction(task.id, () =>
+													onAddToToday(task.id, task.version, isWaiting),
+												)
+											}
+										>
+											{t.todayToggle.addToToday}
+										</button>
+										<button
+											type="button"
+											className="btn btn-ghost btn-sm"
 											data-testid={`due-done-${task.id}`}
 											data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
 											disabled={busy}
@@ -716,20 +567,6 @@ export function TodayView({
 											}
 										>
 											{t.today.done}
-										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`today-toggle-${task.id}`}
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
-											disabled={busy}
-											onClick={() =>
-												void runTaskAction(task.id, () =>
-													onAddToToday(task.id, task.version, isWaiting),
-												)
-											}
-										>
-											{t.todayToggle.addToToday}
 										</button>
 										<PriorityStarButton
 											task={task}
@@ -760,131 +597,7 @@ export function TodayView({
 					</div>
 				</div>
 
-				{overdueItems.length > 0 ? (
-					<form onSubmit={(e) => void handleBatchOverdueSubmit(e)} className="batch-box" data-testid="overdue-triage-form">
-						<div className="batch-header">
-							<div className="btn-row">
-								<button
-									type="button"
-									className="btn btn-ghost btn-sm"
-									onClick={() => setSelectedOverdue(new Set(overdueItems.map((o) => o.task.id)))}
-								>
-									{t.today.selectAll(overdueItems.length)}
-								</button>
-								{selectedOverdue.size > 0 ? (
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm"
-										data-i18n-key={import.meta.env.DEV ? "sharedActions.clear" : undefined}
-										onClick={() => setSelectedOverdue(new Set())}
-									>
-										{t.common.clear}
-									</button>
-								) : null}
-								<span className="mono">{t.today.selectedCount(selectedOverdue.size)}</span>
-							</div>
-							<button
-								type="submit"
-								className="btn btn-primary btn-sm"
-								data-i18n-key={import.meta.env.DEV ? "today.applyOverdue" : undefined}
-								disabled={overdueSubmitting || selectedOverdue.size === 0}
-							>
-								{overdueSubmitting ? t.today.applying : t.today.applyOverdue}
-							</button>
-						</div>
-
-						<div className="batch-fields">
-							<div>
-								<label htmlFor="overdue-action-kind" className="field-label">
-									{t.today.actionLabel}
-								</label>
-								<select
-									id="overdue-action-kind"
-									value={overdueKind}
-									onChange={(e) => setOverdueKind(e.target.value as BatchOverdueKind)}
-								>
-									<option value="reschedule">{t.today.overdueActions.reschedule}</option>
-									<option value="wait">{t.today.overdueActions.wait}</option>
-									<option value="someday">{t.today.overdueActions.someday}</option>
-									<option value="done">{t.today.overdueActions.done}</option>
-									<option value="drop">{t.today.overdueActions.drop}</option>
-								</select>
-							</div>
-
-							{overdueKind === "reschedule" ? (
-								<>
-									<div>
-										<label htmlFor="overdue-resched-mode" className="field-label">
-											{t.today.rescheduleModeLabel}
-										</label>
-										<select
-											id="overdue-resched-mode"
-											value={rescheduleMode}
-											onChange={(e) => setRescheduleMode(e.target.value as RescheduleMode)}
-										>
-											<option value="today">{t.today.rescheduleToToday}</option>
-											<option value="scheduled">{t.today.rescheduleToScheduled}</option>
-										</select>
-									</div>
-									{rescheduleMode === "scheduled" ? (
-										<div>
-											<label htmlFor="overdue-resched-scheduled" className="field-label">
-												{t.today.rescheduleScheduledDate}
-											</label>
-											<DatePicker
-												id="overdue-resched-scheduled"
-												value={overdueScheduledDate}
-												referenceDate={today.localDate}
-												ariaLabel={t.today.rescheduleScheduledDate}
-												onChange={setOverdueScheduledDate}
-											/>
-										</div>
-									) : null}
-								</>
-							) : null}
-
-							{overdueKind === "wait" ? (
-								<div>
-									<label htmlFor="overdue-wait-follow" className="field-label">
-										{t.today.followUpAt}
-									</label>
-									<DateTimePicker
-										id="overdue-wait-follow"
-										value={overdueWaitFollowUp}
-										tz={DEFAULT_BEIJING_TZ}
-										referenceDate={today.localDate}
-										ariaLabel={t.today.followUpAt}
-										onChange={setOverdueWaitFollowUp}
-									/>
-								</div>
-							) : null}
-
-							{overdueKind === "drop" && selectedOverdueHasRecurring ? (
-								<div>
-									<label htmlFor="overdue-series-action" className="field-label">
-										{t.today.seriesAction}
-									</label>
-									<select
-										id="overdue-series-action"
-										value={overdueSeriesAction}
-										onChange={(e) => setOverdueSeriesAction(e.target.value as SeriesEndAction)}
-									>
-										<option value="advance_next">{t.seriesAction.advance_next}</option>
-										<option value="end_series">{t.seriesAction.end_series}</option>
-									</select>
-								</div>
-							) : null}
-						</div>
-
-						{overdueError !== null ? (
-							<div className="alert-inline alert-danger" role="alert">
-								{overdueError}
-							</div>
-						) : null}
-					</form>
-				) : null}
-
-				{overdueItems.length === 0 && overdueError !== null ? (
+				{overdueError !== null ? (
 					<div className="alert-inline alert-danger" role="alert">
 						{overdueError}
 					</div>
@@ -915,148 +628,97 @@ export function TodayView({
 								}}
 							>
 								<div className="task-row">
-									<div className="task-main">
-										<input
-											type="checkbox"
-											aria-label={t.today.selectOverdueAria(task.title)}
-											checked={selectedOverdue.has(task.id)}
-											onClick={(e) => e.stopPropagation()}
-											onChange={() =>
-												setSelectedOverdue((prev) => {
-													const next = new Set(prev);
-													if (next.has(task.id)) next.delete(task.id);
-													else next.add(task.id);
-													return next;
-												})
-											}
-										/>
-										<div className="task-title-block">
-											<div className="task-title-line">
-												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-												<span className="task-title">{task.title}</span>
-												<UiBadge
-													category="overdueKind"
-													i18nKey={`today.overdueKinds.${overdueKind}`}
-													className={`badge ${overdueKindBadgeClass(overdueKind)}`}
-													testId={`overdue-kind-badge-${task.id}`}
-												>
-													{t.today.overdueKinds[overdueKind]}
-												</UiBadge>
-												<UiBadge category="overdueKind" className="badge badge-neutral">
-													{t.today.daysOverdue(item.daysOverdue)}
-												</UiBadge>
-												{renderTodayTaskMeta(task, item.effectiveAreaId)}
-											</div>
+									<div className="task-title-block">
+										<div className="task-title-line">
+											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+											<span className="task-title">{task.title}</span>
+											<UiBadge
+												category="overdueKind"
+												i18nKey={`today.overdueKinds.${overdueKind}`}
+												className={`badge ${overdueKindBadgeClass(overdueKind)}`}
+												testId={`overdue-kind-badge-${task.id}`}
+											>
+												{t.today.overdueKinds[overdueKind]}
+											</UiBadge>
+											<UiBadge category="overdueKind" className="badge badge-neutral">
+												{t.today.daysOverdue(item.daysOverdue)}
+											</UiBadge>
+											{renderTodayTaskMeta(task, item.effectiveAreaId)}
 										</div>
 									</div>
 
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 										{overdueKind === "waitingFollowUp" ? (
-											<>
-												<button
-													type="button"
-													className="btn btn-primary btn-sm"
-													data-testid={`overdue-today-${task.id}`}
-													data-i18n-key={import.meta.env.DEV ? "today.overdueAddToToday" : undefined}
-													title={t.today.overdueAddToTodayWaitingHint}
-													disabled={busy}
-													onClick={() =>
-														void runSingleOverdueAction(task, {
-															kind: "reschedule",
-															committedForDate: today.localDate,
-															activateIfWaiting: true,
-														})
-													}
-												>
-													{t.today.overdueAddToToday}
-												</button>
-												<button
-													type="button"
-													className="btn btn-ghost btn-sm"
-													data-testid={`overdue-reschedule-fu-${task.id}`}
-													data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleFollowUp" : undefined}
-													disabled={busy}
-													onClick={() => {
-														setOverdueError(null);
-														setItemFollowUp(
-															resolveLocalDateTimeInTz(tomorrow, "09:00:00", DEFAULT_BEIJING_TZ),
-														);
-														setOverduePrompt({ kind: "reschedule_followup", task });
-													}}
-												>
-													{t.today.overdueRescheduleFollowUp}
-												</button>
-											</>
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm"
+												data-testid={`overdue-reschedule-fu-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleFollowUp" : undefined}
+												disabled={busy}
+												onClick={() => {
+													setOverdueError(null);
+													setItemFollowUp(
+														resolveLocalDateTimeInTz(tomorrow, "09:00:00", DEFAULT_BEIJING_TZ),
+													);
+													setOverduePrompt({ kind: "reschedule_followup", task });
+												}}
+											>
+												{t.today.overdueRescheduleFollowUp}
+											</button>
 										) : overdueKind === "hardDeadline" ? (
-											<>
-												<button
-													type="button"
-													className="btn btn-primary btn-sm"
-													data-testid={`overdue-today-${task.id}`}
-													data-i18n-key={import.meta.env.DEV ? "today.overdueAddToToday" : undefined}
-													disabled={busy}
-													onClick={() =>
-														void runSingleOverdueAction(task, {
-															kind: "reschedule",
-															committedForDate: today.localDate,
-														})
-													}
-												>
-													{t.today.overdueAddToToday}
-												</button>
-												<button
-													type="button"
-													className="btn btn-ghost btn-sm"
-													data-testid={`overdue-reschedule-dl-${task.id}`}
-													data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleDeadline" : undefined}
-													disabled={busy}
-													onClick={() => {
-														setOverdueError(null);
-														setItemDeadline({
-															kind: "date",
-															date: tomorrow,
-															utc: "",
-															tz: DEFAULT_BEIJING_TZ,
-														});
-														setOverduePrompt({ kind: "reschedule_deadline", task });
-													}}
-												>
-													{t.today.overdueRescheduleDeadline}
-												</button>
-											</>
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm"
+												data-testid={`overdue-reschedule-dl-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleDeadline" : undefined}
+												disabled={busy}
+												onClick={() => {
+													setOverdueError(null);
+													setItemDeadline({
+														kind: "date",
+														date: tomorrow,
+														utc: "",
+														tz: DEFAULT_BEIJING_TZ,
+													});
+													setOverduePrompt({ kind: "reschedule_deadline", task });
+												}}
+											>
+												{t.today.overdueRescheduleDeadline}
+											</button>
 										) : (
-											<>
-												<button
-													type="button"
-													className="btn btn-primary btn-sm"
-													data-testid={`overdue-today-${task.id}`}
-													data-i18n-key={import.meta.env.DEV ? "today.overdueAddToToday" : undefined}
-													disabled={busy}
-													onClick={() =>
-														void runSingleOverdueAction(task, {
-															kind: "reschedule",
-															committedForDate: today.localDate,
-														})
-													}
-												>
-													{t.today.overdueAddToToday}
-												</button>
-												<button
-													type="button"
-													className="btn btn-ghost btn-sm"
-													data-testid={`overdue-reschedule-${task.id}`}
-													data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleScheduled" : undefined}
-													disabled={busy}
-													onClick={() => {
-														setOverdueError(null);
-														setItemSchedDate(tomorrow);
-														setOverduePrompt({ kind: "reschedule_scheduled", task });
-													}}
-												>
-													{t.today.overdueRescheduleScheduled}
-												</button>
-											</>
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm"
+												data-testid={`overdue-reschedule-${task.id}`}
+												data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleScheduled" : undefined}
+												disabled={busy}
+												onClick={() => {
+													setOverdueError(null);
+													setItemSchedDate(tomorrow);
+													setOverduePrompt({ kind: "reschedule_scheduled", task });
+												}}
+											>
+												{t.today.overdueRescheduleScheduled}
+											</button>
 										)}
+
+										<button
+											type="button"
+											className="btn btn-primary btn-sm"
+											data-testid={`overdue-today-${task.id}`}
+											data-i18n-key={import.meta.env.DEV ? "today.overdueAddToToday" : undefined}
+											title={overdueKind === "waitingFollowUp" ? t.today.overdueAddToTodayWaitingHint : undefined}
+											disabled={busy}
+											onClick={() =>
+												void runSingleOverdueAction(task, {
+													kind: "reschedule",
+													committedForDate: today.localDate,
+													...(overdueKind === "waitingFollowUp" ? { activateIfWaiting: true } : {}),
+												})
+											}
+										>
+											{t.today.overdueAddToToday}
+										</button>
 
 										<button
 											type="button"
@@ -1067,34 +729,6 @@ export function TodayView({
 											onClick={() => void runSingleOverdueAction(task, { kind: "done" })}
 										>
 											{t.today.done}
-										</button>
-
-										{overdueKind !== "waitingFollowUp" ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`overdue-wait-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.wait" : undefined}
-												disabled={busy}
-												onClick={() => {
-													setOverdueError(null);
-													setItemWaitFollowUp("");
-													setOverduePrompt({ kind: "wait", task });
-												}}
-											>
-												{t.today.wait}
-											</button>
-										) : null}
-
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm text-danger"
-											data-testid={`overdue-drop-${task.id}`}
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.abandon" : undefined}
-											disabled={busy}
-											onClick={() => triggerOverdueAbandon(task)}
-										>
-											{t.today.drop}
 										</button>
 
 										<PriorityStarButton

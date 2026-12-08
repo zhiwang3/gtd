@@ -889,19 +889,22 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			action: { kind: "reschedule", committedForDate: null, scheduled: "2026-04-11" },
 		});
 
-		// Batch overdue action select has no 'defer' option and batch Wait auto-sends waitingOn: "外部"
-		const overdueActionSelect = screen.getByLabelText(zh.today.actionLabel) as HTMLSelectElement;
-		expect([...overdueActionSelect.options].map((o) => o.value)).not.toContain("defer");
-		fireEvent.change(overdueActionSelect, { target: { value: "wait" } });
-		expect(screen.queryByLabelText(zh.today.waitingOnRequired)).toBeNull();
-		fireEvent.click(screen.getByLabelText(zh.today.selectOverdueAria("Overdue scheduled item")));
-		fireEvent.submit(screen.getByTestId("overdue-triage-form"));
-		await waitFor(() => expect(batchOverdueCalls).toHaveLength(5));
-		expect(batchOverdueCalls[4]?.[0]?.action).toEqual({
-			kind: "wait",
-			waitingOn: DEFAULT_WAITING_ON,
-			followUpAt: null,
-		});
+		// Overdue batch form and row checkboxes/Wait/Drop buttons are removed; overdue rows show [Reschedule, Add to Today (primary), Done, ★]
+		expect(screen.queryByTestId("overdue-triage-form")).toBeNull();
+		expect(within(schedOverdueRow).queryByRole("checkbox")).toBeNull();
+		expect(within(schedOverdueRow).queryByTestId("overdue-wait-overdue-sched")).toBeNull();
+		expect(within(schedOverdueRow).queryByTestId("overdue-drop-overdue-sched")).toBeNull();
+		const overdueRowBtns = within(schedOverdueRow).getAllByRole("button");
+		expect(overdueRowBtns.map((b) => b.textContent)).toEqual(["改期", "加入今日", "完成", "☆"]);
+		expect(overdueRowBtns[1]).toHaveClass("btn-primary");
+		expect(overdueRowBtns[0]).toHaveClass("btn-ghost");
+		expect(overdueRowBtns[2]).toHaveClass("btn-ghost");
+
+		// Committed row order: [Remove from Today (ghost), Complete (primary), ★]; Due row order: [Add to Today (primary), Complete (ghost), ★]
+		const dueDlBtns = within(within(dueSection).getByTestId("scheduled-candidate-due-dl-1")).getAllByRole("button");
+		expect(dueDlBtns.map((b) => b.textContent)).toEqual(["加入今日", "完成", "☆"]);
+		expect(dueDlBtns[0]).toHaveClass("btn-primary");
+		expect(dueDlBtns[1]).toHaveClass("btn-ghost");
 
 		// Star toggle on Today item
 		const star1 = screen.getByTestId("priority-star-today-1");
@@ -915,11 +918,14 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			payload: { priority: "P1", expectedVersion: 3 },
 		});
 
-		// Committed row strictly exposes [Complete, Remove from Today, ★] (Wait/Drop live inside TaskEditor)
+		// Committed row strictly exposes [Remove from Today, Complete, ★] (Wait/Drop live inside TaskEditor)
 		const todayCard = screen.getByTestId("today-item-today-1");
 		expect(within(todayCard).queryByRole("button", { name: zh.today.wait })).toBeNull();
 		expect(within(todayCard).queryByRole("button", { name: zh.today.drop })).toBeNull();
-		expect(within(todayCard).getAllByRole("button")).toHaveLength(3);
+		const committedBtns = within(todayCard).getAllByRole("button");
+		expect(committedBtns.map((b) => b.textContent)).toEqual(["移出今日", "完成", "☆"]);
+		expect(committedBtns[0]).toHaveClass("btn-ghost");
+		expect(committedBtns[1]).toHaveClass("btn-primary");
 
 		// Today toggles
 		fireEvent.click(screen.getByTestId("today-toggle-today-1"));
@@ -2208,12 +2214,19 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		);
 		expect(within(waitingSection).queryByTestId("aging-waiting-badge-wp-fresh")).toBeNull();
 
-		fireEvent.click(within(waitingSection).getByTestId("review-reset-aging-wp-aging"));
-		await waitFor(() => expect(updateCalls).toHaveLength(2));
-		expect(updateCalls[1]).toEqual({
-			id: "wp-aging",
-			payload: { resetWaitingSince: true, expectedVersion: 5 },
-		});
+		// Verify restrained button order + primary-blue rule across Active Pool ([Set Inactive, Add to Today (primary), Complete, ★])
+		const activeBtns = within(within(activeSection).getByTestId("active-pool-task-ap-fresh")).getAllByRole("button");
+		expect(activeBtns.map((b) => b.textContent)).toEqual(["转为非活跃", "加入今日", "完成", "☆"]);
+		expect(activeBtns[1]).toHaveClass("btn-primary");
+		expect(activeBtns[0]).toHaveClass("btn-ghost");
+		expect(activeBtns[2]).toHaveClass("btn-ghost");
+
+		// Reset Waiting Aging button is removed; Waiting Pool shows [Add to Today (primary), Complete, ★]
+		expect(within(waitingSection).queryByTestId("review-reset-aging-wp-aging")).toBeNull();
+		const waitingBtns = within(within(waitingSection).getByTestId("waiting-pool-task-wp-aging")).getAllByRole("button");
+		expect(waitingBtns.map((b) => b.textContent)).toEqual(["加入今日", "完成", "☆"]);
+		expect(waitingBtns[0]).toHaveClass("btn-primary");
+		expect(waitingBtns[1]).toHaveClass("btn-ghost");
 
 		// Add to Today on Waiting task transitions Waiting -> Active first, then commits new version
 		fireEvent.click(within(waitingSection).getByTestId("review-waiting-today-wp-aging"));
@@ -2272,7 +2285,7 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		expect(within(waitingSection).getByTestId("review-waiting-tasks-list")).toHaveTextContent("Tasks (2)");
 		expect(within(activeSection).getByTestId("aging-badge-ap-aging")).toHaveTextContent("Aging 9d");
 		expect(within(waitingSection).getByTestId("aging-waiting-badge-wp-aging")).toHaveTextContent("Aging 12d");
-		expect(within(waitingSection).getByTestId("review-reset-aging-wp-aging")).toHaveTextContent("Reset Aging");
+		expect(within(waitingSection).queryByTestId("review-reset-aging-wp-aging")).toBeNull();
 		expect(inactiveToggle).toHaveTextContent("Inactive Pool (2)");
 		expect(screen.queryByRole("button", { name: en.review.openProjects })).toBeNull();
 		expect(screen.queryByTestId("review-inbox-badge")).toBeNull();

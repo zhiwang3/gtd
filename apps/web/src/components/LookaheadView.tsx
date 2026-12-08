@@ -90,7 +90,7 @@ export function LookaheadView({
 			<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 				<button
 					type="button"
-					className="btn btn-ghost btn-sm"
+					className="btn btn-primary btn-sm"
 					data-testid={`lookahead-add-today-${task.id}`}
 					data-i18n-key={import.meta.env.DEV ? "sharedActions.addToToday" : undefined}
 					onClick={() => void onAddToToday(task.id, task.version, isWaiting)}
@@ -99,7 +99,7 @@ export function LookaheadView({
 				</button>
 				<button
 					type="button"
-					className="btn btn-primary btn-sm"
+					className="btn btn-ghost btn-sm"
 					data-testid={`lookahead-done-${task.id}`}
 					data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
 					onClick={() =>
