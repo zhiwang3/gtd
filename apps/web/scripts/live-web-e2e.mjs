@@ -629,6 +629,7 @@ try {
 	await page.click('[data-testid="new-task-mode-recurrence"]');
 	await page.waitForSelector('[data-testid="create-recurrence-form"]');
 	assert.equal(await page.locator("#rec-mode").count(), 0);
+	assert.equal(await page.locator('[data-testid="rec-create-priority-star"]').count(), 0);
 	assert.equal(await page.locator('[data-testid="rec-create-alert"]').getAttribute("role"), "switch");
 	assert.equal(await page.locator('[data-testid="rec-create-alert"]').getAttribute("aria-checked"), "false");
 	assert.equal(await page.locator('#rec-anchor-field option[value="deferUntil"]').count(), 0);
@@ -697,6 +698,31 @@ try {
 	assert.equal(await page.locator('[data-testid^="edit-project-"], [data-testid^="edit-task-"]').count(), 0);
 	const browseTextInitial = await page.locator("main").textContent();
 	assert.ok(browseTextInitial && !/就绪|Ready/.test(browseTextInitial), `Browse must hide Ready, got: ${browseTextInitial}`);
+
+	// Verify all 5 Browse subtabs share exact uniform panel width & x-offset (no scrollbar jump)
+	const subtabPanelSelectors = [
+		["projects", '[data-testid="browse-projects-panel"]'],
+		["tasks", '[data-testid="browse-tasks-panel"]'],
+		["recurrences", '[data-testid="browse-recurrences-panel"]'],
+		["closed", '[data-testid="browse-closed-panel"]'],
+		["trash", '[data-testid="browse-trash-panel"]'],
+	];
+	const measuredPanels = [];
+	for (const [subId, panelSel] of subtabPanelSelectors) {
+		await page.click(`[data-testid="browse-subtab-${subId}"]`);
+		await page.waitForSelector(panelSel);
+		const rect = await page.locator(panelSel).boundingBox();
+		assert.ok(rect && rect.width > 0, `Expected non-zero rect for ${panelSel}`);
+		measuredPanels.push({ subId, width: rect.width, x: rect.x });
+	}
+	for (const entry of measuredPanels) {
+		assert.ok(
+			Math.abs(entry.width - measuredPanels[0].width) <= 0.5 &&
+				Math.abs(entry.x - measuredPanels[0].x) <= 0.5,
+			`Browse panel width/offset mismatch across subtabs: ${JSON.stringify(measuredPanels)}`,
+		);
+	}
+	await page.click('[data-testid="browse-subtab-projects"]');
 
 	// Recurrences sub-tab: open RecurrenceEditor, toggle active->inactive->active (auto-close), delete Disposable Rule
 	await page.click('[data-testid="browse-subtab-recurrences"]');

@@ -553,6 +553,7 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		fireEvent.click(screen.getByTestId("new-task-mode-recurrence"));
 		const recForm = await screen.findByTestId("create-recurrence-form");
 		expect(within(recForm).queryByLabelText(zh.projects.mode)).toBeNull();
+		expect(within(recForm).queryByTestId("rec-create-priority-star")).toBeNull();
 		const recAlertBtn = within(recForm).getByTestId("rec-create-alert");
 		expect(recAlertBtn).toHaveAttribute("aria-checked", "false");
 		const anchorFieldSelect = within(recForm).getByLabelText(zh.projects.anchorField) as HTMLSelectElement;
