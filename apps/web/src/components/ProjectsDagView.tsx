@@ -12,7 +12,7 @@ import {
 	type Task,
 	type TaskId,
 } from "@gtd/domain";
-import { ApiError, type RestoreTaskPayload } from "../api.js";
+import { ApiError, type RestoreTaskPayload, type TransitionTaskPayload } from "../api.js";
 import { DEFAULT_BEIJING_TZ, getAreaLabel } from "../areas.js";
 import {
 	formatDateTime,
@@ -28,8 +28,11 @@ import {
 	type BrowseSortBy,
 } from "../sort.js";
 import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
+import { CompleteCircleButton } from "./CompleteCircleButton.js";
+import { ItemSubtitle } from "./ItemSubtitle.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton, RecurrenceStarButton } from "./PriorityStarButton.js";
+import { RowOverflowMenu } from "./RowOverflowMenu.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
 
@@ -49,6 +52,11 @@ export interface ProjectsDagViewProps {
 	readonly recurrenceRules: readonly RecurrenceRule[];
 	readonly clock: ClockContext;
 	readonly onCreateProjectTask: (projectId: ProjectId, title: string) => Promise<void>;
+	readonly onCompleteTask?: ((task: Task) => Promise<void>) | undefined;
+	readonly onAddToToday?: ((task: Task) => Promise<void>) | undefined;
+	readonly onMoveToInactive?: ((task: Task) => Promise<void>) | undefined;
+	readonly onTransitionTask?: ((taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>) | undefined;
+	readonly onSoftDeleteTask?: ((task: Task) => Promise<void>) | undefined;
 	readonly onRestoreTask?: ((taskId: TaskId, payload: RestoreTaskPayload) => Promise<void>) | undefined;
 	readonly onRestoreProject?: ((projectId: ProjectId, expectedVersion?: number) => Promise<void>) | undefined;
 	readonly onRestoreRecurrence?: ((ruleId: RecurrenceRuleId, expectedVersion?: number) => Promise<void>) | undefined;
@@ -66,6 +74,11 @@ export function ProjectsDagView({
 	recurrenceRules,
 	clock,
 	onCreateProjectTask,
+	onCompleteTask,
+	onAddToToday,
+	onMoveToInactive,
+	onTransitionTask,
+	onSoftDeleteTask,
 	onRestoreTask,
 	onRestoreProject,
 	onRestoreRecurrence,
@@ -366,6 +379,84 @@ export function ProjectsDagView({
 
 	const totalDeletedCount = deletedTasks.length + deletedProjects.length + deletedRules.length;
 
+	function buildTaskDateText(task: Task): string | null {
+		const parts: string[] = [];
+		if (task.scheduled !== null) {
+			parts.push(`${t.projects.scheduledLabel}: ${formatLocalDate(task.scheduled, lang)}`);
+		}
+		if (task.hardDeadline !== null) {
+			parts.push(`${t.projects.deadlineLabel}: ${formatDeadline(task.hardDeadline, clock, lang)}`);
+		}
+		return parts.length > 0 ? parts.join(" · ") : null;
+	}
+
+	function renderBrowseTaskRowActions(task: Task) {
+		const isOpen = isOpenLifecycleStatus(task.lifecycle.status);
+		return (
+			<div className="btn-row" onClick={(e) => e.stopPropagation()}>
+				<PriorityStarButton task={task} onTogglePriority={onTogglePriority} />
+				{isOpen ? (
+					<RowOverflowMenu
+						testId={`browse-more-${task.id}`}
+						items={[
+							...(onAddToToday !== undefined
+								? [
+										{
+											key: "today",
+											label: t.todayToggle.addToToday,
+											i18nKey: "sharedActions.addToToday",
+											testId: `browse-add-today-${task.id}`,
+											onClick: () => onAddToToday(task),
+										},
+									]
+								: []),
+							...(onMoveToInactive !== undefined && task.lifecycle.status !== "Someday"
+								? [
+										{
+											key: "inactive",
+											label: t.review.moveToInactive,
+											i18nKey: "sharedActions.setInactive",
+											testId: `browse-inactive-${task.id}`,
+											onClick: () => onMoveToInactive(task),
+										},
+									]
+								: []),
+							...(onTransitionTask !== undefined
+								? [
+										{
+											key: "abandon",
+											label: t.today.drop,
+											i18nKey: "sharedActions.abandon",
+											danger: true,
+											testId: `browse-abandon-${task.id}`,
+											onClick: () =>
+												onTransitionTask(task.id, {
+													targetStatus: "Dropped",
+													dropReason: "cancelled",
+													expectedVersion: task.version,
+												}),
+										},
+									]
+								: []),
+							...(onSoftDeleteTask !== undefined
+								? [
+										{
+											key: "delete",
+											label: t.common.delete,
+											i18nKey: "sharedActions.delete",
+											danger: true,
+											testId: `browse-delete-${task.id}`,
+											onClick: () => onSoftDeleteTask(task),
+										},
+									]
+								: []),
+						]}
+					/>
+				) : null}
+			</div>
+		);
+	}
+
 	async function handleCreateProjectTask(e: FormEvent): Promise<void> {
 		e.preventDefault();
 		if (selectedProject === null) return;
@@ -581,17 +672,14 @@ export function ProjectsDagView({
 												</UiBadge>
 											) : null}
 										</div>
-										<div className="task-meta-line">
-											<span className="mono">
-												{t.common.versionPrefix}
-												{proj.version}
-											</span>
-											{proj.hardDeadline !== null ? (
-												<span>
-													{t.projects.deadlineLabel}: {formatDeadline(proj.hardDeadline, clock, lang)}
-												</span>
-											) : null}
-										</div>
+										<ItemSubtitle
+											dateText={
+												proj.hardDeadline !== null
+													? `${t.projects.deadlineLabel}: ${formatDeadline(proj.hardDeadline, clock, lang)}`
+													: null
+											}
+											notes={proj.notes}
+										/>
 									</div>
 								);
 							}}
@@ -726,52 +814,43 @@ export function ProjectsDagView({
 													}}
 												>
 													<div className="task-row">
-														<div className="task-title-block">
-															<div className="task-title-line">
-																<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-																<span className="task-title">{task.title}</span>
-																<UiBadge
-																	category="status"
-																	i18nKey={`taskStatus.${task.lifecycle.status}`}
-																	className="badge badge-neutral"
-																>
-																	{t.taskStatus[task.lifecycle.status]}
-																</UiBadge>
-																{availability !== null && availability !== "Ready" ? (
+														<div className="task-main">
+															<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+															{isOpenLifecycleStatus(task.lifecycle.status) && onCompleteTask !== undefined ? (
+																<CompleteCircleButton
+																	testId={`proj-child-done-${task.id}`}
+																	onComplete={() => onCompleteTask(task)}
+																/>
+															) : null}
+															<div className="task-title-block">
+																<div className="task-title-line">
+																	<span className="task-title">{task.title}</span>
 																	<UiBadge
 																		category="status"
-																		i18nKey={`availability.${availability}`}
-																		className={`badge badge-avail-${availability.toLowerCase()}`}
+																		i18nKey={`taskStatus.${task.lifecycle.status}`}
+																		className="badge badge-neutral"
 																	>
-																		{t.availability[availability]}
+																		{t.taskStatus[task.lifecycle.status]}
 																	</UiBadge>
-																) : null}
-																{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
-																	<UiBadge category="recurring" className="badge badge-info mono">
-																		{t.projects.occBadge(task.occurrenceIndex)}
-																	</UiBadge>
-																) : null}
-															</div>
-															<div className="task-meta-line">
-																{task.scheduled !== null ? (
-																	<span>
-																		{t.projects.scheduledLabel}: {formatLocalDate(task.scheduled, lang)}
-																	</span>
-																) : null}
-																{task.hardDeadline !== null ? (
-																	<span>
-																		{t.projects.deadlineLabel}:{" "}
-																		{formatDeadline(task.hardDeadline, clock, lang)}
-																	</span>
-																) : null}
+																	{availability !== null && availability !== "Ready" ? (
+																		<UiBadge
+																			category="status"
+																			i18nKey={`availability.${availability}`}
+																			className={`badge badge-avail-${availability.toLowerCase()}`}
+																		>
+																			{t.availability[availability]}
+																		</UiBadge>
+																	) : null}
+																	{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
+																		<UiBadge category="recurring" className="badge badge-info mono">
+																			{t.projects.occBadge(task.occurrenceIndex)}
+																		</UiBadge>
+																	) : null}
+																</div>
+																<ItemSubtitle dateText={buildTaskDateText(task)} notes={task.notes} />
 															</div>
 														</div>
-														<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-															<PriorityStarButton
-																task={task}
-																onTogglePriority={onTogglePriority}
-															/>
-														</div>
+														{renderBrowseTaskRowActions(task)}
 													</div>
 												</div>
 											);
@@ -809,54 +888,48 @@ export function ProjectsDagView({
 									}}
 								>
 									<div className="task-row">
-										<div className="task-title-block">
-											<div className="task-title-line">
-												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-												<span className="task-title">{task.title}</span>
-												<UiBadge
-													category="status"
-													i18nKey={`taskStatus.${task.lifecycle.status}`}
-													className="badge badge-neutral"
-												>
-													{t.taskStatus[task.lifecycle.status]}
-												</UiBadge>
-												{availability !== null && availability !== "Ready" ? (
+										<div className="task-main">
+											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+											{onCompleteTask !== undefined ? (
+												<CompleteCircleButton
+													testId={`browse-done-${task.id}`}
+													onComplete={() => onCompleteTask(task)}
+												/>
+											) : null}
+											<div className="task-title-block">
+												<div className="task-title-line">
+													<span className="task-title">{task.title}</span>
 													<UiBadge
 														category="status"
-														i18nKey={`availability.${availability}`}
-														className={`badge badge-avail-${availability.toLowerCase()}`}
+														i18nKey={`taskStatus.${task.lifecycle.status}`}
+														className="badge badge-neutral"
 													>
-														{t.availability[availability]}
+														{t.taskStatus[task.lifecycle.status]}
 													</UiBadge>
-												) : null}
-												{task.areaId !== null ? (
-													<UiBadge category="area" className="badge badge-neutral">
-														{getAreaLabel(task.areaId, lang, area?.name)}
-													</UiBadge>
-												) : null}
-												{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
-													<UiBadge category="recurring" className="badge badge-info mono">
-														{t.projects.occBadge(task.occurrenceIndex)}
-													</UiBadge>
-												) : null}
-											</div>
-											<div className="task-meta-line">
-												{task.scheduled !== null ? (
-													<span>
-														{t.projects.scheduledLabel}: {formatLocalDate(task.scheduled, lang)}
-													</span>
-												) : null}
-												{task.hardDeadline !== null ? (
-													<span>
-														{t.projects.deadlineLabel}:{" "}
-														{formatDeadline(task.hardDeadline, clock, lang)}
-													</span>
-												) : null}
+													{availability !== null && availability !== "Ready" ? (
+														<UiBadge
+															category="status"
+															i18nKey={`availability.${availability}`}
+															className={`badge badge-avail-${availability.toLowerCase()}`}
+														>
+															{t.availability[availability]}
+														</UiBadge>
+													) : null}
+													{task.areaId !== null ? (
+														<UiBadge category="area" className="badge badge-neutral">
+															{getAreaLabel(task.areaId, lang, area?.name)}
+														</UiBadge>
+													) : null}
+													{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
+														<UiBadge category="recurring" className="badge badge-info mono">
+															{t.projects.occBadge(task.occurrenceIndex)}
+														</UiBadge>
+													) : null}
+												</div>
+												<ItemSubtitle dateText={buildTaskDateText(task)} notes={task.notes} />
 											</div>
 										</div>
-										<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-											<PriorityStarButton task={task} onTogglePriority={onTogglePriority} />
-										</div>
+										{renderBrowseTaskRowActions(task)}
 									</div>
 								</div>
 							);
@@ -918,23 +991,10 @@ export function ProjectsDagView({
 													</UiBadge>
 												) : null}
 											</div>
-											<div className="task-meta-line">
-												<span>
-													{t.projects.everyInterval(rule.every, t.recurrenceUnit[rule.unit])}
-												</span>
-												<span>
-													{t.recurrenceAnchorField[rule.anchorField]}:{" "}
-													{formatLocalDate(rule.anchorDate, lang)}
-												</span>
-												<UiHint
-													id="projects.clickToEditRule"
-													i18nKey="projects.clickToEditRule"
-													as="span"
-													className="muted-text"
-												>
-													{t.projects.clickToEditRule}
-												</UiHint>
-											</div>
+											<ItemSubtitle
+												dateText={`${t.projects.everyInterval(rule.every, t.recurrenceUnit[rule.unit])} · ${t.recurrenceAnchorField[rule.anchorField]}: ${formatLocalDate(rule.anchorDate, lang)}`}
+												notes={rule.notes}
+											/>
 										</div>
 										{onToggleRecurrencePriority !== undefined ? (
 											<div className="btn-row" onClick={(e) => e.stopPropagation()}>

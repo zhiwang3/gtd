@@ -51,6 +51,8 @@ import { DatePicker } from "../src/components/DatePicker.js";
 import { DateTimePicker } from "../src/components/DateTimePicker.js";
 import { DeadlineEditor } from "../src/components/DeadlineEditor.js";
 import { DevUiCalibrator } from "../src/components/DevUiCalibrator.js";
+import { ItemSubtitle } from "../src/components/ItemSubtitle.js";
+import { RowOverflowMenu } from "../src/components/RowOverflowMenu.js";
 import { UiBadge } from "../src/components/UiBadge.js";
 import { UiHint } from "../src/components/UiHint.js";
 import { resolveGlobalShortcut } from "../src/keyboard.js";
@@ -447,7 +449,10 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		expect(screen.queryByRole("button", { name: zh.inbox.triageBtn })).toBeNull();
 		expect(screen.queryByTestId("edit-task-inb-a")).toBeNull();
 		expect(screen.queryByTestId("inbox-recycle-bin")).toBeNull();
-		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("新建");
+		expect(screen.getByTestId("app-sidebar")).toBeInTheDocument();
+		expect(screen.getByTestId("sidebar-create-btn")).toHaveTextContent("新建");
+		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("收集箱");
+		expect(screen.getByTestId("tab-settings")).toHaveTextContent("⚙");
 		expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
 		expect(document.querySelector(".kbd-hint")).toBeNull();
 		expect(document.querySelector(".brand-cluster .muted-mono")).toBeNull();
@@ -541,9 +546,11 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		expect(captureCalls[0]).toEqual({ title: "Buy groceries", areaId: "area-life", alertLevel: "Silent" });
 		expect(within(taskFormEl).getByTestId("inline-qc-success")).toHaveTextContent("已新建并放入：回顾 · 活跃池");
 
-		// 2) Switch to New Project mode (collapsed by default; expand reveals StatusRadioGroup + Deadline; hides popup dot & warningLeadDays until deadline set)
-		fireEvent.click(screen.getByTestId("new-task-mode-project"));
-		const projForm = await screen.findByTestId("create-project-form");
+		// 2) Open global Create modal via sidebar "+ 新建" -> switch to New Project mode (collapsed by default; expand reveals StatusRadioGroup + Deadline; hides popup dot & warningLeadDays until deadline set)
+		fireEvent.click(screen.getByTestId("sidebar-create-btn"));
+		const createModal = await screen.findByTestId("create-modal");
+		fireEvent.click(within(createModal).getByTestId("new-task-mode-project"));
+		const projForm = await within(createModal).findByTestId("create-project-form");
 		expect(within(projForm).queryByTestId("proj-create-details")).toBeNull();
 		const projExpandBtn = within(projForm).getByTestId("proj-create-expand-toggle");
 		expect(projExpandBtn.textContent).toBe("▾");
@@ -817,15 +824,14 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		expect(within(committedSection).getByTestId("today-item-today-1")).toBeInTheDocument();
 		expect(committedSection).not.toHaveTextContent(/就绪|Ready/);
 		const committedWaitingRow = within(committedSection).getByTestId("today-item-today-wait");
-		// Committed items strictly render [Complete, Remove from Today, ★] (no Wait/Drop/Set Active on row)
+		// Committed items directly render [Complete circle (✓), ★, Overflow (⋯)]; Remove from Today / Inactive / Abandon / Delete live in overflow menu
 		expect(within(committedWaitingRow).queryByRole("button", { name: zh.today.wait })).toBeNull();
 		expect(within(committedWaitingRow).queryByRole("button", { name: zh.today.drop })).toBeNull();
 		expect(within(committedWaitingRow).queryByTestId("today-activate-today-wait")).toBeNull();
-		expect(within(committedWaitingRow).getByRole("button", { name: zh.today.done })).toBeInTheDocument();
-		expect(within(committedWaitingRow).getByTestId("today-toggle-today-wait")).toHaveTextContent(
-			zh.todayToggle.removeFromToday,
-		);
+		expect(within(committedWaitingRow).queryByTestId("today-toggle-today-wait")).toBeNull();
+		expect(within(committedWaitingRow).getByRole("button", { name: zh.today.done })).toHaveTextContent("✓");
 		expect(within(committedWaitingRow).getByTestId("priority-star-today-wait")).toBeInTheDocument();
+		expect(within(committedWaitingRow).getByTestId("today-more-today-wait")).toBeInTheDocument();
 
 		// Clicking Done on committed task transitions directly to Done
 		fireEvent.click(
@@ -837,19 +843,19 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			payload: { targetStatus: "Done", expectedVersion: 3 },
 		});
 
-		// Due Today section ("到期 (3)") renders dueKind badges ("到期" / "等待到期") and [Complete, Add to Today, ★]
+		// Due Today section ("到期 (3)") renders dueKind badges ("到期" / "等待到期") and [Complete circle, Add to Today, ★, ⋯]
 		const dueSection = screen.getByTestId("today-scheduled-section");
 		expect(dueSection).toHaveTextContent("到期 (3)");
 		expect(within(dueSection).getByTestId("due-kind-badge-sched-1")).toHaveTextContent("到期");
 		expect(within(dueSection).getByTestId("due-kind-badge-due-dl-1")).toHaveTextContent("到期");
 		expect(within(dueSection).getByTestId("due-kind-badge-due-fu-1")).toHaveTextContent("等待到期");
 		expect(within(dueSection).queryByTestId("due-activate-due-fu-1")).toBeNull();
-		expect(within(dueSection).getByTestId("due-done-due-fu-1")).toHaveTextContent(zh.today.done);
+		expect(within(dueSection).getByTestId("due-done-due-fu-1")).toHaveAttribute("aria-label", zh.today.done);
 		expect(within(dueSection).getByTestId("today-toggle-due-fu-1")).toHaveTextContent(
 			zh.todayToggle.addToToday,
 		);
 
-		// Overdue section ("逾期 (3)"): check 3 distinct category badges + tailored actions
+		// Overdue section ("逾期 (3)"): check 3 distinct category badges + tailored actions (Reschedule folded in ⋯ overflow)
 		const overdueSection = screen.getByTestId("today-overdue-section");
 		expect(overdueSection).toHaveTextContent("逾期 (3)");
 		expect(within(overdueSection).getByTestId("overdue-kind-badge-overdue-sched")).toHaveTextContent("开始日期逾期");
@@ -870,7 +876,8 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			},
 		]);
 
-		// waitingFollowUp Reschedule Follow-Up opens inline DateTimePicker + Confirm
+		// waitingFollowUp Reschedule Follow-Up (via ⋯ menu) opens inline DateTimePicker + Confirm
+		fireEvent.click(within(fuRow).getByTestId("overdue-more-overdue-fu"));
 		fireEvent.click(within(fuRow).getByTestId("overdue-reschedule-fu-overdue-fu"));
 		fireEvent.click(within(overdueSection).getByTestId("overdue-inline-confirm-overdue-fu"));
 		await waitFor(() => expect(batchOverdueCalls).toHaveLength(2));
@@ -880,8 +887,9 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			action: { kind: "reschedule", followUpAt: "2026-04-11T01:00:00.000Z" },
 		});
 
-		// hardDeadline Reschedule Deadline opens inline DeadlineEditor (default date + Beijing tz) + Confirm
+		// hardDeadline Reschedule Deadline (via ⋯ menu) opens inline DeadlineEditor (default date + Beijing tz) + Confirm
 		const dlRow = within(overdueSection).getByTestId("overdue-item-overdue-dl");
+		fireEvent.click(within(dlRow).getByTestId("overdue-more-overdue-dl"));
 		fireEvent.click(within(dlRow).getByTestId("overdue-reschedule-dl-overdue-dl"));
 		fireEvent.click(within(overdueSection).getByTestId("overdue-inline-confirm-overdue-dl"));
 		await waitFor(() => expect(batchOverdueCalls).toHaveLength(3));
@@ -894,8 +902,9 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			},
 		});
 
-		// scheduled Reschedule Scheduled Date opens inline DatePicker (default tomorrow) + Confirm
+		// scheduled Reschedule Scheduled Date (via ⋯ menu) opens inline DatePicker (default tomorrow) + Confirm
 		const schedOverdueRow = within(overdueSection).getByTestId("overdue-item-overdue-sched");
+		fireEvent.click(within(schedOverdueRow).getByTestId("overdue-more-overdue-sched"));
 		fireEvent.click(within(schedOverdueRow).getByTestId("overdue-reschedule-overdue-sched"));
 		fireEvent.click(within(overdueSection).getByTestId("overdue-inline-confirm-overdue-sched"));
 		await waitFor(() => expect(batchOverdueCalls).toHaveLength(4));
@@ -905,22 +914,19 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			action: { kind: "reschedule", committedForDate: null, scheduled: "2026-04-11" },
 		});
 
-		// Overdue batch form and row checkboxes/Wait/Drop buttons are removed; overdue rows show [Reschedule, Add to Today (primary), Done, ★]
+		// Overdue batch form and row checkboxes/Wait/Drop buttons are removed; overdue rows show [✓, Add to Today (primary), ★, ⋯]
 		expect(screen.queryByTestId("overdue-triage-form")).toBeNull();
 		expect(within(schedOverdueRow).queryByRole("checkbox")).toBeNull();
 		expect(within(schedOverdueRow).queryByTestId("overdue-wait-overdue-sched")).toBeNull();
 		expect(within(schedOverdueRow).queryByTestId("overdue-drop-overdue-sched")).toBeNull();
 		const overdueRowBtns = within(schedOverdueRow).getAllByRole("button");
-		expect(overdueRowBtns.map((b) => b.textContent)).toEqual(["改期", "加入今日", "完成", "☆"]);
+		expect(overdueRowBtns.map((b) => b.textContent)).toEqual(["✓", "加入今日", "☆", "⋯"]);
 		expect(overdueRowBtns[1]).toHaveClass("btn-primary");
-		expect(overdueRowBtns[0]).toHaveClass("btn-ghost");
-		expect(overdueRowBtns[2]).toHaveClass("btn-ghost");
 
-		// Committed row order: [Remove from Today (ghost), Complete (primary), ★]; Due row order: [Add to Today (primary), Complete (ghost), ★]
+		// Due row directly exposes: [✓, Add to Today (primary), ★, ⋯]
 		const dueDlBtns = within(within(dueSection).getByTestId("scheduled-candidate-due-dl-1")).getAllByRole("button");
-		expect(dueDlBtns.map((b) => b.textContent)).toEqual(["加入今日", "完成", "☆"]);
-		expect(dueDlBtns[0]).toHaveClass("btn-primary");
-		expect(dueDlBtns[1]).toHaveClass("btn-ghost");
+		expect(dueDlBtns.map((b) => b.textContent)).toEqual(["✓", "加入今日", "☆", "⋯"]);
+		expect(dueDlBtns[1]).toHaveClass("btn-primary");
 
 		// Star toggle on Today item
 		const star1 = screen.getByTestId("priority-star-today-1");
@@ -934,16 +940,15 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			payload: { priority: "P1", expectedVersion: 3 },
 		});
 
-		// Committed row strictly exposes [Remove from Today, Complete, ★] (Wait/Drop live inside TaskEditor)
+		// Committed row directly exposes [✓, ★, ⋯] (zero text buttons on committed row; Wait/Remove/Drop live in ⋯ / TaskEditor)
 		const todayCard = screen.getByTestId("today-item-today-1");
 		expect(within(todayCard).queryByRole("button", { name: zh.today.wait })).toBeNull();
 		expect(within(todayCard).queryByRole("button", { name: zh.today.drop })).toBeNull();
 		const committedBtns = within(todayCard).getAllByRole("button");
-		expect(committedBtns.map((b) => b.textContent)).toEqual(["移出今日", "完成", "☆"]);
-		expect(committedBtns[0]).toHaveClass("btn-ghost");
-		expect(committedBtns[1]).toHaveClass("btn-primary");
+		expect(committedBtns.map((b) => b.textContent)).toEqual(["✓", "☆", "⋯"]);
 
-		// Today toggles
+		// Today toggles (Committed remove lives in ⋯ overflow; Due add is direct button)
+		fireEvent.click(within(todayCard).getByTestId("today-more-today-1"));
 		fireEvent.click(screen.getByTestId("today-toggle-today-1"));
 		await waitFor(() => expect(patchCalls).toHaveLength(2));
 		expect(patchCalls[1]).toEqual({
@@ -1078,7 +1083,8 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		});
 		expect(screen.getByTestId("today-item-f-work")).toBeInTheDocument();
 
-		// Removing a legacy InProgress task from Today transitions InProgress -> Active first, then clears committedForDate
+		// Removing a legacy InProgress task from Today (via ⋯ overflow) transitions InProgress -> Active first, then clears committedForDate
+		fireEvent.click(screen.getByTestId("today-more-f-work"));
 		fireEvent.click(screen.getByTestId("today-toggle-f-work"));
 		await waitFor(() => expect(patchCalls).toHaveLength(1));
 		expect(transitionCalls).toEqual([
@@ -2204,7 +2210,8 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		await waitFor(() => expect(commitCalls).toHaveLength(1));
 		expect(commitCalls[0]).toEqual({ id: "ap-aging", expectedVersion: 3 });
 
-		// Move to Inactive from Active Pool
+		// Move to Inactive from Active Pool (via ⋯ overflow)
+		fireEvent.click(within(activeSection).getByTestId("review-active-more-ap-fresh"));
 		fireEvent.click(within(activeSection).getByTestId("review-active-inactive-ap-fresh"));
 		await waitFor(() => expect(transitionCalls).toHaveLength(1));
 		expect(transitionCalls[0]).toEqual({
@@ -2212,7 +2219,7 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 			payload: { targetStatus: "Someday", expectedVersion: 2 },
 		});
 
-		// Complete recurring task directly from Active Pool ([Complete, Add to Today, Set Inactive, ★])
+		// Complete recurring task directly from Active Pool (via left CompleteCircleButton)
 		expect(within(activeSection).queryByTestId("review-active-drop-ap-fresh")).toBeNull();
 		fireEvent.click(within(activeSection).getByTestId("review-active-done-ap-fresh"));
 		await waitFor(() => expect(transitionCalls).toHaveLength(2));
@@ -2221,7 +2228,7 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 			payload: { targetStatus: "Done", expectedVersion: 2 },
 		});
 
-		// Waiting Pool: waitingOnlyProject + waitingPoolTasks with Reset Aging + Move to Inactive + Add to Today
+		// Waiting Pool: waitingOnlyProject + waitingPoolTasks with Move to Inactive + Add to Today
 		const waitingSection = screen.getByTestId("review-waiting-pool-section");
 		expect(within(waitingSection).getByTestId("review-waiting-projects-section")).toHaveTextContent("项目 (1)");
 		expect(within(waitingSection).getByTestId("review-waiting-tasks-list")).toHaveTextContent("任务 (2)");
@@ -2233,19 +2240,16 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 		);
 		expect(within(waitingSection).queryByTestId("aging-waiting-badge-wp-fresh")).toBeNull();
 
-		// Verify restrained button order + primary-blue rule across Active Pool ([Set Inactive, Add to Today (primary), Complete, ★])
+		// Verify folded Variant C button order + primary-blue rule across Active Pool ([✓, Add to Today (primary), ★, ⋯])
 		const activeBtns = within(within(activeSection).getByTestId("active-pool-task-ap-fresh")).getAllByRole("button");
-		expect(activeBtns.map((b) => b.textContent)).toEqual(["转为非活跃", "加入今日", "完成", "☆"]);
+		expect(activeBtns.map((b) => b.textContent)).toEqual(["✓", "加入今日", "☆", "⋯"]);
 		expect(activeBtns[1]).toHaveClass("btn-primary");
-		expect(activeBtns[0]).toHaveClass("btn-ghost");
-		expect(activeBtns[2]).toHaveClass("btn-ghost");
 
-		// Reset Waiting Aging button is removed; Waiting Pool shows [Add to Today (primary), Complete, ★]
+		// Reset Waiting Aging button is removed; Waiting Pool directly shows [✓, Add to Today (primary), ★, ⋯]
 		expect(within(waitingSection).queryByTestId("review-reset-aging-wp-aging")).toBeNull();
 		const waitingBtns = within(within(waitingSection).getByTestId("waiting-pool-task-wp-aging")).getAllByRole("button");
-		expect(waitingBtns.map((b) => b.textContent)).toEqual(["加入今日", "完成", "☆"]);
-		expect(waitingBtns[0]).toHaveClass("btn-primary");
-		expect(waitingBtns[1]).toHaveClass("btn-ghost");
+		expect(waitingBtns.map((b) => b.textContent)).toEqual(["✓", "加入今日", "☆", "⋯"]);
+		expect(waitingBtns[1]).toHaveClass("btn-primary");
 
 		// Add to Today on Waiting task transitions Waiting -> Active first, then commits new version
 		fireEvent.click(within(waitingSection).getByTestId("review-waiting-today-wp-aging"));
@@ -2426,7 +2430,8 @@ describe("Inbox isolation, Waiting->Active in TaskEditor, and English Round 4 la
 		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
 
 		expect(await screen.findByTestId("tab-projects")).toHaveTextContent("All");
-		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("Create");
+		expect(screen.getByTestId("tab-inbox")).toHaveTextContent("Inbox");
+		expect(screen.getByTestId("sidebar-create-btn")).toHaveTextContent("+ New");
 		expect(screen.getByTestId("today-committed-section")).toHaveTextContent("Today Tasks");
 		expect(screen.getByTestId("today-committed-section")).not.toHaveTextContent("Ready");
 
@@ -2760,7 +2765,8 @@ describe("Round 6 Unification: Exceptions auto-hide, 5-item Paging, Transition G
 		expect(within(tasksList).getByTestId("review-active-tasks-page-info")).toHaveTextContent("第 2 / 2 页");
 		expect((within(tasksList).getByTestId("review-active-tasks-next") as HTMLButtonElement).disabled).toBe(true);
 
-		// Archiving/moving item #6 on page 2 clamps back to page 1 cleanly (5 items left, no empty page, pagination hidden)
+		// Archiving/moving item #6 on page 2 (via ⋯ menu) clamps back to page 1 cleanly (5 items left, no empty page, pagination hidden)
+		fireEvent.click(within(tasksList).getByTestId("review-active-more-ap-t-6"));
 		fireEvent.click(within(tasksList).getByTestId("review-active-inactive-ap-t-6"));
 		await waitFor(() => {
 			expect(within(tasksList).queryByTestId("review-active-tasks-pagination")).toBeNull();
@@ -2877,9 +2883,11 @@ describe("Round 6 Unification: Exceptions auto-hide, 5-item Paging, Transition G
 		expect((within(teModal).getByTestId("task-editor-status-Done") as HTMLInputElement).disabled).toBe(true);
 		fireEvent.keyDown(window, { key: "Escape" });
 
-		// 2) Inbox New Recurrence binds to project -> disables & inherits area + popup alert dot; Status=Inactive chains updateRecurrence
-		fireEvent.click(screen.getByTestId("new-task-mode-recurrence"));
-		const recForm = await screen.findByTestId("create-recurrence-form");
+		// 2) Global Create Modal -> New Recurrence binds to project -> disables & inherits area + popup alert dot; Status=Inactive chains updateRecurrence
+		fireEvent.click(screen.getByTestId("sidebar-create-btn"));
+		const createModal2 = await screen.findByTestId("create-modal");
+		fireEvent.click(within(createModal2).getByTestId("new-task-mode-recurrence"));
+		const recForm = await within(createModal2).findByTestId("create-recurrence-form");
 		fireEvent.change(within(recForm).getByTestId("rec-create-title"), { target: { value: "Paused Project Routine" } });
 		fireEvent.change(within(recForm).getByTestId("rec-create-project"), { target: { value: "p-inherit" } });
 		expect((within(recForm).getByTestId("rec-create-area-area-work") as HTMLInputElement).checked).toBe(true);
@@ -2902,6 +2910,7 @@ describe("Round 6 Unification: Exceptions auto-hide, 5-item Paging, Transition G
 		expect((createRecCalls[0] as Record<string, unknown>)["alertLevel"]).toBeUndefined();
 		await waitFor(() => expect(updateRecCalls).toHaveLength(1));
 		expect(updateRecCalls[0]).toEqual({ id: "rec-paused-new", payload: { expectedVersion: 1, active: false } });
+		fireEvent.keyDown(window, { key: "Escape" });
 
 		// 3) Browse Recurrences -> RecurrenceEditor hides mode, attaches open project -> inherits & disables area + alert; closed bound rule disables active="true"
 		fireEvent.keyDown(document.body, { key: "5" });
@@ -3159,8 +3168,10 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 		await waitFor(() => expect(captureCalls).toHaveLength(1));
 		expect(captureCalls[0]?.alertLevel).toBe("Critical");
 
-		fireEvent.click(screen.getByTestId("new-task-mode-project"));
-		const projForm = await screen.findByTestId("create-project-form");
+		fireEvent.click(screen.getByTestId("sidebar-create-btn"));
+		const createModal3 = await screen.findByTestId("create-modal");
+		fireEvent.click(within(createModal3).getByTestId("new-task-mode-project"));
+		const projForm = await within(createModal3).findByTestId("create-project-form");
 		fireEvent.click(within(projForm).getByTestId("proj-create-expand-toggle"));
 		expect(within(projForm).queryByTestId("proj-create-alert")).toBeNull();
 		fireEvent.change(within(projForm).getByLabelText(zh.deadline.label), { target: { value: "date" } });
@@ -3938,9 +3949,11 @@ describe("Create Flow Overhaul v1.2: Progressive Disclosure, Isomorphic Routing,
 		expect(captureCalls[1]?.areaId).toBeUndefined();
 		expect(within(taskForm).getByTestId("inline-qc-success")).toHaveTextContent("已新建并放入：前瞻");
 
-		// Collapsed Project quick-create creates Active project into Browse directly (not Inbox)
-		fireEvent.click(screen.getByTestId("new-task-mode-project"));
-		const projForm = await screen.findByTestId("create-project-form");
+		// Collapsed Project quick-create (via sidebar "+ 新建" modal) creates Active project into Browse directly (not Inbox)
+		fireEvent.click(screen.getByTestId("sidebar-create-btn"));
+		const createModal4 = await screen.findByTestId("create-modal");
+		fireEvent.click(within(createModal4).getByTestId("new-task-mode-project"));
+		const projForm = await within(createModal4).findByTestId("create-project-form");
 		expect(within(projForm).getByTestId("proj-create-submit")).toHaveTextContent("新建");
 		fireEvent.change(within(projForm).getByTestId("proj-create-title"), { target: { value: "Quick Project" } });
 		fireEvent.submit(projForm);
@@ -4010,5 +4023,97 @@ describe("Create Flow Overhaul v1.2: Progressive Disclosure, Isomorphic Routing,
 		fireEvent.keyDown(document.body, { key: "4" });
 		await screen.findByTestId("review-view");
 		expect(screen.queryByTestId("today-quick-add-form")).toBeNull();
+	});
+});
+
+describe("Variant C + Left Sidebar: Sidebar + CreateModal, RowOverflowMenu, and ItemSubtitle", () => {
+	it("renders left sidebar layout, 5 container nav items, gear Settings button, and global CreateModal with 3 modes closing on Escape", async () => {
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+			}),
+		});
+
+		render(<App api={api} initialTab="today" pollAlertsMs={0} />);
+		const sidebar = await screen.findByTestId("app-sidebar");
+		expect(within(sidebar).getByTestId("tab-inbox")).toHaveTextContent("收集箱");
+		expect(within(sidebar).getByTestId("tab-today")).toHaveTextContent("今日");
+		expect(within(sidebar).getByTestId("tab-lookahead")).toHaveTextContent("前瞻");
+		expect(within(sidebar).getByTestId("tab-review")).toHaveTextContent("回顾");
+		expect(within(sidebar).getByTestId("tab-projects")).toHaveTextContent("全部");
+		expect(within(sidebar).getByTestId("tab-settings")).toHaveTextContent("⚙");
+		expect(within(sidebar).getByTestId("tab-settings")).toHaveAttribute("aria-label", zh.tabs.settings);
+
+		// Open CreateModal -> shows Task / Project / Recurrence mode switcher, closes on Escape
+		fireEvent.click(within(sidebar).getByTestId("sidebar-create-btn"));
+		const modal = await screen.findByTestId("create-modal");
+		expect(within(modal).getByTestId("new-task-mode-quick")).toBeInTheDocument();
+		expect(within(modal).getByTestId("new-task-mode-project")).toBeInTheDocument();
+		expect(within(modal).getByTestId("new-task-mode-recurrence")).toBeInTheDocument();
+
+		fireEvent.click(within(modal).getByTestId("new-task-mode-project"));
+		expect(within(modal).getByTestId("create-project-form")).toBeInTheDocument();
+		fireEvent.click(within(modal).getByTestId("new-task-mode-recurrence"));
+		expect(within(modal).getByTestId("create-recurrence-form")).toBeInTheDocument();
+
+		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByTestId("create-modal")).toBeNull());
+	});
+
+	it("mounts RowOverflowMenu popover lazily only when open and closes on outside click or Escape", () => {
+		const onFirst = vi.fn();
+		render(
+			<div>
+				<div data-testid="outside-area">Outside</div>
+				<RowOverflowMenu
+					testId="demo-more"
+					items={[
+						{ key: "one", label: "移出今日", testId: "demo-action-one", onClick: onFirst },
+						{ key: "two", label: "删除", danger: true, testId: "demo-action-two", onClick: () => undefined },
+					]}
+				/>
+			</div>,
+		);
+
+		expect(document.querySelector(".menu-popover")).toBeNull();
+		const trigger = screen.getByTestId("demo-more");
+		expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+		// Open -> menu mounts in DOM
+		fireEvent.click(trigger);
+		expect(trigger).toHaveAttribute("aria-expanded", "true");
+		expect(document.querySelector(".menu-popover")).not.toBeNull();
+		expect(screen.getByTestId("demo-action-one")).toHaveTextContent("移出今日");
+
+		// Escape closes menu
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(document.querySelector(".menu-popover")).toBeNull();
+		expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+		// Re-open -> outside mousedown closes menu without running item action
+		fireEvent.click(trigger);
+		expect(document.querySelector(".menu-popover")).not.toBeNull();
+		fireEvent.mouseDown(screen.getByTestId("outside-area"));
+		expect(document.querySelector(".menu-popover")).toBeNull();
+		expect(onFirst).not.toHaveBeenCalled();
+	});
+
+	it("renders ItemSubtitle conditionally: date + ≡ tooltip when dated with notes, and 1-line note preview when undated", () => {
+		const { rerender } = render(
+			<ItemSubtitle testId="sub-1" dateText="截止 04-12" notes="Keep concise receipt" />,
+		);
+		const datedRoot = screen.getByTestId("sub-1");
+		expect(datedRoot).toHaveTextContent("截止 04-12");
+		expect(screen.getByTestId("sub-1-note-indicator")).toHaveTextContent("≡");
+		expect(screen.getByTestId("sub-1-note-indicator")).toHaveAttribute("title", "Keep concise receipt");
+		expect(screen.queryByTestId("sub-1-note-preview")).toBeNull();
+
+		rerender(<ItemSubtitle testId="sub-1" dateText={null} notes="Undated note preview" />);
+		expect(screen.queryByTestId("sub-1-note-indicator")).toBeNull();
+		expect(screen.getByTestId("sub-1-note-preview")).toHaveTextContent("Undated note preview");
+
+		rerender(<ItemSubtitle testId="sub-1" dateText={null} notes="   " />);
+		expect(screen.queryByTestId("sub-1")).toBeNull();
 	});
 });

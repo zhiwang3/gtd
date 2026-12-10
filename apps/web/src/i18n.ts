@@ -159,6 +159,8 @@ export interface Translations {
 	readonly common: {
 		readonly appTitle: string;
 		readonly gtdMark: string;
+		readonly workspaceLabel: string;
+		readonly moreActions: string;
 		readonly loadingWorkspace: string;
 		readonly waitingForDaemon: string;
 		readonly loadingTab: (tabLabel: string) => string;
@@ -174,6 +176,11 @@ export interface Translations {
 		readonly keepUnchanged: string;
 		readonly versionPrefix: string;
 		readonly idPrefix: string;
+	};
+	readonly createModal: {
+		readonly heading: string;
+		readonly closeAria: string;
+		readonly openBtn: string;
 	};
 	readonly header: {
 		readonly daemonOnline: (port: number) => string;
@@ -860,6 +867,7 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 				? (tabLabel) => `正在加载 ${tabLabel}...`
 				: (tabLabel) => `Loading ${tabLabel}...`,
 		},
+		createModal: json.createModal,
 		header: {
 			...json.header,
 			daemonOnline: isZh

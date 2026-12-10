@@ -30,9 +30,12 @@ import {
 } from "../sort.js";
 import { parseTagsInput } from "../validation.js";
 import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
+import { CompleteCircleButton } from "./CompleteCircleButton.js";
 import { DatePicker } from "./DatePicker.js";
+import { ItemSubtitle } from "./ItemSubtitle.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
+import { RowOverflowMenu } from "./RowOverflowMenu.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
 
@@ -44,8 +47,10 @@ export interface ReviewViewProps {
 	readonly clock: ClockContext;
 	readonly inProgressAgingDays?: number | undefined;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
+	readonly onCompleteTask?: ((task: Task) => Promise<void>) | undefined;
 	readonly onAddToToday: (task: Task) => Promise<void>;
 	readonly onMoveToInactive: (task: Task) => Promise<void>;
+	readonly onSoftDeleteTask?: ((task: Task) => Promise<void>) | undefined;
 	readonly onResolveConflict: (originalTaskId: TaskId, payload: ResolveConflictPayload) => Promise<void>;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
@@ -83,8 +88,10 @@ export function ReviewView({
 	clock,
 	inProgressAgingDays = 7,
 	onTransitionTask,
+	onCompleteTask,
 	onAddToToday,
 	onMoveToInactive,
+	onSoftDeleteTask,
 	onResolveConflict,
 	onTogglePriority,
 	onOpenTask,
@@ -899,13 +906,14 @@ export function ReviewView({
 													</UiHint>
 												) : null}
 											</div>
-											{proj.hardDeadline !== null ? (
-												<div className="task-meta-line">
-													<span>
-														{t.today.dueLabel}: {formatDeadline(proj.hardDeadline, clock, lang)}
-													</span>
-												</div>
-											) : null}
+											<ItemSubtitle
+												dateText={
+													proj.hardDeadline !== null
+														? `${t.today.dueLabel}: ${formatDeadline(proj.hardDeadline, clock, lang)}`
+														: null
+												}
+												notes={proj.notes}
+											/>
 											{renderExpandedProjectChildren(proj.id)}
 										</div>
 									);
@@ -957,49 +965,54 @@ export function ReviewView({
 									onKeyDown={makeCardKeyHandler(() => onOpenTask(task.id))}
 								>
 									<div className="task-row">
-										<div className="task-title-block">
-											<div className="task-title-line">
-												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-												<span className="task-title">{task.title}</span>
-												{entry.isAging ? (
-													<UiBadge
-														category="aging"
-														className="badge badge-warn"
-														testId={`aging-badge-${task.id}`}
-													>
-														{t.review.agingBadge(entry.ageDays)}
-													</UiBadge>
-												) : null}
-												{renderTaskContextBadges(task)}
-											</div>
-											{task.scheduled !== null || task.hardDeadline !== null ? (
-												<div className="task-meta-line">
-													{task.scheduled !== null ? (
-														<span>
-															{t.today.scheduledLabel}: {formatLocalDate(task.scheduled, lang)}
-														</span>
+										<div className="task-main">
+											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+											<CompleteCircleButton
+												testId={`review-active-done-${task.id}`}
+												disabled={busy}
+												onComplete={() =>
+													runBusy(`done-${task.id}`, () =>
+														onCompleteTask !== undefined
+															? onCompleteTask(task)
+															: onTransitionTask(task.id, {
+																	targetStatus: "Done",
+																	expectedVersion: task.version,
+																}),
+													)
+												}
+											/>
+											<div className="task-title-block">
+												<div className="task-title-line">
+													<span className="task-title">{task.title}</span>
+													{entry.isAging ? (
+														<UiBadge
+															category="aging"
+															className="badge badge-warn"
+															testId={`aging-badge-${task.id}`}
+														>
+															{t.review.agingBadge(entry.ageDays)}
+														</UiBadge>
 													) : null}
-													{task.hardDeadline !== null ? (
-														<span>
-															{t.today.dueLabel}: {formatDeadline(task.hardDeadline, clock, lang)}
-														</span>
-													) : null}
+													{renderTaskContextBadges(task)}
 												</div>
-											) : null}
+												<ItemSubtitle
+													dateText={
+														[
+															task.scheduled !== null
+																? `${t.today.scheduledLabel} ${formatLocalDate(task.scheduled, lang)}`
+																: null,
+															task.hardDeadline !== null
+																? `${t.today.dueLabel} ${formatDeadline(task.hardDeadline, clock, lang)}`
+																: null,
+														]
+															.filter(Boolean)
+															.join(" · ") || null
+													}
+													notes={task.notes}
+												/>
+											</div>
 										</div>
 										<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`review-active-inactive-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.setInactive" : undefined}
-												disabled={busy}
-												onClick={() =>
-													void runBusy(`inactive-${task.id}`, () => onMoveToInactive(task))
-												}
-											>
-												{t.review.moveToInactive}
-											</button>
 											<button
 												type="button"
 												className="btn btn-primary btn-sm"
@@ -1012,27 +1025,50 @@ export function ReviewView({
 											>
 												{t.todayToggle.addToToday}
 											</button>
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`review-active-done-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
-												disabled={busy}
-												onClick={() =>
-													void runBusy(`done-${task.id}`, () =>
-														onTransitionTask(task.id, {
-															targetStatus: "Done",
-															expectedVersion: task.version,
-														}),
-													)
-												}
-											>
-												{t.today.done}
-											</button>
 											<PriorityStarButton
 												task={task}
 												onTogglePriority={onTogglePriority}
 												disabled={busy}
+											/>
+											<RowOverflowMenu
+												disabled={busy}
+												testId={`review-active-more-${task.id}`}
+												items={[
+													{
+														key: "inactive",
+														label: t.review.moveToInactive,
+														i18nKey: "sharedActions.setInactive",
+														testId: `review-active-inactive-${task.id}`,
+														onClick: () => runBusy(`inactive-${task.id}`, () => onMoveToInactive(task)),
+													},
+													{
+														key: "abandon",
+														label: t.review.dropBtn,
+														i18nKey: "sharedActions.abandon",
+														danger: true,
+														testId: `review-active-abandon-${task.id}`,
+														onClick: () =>
+															runBusy(`drop-${task.id}`, () =>
+																onTransitionTask(task.id, {
+																	targetStatus: "Dropped",
+																	dropReason: "cancelled",
+																	expectedVersion: task.version,
+																}),
+															),
+													},
+													...(onSoftDeleteTask !== undefined
+														? [
+																{
+																	key: "delete",
+																	label: t.common.delete,
+																	i18nKey: "sharedActions.delete",
+																	danger: true,
+																	testId: `review-active-delete-${task.id}`,
+																	onClick: () => runBusy(`del-${task.id}`, () => onSoftDeleteTask(task)),
+																},
+															]
+														: []),
+												]}
 											/>
 										</div>
 									</div>
@@ -1099,17 +1135,17 @@ export function ReviewView({
 											</UiHint>
 										) : null}
 									</div>
-									<div className="task-meta-line">
-										<span>
-											{t.review.latestActivity}:{" "}
-											{formatUtcLocalized(entry.latestActivityAt, DEFAULT_BEIJING_TZ, lang)}
-										</span>
-										{project.hardDeadline !== null ? (
-											<span>
-												{t.today.dueLabel}: {formatDeadline(project.hardDeadline, clock, lang)}
-											</span>
-										) : null}
-									</div>
+									<ItemSubtitle
+										dateText={[
+											`${t.review.latestActivity}: ${formatUtcLocalized(entry.latestActivityAt, DEFAULT_BEIJING_TZ, lang)}`,
+											project.hardDeadline !== null
+												? `${t.today.dueLabel}: ${formatDeadline(project.hardDeadline, clock, lang)}`
+												: null,
+										]
+											.filter(Boolean)
+											.join(" · ")}
+										notes={project.notes}
+									/>
 									{renderExpandedProjectChildren(project.id, true)}
 								</div>
 							);
@@ -1157,29 +1193,45 @@ export function ReviewView({
 									onKeyDown={makeCardKeyHandler(() => onOpenTask(task.id))}
 								>
 									<div className="task-row">
-										<div className="task-title-block">
-											<div className="task-title-line">
-												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-												<span className="task-title">{task.title}</span>
-												{entry.isAging ? (
-													<UiBadge
-														category="aging"
-														className="badge badge-warn"
-														testId={`aging-waiting-badge-${task.id}`}
-													>
-														{t.review.agingBadge(entry.ageDays)}
-													</UiBadge>
-												) : null}
-												{renderTaskContextBadges(task)}
-											</div>
-											{task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null ? (
-												<div className="task-meta-line">
-													<span>
-														{t.today.followUpLabel}:{" "}
-														{formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
-													</span>
+										<div className="task-main">
+											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+											<CompleteCircleButton
+												testId={`review-waiting-done-${task.id}`}
+												disabled={busy}
+												onComplete={() =>
+													runBusy(`done-${task.id}`, () =>
+														onCompleteTask !== undefined
+															? onCompleteTask(task)
+															: onTransitionTask(task.id, {
+																	targetStatus: "Done",
+																	expectedVersion: task.version,
+																}),
+													)
+												}
+											/>
+											<div className="task-title-block">
+												<div className="task-title-line">
+													<span className="task-title">{task.title}</span>
+													{entry.isAging ? (
+														<UiBadge
+															category="aging"
+															className="badge badge-warn"
+															testId={`aging-waiting-badge-${task.id}`}
+														>
+															{t.review.agingBadge(entry.ageDays)}
+														</UiBadge>
+													) : null}
+													{renderTaskContextBadges(task)}
 												</div>
-											) : null}
+												<ItemSubtitle
+													dateText={
+														task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null
+															? `${t.today.followUpLabel}: ${formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}`
+															: null
+													}
+													notes={task.notes}
+												/>
+											</div>
 										</div>
 										<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 											<button
@@ -1194,27 +1246,56 @@ export function ReviewView({
 											>
 												{t.todayToggle.addToToday}
 											</button>
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`review-waiting-done-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
-												disabled={busy}
-												onClick={() =>
-													void runBusy(`done-${task.id}`, () =>
-														onTransitionTask(task.id, {
-															targetStatus: "Done",
-															expectedVersion: task.version,
-														}),
-													)
-												}
-											>
-												{t.today.done}
-											</button>
 											<PriorityStarButton
 												task={task}
 												onTogglePriority={onTogglePriority}
 												disabled={busy}
+											/>
+											<RowOverflowMenu
+												disabled={busy}
+												testId={`review-waiting-more-${task.id}`}
+												items={[
+													{
+														key: "active",
+														label: t.review.activateBtn,
+														i18nKey: "sharedActions.setActive",
+														testId: `review-waiting-activate-${task.id}`,
+														onClick: () =>
+															runBusy(`act-${task.id}`, () =>
+																onTransitionTask(task.id, {
+																	targetStatus: "Active",
+																	expectedVersion: task.version,
+																}),
+															),
+													},
+													{
+														key: "abandon",
+														label: t.review.dropBtn,
+														i18nKey: "sharedActions.abandon",
+														danger: true,
+														testId: `review-waiting-abandon-${task.id}`,
+														onClick: () =>
+															runBusy(`drop-${task.id}`, () =>
+																onTransitionTask(task.id, {
+																	targetStatus: "Dropped",
+																	dropReason: "cancelled",
+																	expectedVersion: task.version,
+																}),
+															),
+													},
+													...(onSoftDeleteTask !== undefined
+														? [
+																{
+																	key: "delete",
+																	label: t.common.delete,
+																	i18nKey: "sharedActions.delete",
+																	danger: true,
+																	testId: `review-waiting-delete-${task.id}`,
+																	onClick: () => runBusy(`del-${task.id}`, () => onSoftDeleteTask(task)),
+																},
+															]
+														: []),
+												]}
 											/>
 										</div>
 									</div>
@@ -1360,38 +1441,47 @@ export function ReviewView({
 											onKeyDown={makeCardKeyHandler(() => onOpenTask(task.id))}
 										>
 											<div className="task-row">
-												<div className="task-title-block">
-													<div className="task-title-line">
-														<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-														<span className="task-title">{task.title}</span>
-														<UiBadge
-															category="status"
-															i18nKey={`taskStatus.${task.lifecycle.status}`}
-															className="badge badge-neutral"
-														>
-															{t.taskStatus[task.lifecycle.status]}
-														</UiBadge>
-														{renderTaskContextBadges(task)}
+												<div className="task-main">
+													<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+													<CompleteCircleButton
+														testId={`review-inactive-done-${task.id}`}
+														disabled={busy}
+														onComplete={() =>
+															runBusy(`done-${task.id}`, () =>
+																onCompleteTask !== undefined
+																	? onCompleteTask(task)
+																	: onTransitionTask(task.id, {
+																			targetStatus: "Done",
+																			expectedVersion: task.version,
+																		}),
+															)
+														}
+													/>
+													<div className="task-title-block">
+														<div className="task-title-line">
+															<span className="task-title">{task.title}</span>
+															<UiBadge
+																category="status"
+																i18nKey={`taskStatus.${task.lifecycle.status}`}
+																className="badge badge-neutral"
+															>
+																{t.taskStatus[task.lifecycle.status]}
+															</UiBadge>
+															{renderTaskContextBadges(task)}
+														</div>
+														<ItemSubtitle
+															dateText={
+																task.hardDeadline !== null
+																	? `${t.today.dueLabel}: ${formatDeadline(task.hardDeadline, clock, lang)}`
+																	: task.scheduled !== null
+																		? `${t.today.scheduledLabel}: ${formatLocalDate(task.scheduled, lang)}`
+																		: null
+															}
+															notes={task.notes}
+														/>
 													</div>
 												</div>
 												<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-													<button
-														type="button"
-														className="btn btn-ghost btn-sm"
-														data-testid={`review-inactive-activate-${task.id}`}
-														data-i18n-key={import.meta.env.DEV ? "sharedActions.setActive" : undefined}
-														disabled={busy}
-														onClick={() =>
-															void runBusy(`act-${task.id}`, () =>
-																onTransitionTask(task.id, {
-																	targetStatus: "Active",
-																	expectedVersion: task.version,
-																}),
-															)
-														}
-													>
-														{t.review.activateBtn}
-													</button>
 													<button
 														type="button"
 														className="btn btn-primary btn-sm"
@@ -1408,6 +1498,52 @@ export function ReviewView({
 														task={task}
 														onTogglePriority={onTogglePriority}
 														disabled={busy}
+													/>
+													<RowOverflowMenu
+														disabled={busy}
+														testId={`review-inactive-more-${task.id}`}
+														items={[
+															{
+																key: "activate",
+																label: t.review.activateBtn,
+																i18nKey: "sharedActions.setActive",
+																testId: `review-inactive-activate-${task.id}`,
+																onClick: () =>
+																	runBusy(`act-${task.id}`, () =>
+																		onTransitionTask(task.id, {
+																			targetStatus: "Active",
+																			expectedVersion: task.version,
+																		}),
+																	),
+															},
+															{
+																key: "abandon",
+																label: t.review.dropBtn,
+																i18nKey: "sharedActions.abandon",
+																danger: true,
+																testId: `review-inactive-abandon-${task.id}`,
+																onClick: () =>
+																	runBusy(`drop-${task.id}`, () =>
+																		onTransitionTask(task.id, {
+																			targetStatus: "Dropped",
+																			dropReason: "cancelled",
+																			expectedVersion: task.version,
+																		}),
+																	),
+															},
+															...(onSoftDeleteTask !== undefined
+																? [
+																		{
+																			key: "delete",
+																			label: t.common.delete,
+																			i18nKey: "sharedActions.delete",
+																			danger: true,
+																			testId: `review-inactive-delete-${task.id}`,
+																			onClick: () => runBusy(`del-${task.id}`, () => onSoftDeleteTask(task)),
+																		},
+																	]
+																: []),
+														]}
 													/>
 												</div>
 											</div>
@@ -1470,13 +1606,14 @@ export function ReviewView({
 													</UiHint>
 												) : null}
 											</div>
-											{proj.hardDeadline !== null ? (
-												<div className="task-meta-line">
-													<span>
-														{t.today.dueLabel}: {formatDeadline(proj.hardDeadline, clock, lang)}
-													</span>
-												</div>
-											) : null}
+											<ItemSubtitle
+												dateText={
+													proj.hardDeadline !== null
+														? `${t.today.dueLabel}: ${formatDeadline(proj.hardDeadline, clock, lang)}`
+														: null
+												}
+												notes={proj.notes}
+											/>
 											{renderExpandedProjectChildren(proj.id)}
 										</div>
 									);

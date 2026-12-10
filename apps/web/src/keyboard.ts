@@ -11,7 +11,7 @@ export const WORKSPACE_TABS: readonly {
 	readonly shortcut: string;
 	readonly label: string;
 }[] = [
-	{ id: "inbox", shortcut: "1", label: "Create" },
+	{ id: "inbox", shortcut: "1", label: "Inbox" },
 	{ id: "today", shortcut: "2", label: "Today" },
 	{ id: "lookahead", shortcut: "3", label: "Lookahead" },
 	{ id: "review", shortcut: "4", label: "Review" },

@@ -20,16 +20,20 @@ import {
 import type { BatchOverdueTriagePayloadItem, TransitionTaskPayload } from "../api.js";
 import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ, FIXED_AREAS, getAreaLabel, isFixedAreaId } from "../areas.js";
 import {
+	formatDeadline,
 	formatLocalDate,
 	useI18n,
 } from "../i18n.js";
 import { parseDeadlineDraft, type DeadlineDraft } from "../validation.js";
 import { AlertColorBar, taskHasDate } from "./AlertColorBar.js";
+import { CompleteCircleButton } from "./CompleteCircleButton.js";
 import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
+import { ItemSubtitle } from "./ItemSubtitle.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
+import { RowOverflowMenu } from "./RowOverflowMenu.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
 
@@ -50,6 +54,8 @@ export interface TodayViewProps {
 		expectedVersion: number,
 		currentStatus?: TaskStatus,
 	) => Promise<void>;
+	readonly onMoveToInactive?: ((task: Task) => Promise<void>) | undefined;
+	readonly onSoftDeleteTask?: ((task: Task) => Promise<void>) | undefined;
 	readonly onBatchOverdueTriage: (items: readonly BatchOverdueTriagePayloadItem[]) => Promise<void>;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
@@ -84,6 +90,8 @@ export function TodayView({
 	onTransitionTask,
 	onAddToToday,
 	onRemoveFromToday,
+	onMoveToInactive,
+	onSoftDeleteTask,
 	onBatchOverdueTriage,
 	onTogglePriority,
 	onOpenTask,
@@ -279,6 +287,19 @@ export function TodayView({
 				) : null}
 			</>
 		);
+	}
+
+	function buildTaskDateText(task: Task): string | null {
+		if (task.hardDeadline !== null) {
+			return `${t.today.dueLabel} ${formatDeadline(task.hardDeadline, clock, lang)}`;
+		}
+		if (task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null) {
+			return `${t.today.followUpLabel} ${formatLocalDate(task.lifecycle.followUpAt.slice(0, 10), lang)}`;
+		}
+		if (task.scheduled !== null) {
+			return `${t.today.scheduledLabel} ${formatLocalDate(task.scheduled, lang)}`;
+		}
+		return null;
 	}
 
 	function renderOverdueInlineForm(taskId: TaskId) {
@@ -477,78 +498,121 @@ export function TodayView({
 								}}
 							>
 								<div className="task-row">
-									<div className="task-title-block">
-										<div className="task-title-line">
-											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-											<span className="task-title">{task.title}</span>
-											{isWaiting ? (
-												<UiBadge category="status" i18nKey="taskStatus.Waiting" className="badge badge-warn">
-													{t.taskStatus.Waiting}
-												</UiBadge>
-											) : availability !== null && availability !== "Ready" ? (
-												<UiBadge
-													category="status"
-													i18nKey={`availability.${availability}`}
-													className={`badge badge-avail-${availability.toLowerCase()}`}
-												>
-													{t.availability[availability]}
-												</UiBadge>
-											) : (
-												<UiBadge
-													category="status"
-													i18nKey={`taskStatus.${task.lifecycle.status}`}
-													className="badge badge-neutral"
-												>
-													{t.taskStatus[task.lifecycle.status]}
-												</UiBadge>
-											)}
-											{isAdvanceCommitment && task.committedForDate !== null ? (
-												<UiBadge
-													category="advance"
-													className="badge badge-advance"
-													testId={`advance-badge-${task.id}`}
-												>
-													{t.today.advanceCommitment(formatLocalDate(task.committedForDate, lang))}
-												</UiBadge>
-											) : null}
-											{renderTodayTaskMeta(task, item.effectiveAreaId)}
-										</div>
-									</div>
-									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`today-toggle-${task.id}`}
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.removeFromToday" : undefined}
+									<div className="task-main">
+										<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+										<CompleteCircleButton
+											testId={`today-complete-${task.id}`}
 											disabled={busy}
-											onClick={() =>
-												void runTaskAction(task.id, () =>
-													onRemoveFromToday(task.id, task.version, task.lifecycle.status),
-												)
-											}
-										>
-											{t.todayToggle.removeFromToday}
-										</button>
-										<button
-											type="button"
-											className="btn btn-primary btn-sm"
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
-											disabled={busy}
-											onClick={() =>
-												void runTaskAction(task.id, () =>
+											onComplete={() =>
+												runTaskAction(task.id, () =>
 													onTransitionTask(task.id, {
 														targetStatus: "Done",
 														expectedVersion: task.version,
 													}),
 												)
 											}
-										>
-											{t.today.done}
-										</button>
+										/>
+										<div className="task-title-block">
+											<div className="task-title-line">
+												<span className="task-title">{task.title}</span>
+												{isWaiting ? (
+													<UiBadge category="status" i18nKey="taskStatus.Waiting" className="badge badge-warn">
+														{t.taskStatus.Waiting}
+													</UiBadge>
+												) : availability !== null && availability !== "Ready" ? (
+													<UiBadge
+														category="status"
+														i18nKey={`availability.${availability}`}
+														className={`badge badge-avail-${availability.toLowerCase()}`}
+													>
+														{t.availability[availability]}
+													</UiBadge>
+												) : (
+													<UiBadge
+														category="status"
+														i18nKey={`taskStatus.${task.lifecycle.status}`}
+														className="badge badge-neutral"
+													>
+														{t.taskStatus[task.lifecycle.status]}
+													</UiBadge>
+												)}
+												{isAdvanceCommitment && task.committedForDate !== null ? (
+													<UiBadge
+														category="advance"
+														className="badge badge-advance"
+														testId={`advance-badge-${task.id}`}
+													>
+														{t.today.advanceCommitment(formatLocalDate(task.committedForDate, lang))}
+													</UiBadge>
+												) : null}
+												{renderTodayTaskMeta(task, item.effectiveAreaId)}
+											</div>
+											<ItemSubtitle
+												dateText={buildTaskDateText(task)}
+												notes={task.notes}
+												testId={`today-subtitle-${task.id}`}
+											/>
+										</div>
+									</div>
+									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
 										<PriorityStarButton
 											task={task}
 											onTogglePriority={onTogglePriority}
 											disabled={busy}
+										/>
+										<RowOverflowMenu
+											disabled={busy}
+											testId={`today-more-${task.id}`}
+											items={[
+												{
+													key: "remove",
+													label: t.todayToggle.removeFromToday,
+													i18nKey: "sharedActions.removeFromToday",
+													testId: `today-toggle-${task.id}`,
+													onClick: () =>
+														runTaskAction(task.id, () =>
+															onRemoveFromToday(task.id, task.version, task.lifecycle.status),
+														),
+												},
+												...(onMoveToInactive !== undefined
+													? [
+															{
+																key: "inactive",
+																label: t.review.moveToInactive,
+																i18nKey: "sharedActions.setInactive",
+																testId: `today-inactive-${task.id}`,
+																onClick: () => runTaskAction(task.id, () => onMoveToInactive(task)),
+															},
+														]
+													: []),
+												{
+													key: "abandon",
+													label: t.today.drop,
+													i18nKey: "sharedActions.abandon",
+													danger: true,
+													testId: `today-abandon-${task.id}`,
+													onClick: () =>
+														runTaskAction(task.id, () =>
+															onTransitionTask(task.id, {
+																targetStatus: "Dropped",
+																dropReason: "cancelled",
+																expectedVersion: task.version,
+															}),
+														),
+												},
+												...(onSoftDeleteTask !== undefined
+													? [
+															{
+																key: "delete",
+																label: t.common.delete,
+																i18nKey: "sharedActions.delete",
+																danger: true,
+																testId: `today-delete-${task.id}`,
+																onClick: () => runTaskAction(task.id, () => onSoftDeleteTask(task)),
+															},
+														]
+													: []),
+											]}
 										/>
 									</div>
 								</div>
@@ -588,28 +652,47 @@ export function TodayView({
 								}}
 							>
 								<div className="task-row">
-									<div className="task-title-block">
-										<div className="task-title-line">
-											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-											<span className="task-title">{task.title}</span>
-											<UiBadge
-												category="dueKind"
-												i18nKey={`today.dueKinds.${dueKind}`}
-												className={`badge ${dueKindBadgeClass(dueKind)}`}
-												testId={`due-kind-badge-${task.id}`}
-											>
-												{t.today.dueKinds[dueKind]}
-											</UiBadge>
-											{isPastDue ? (
+									<div className="task-main">
+										<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+										<CompleteCircleButton
+											testId={`due-done-${task.id}`}
+											disabled={busy}
+											onComplete={() =>
+												runTaskAction(task.id, () =>
+													onTransitionTask(task.id, {
+														targetStatus: "Done",
+														expectedVersion: task.version,
+													}),
+												)
+											}
+										/>
+										<div className="task-title-block">
+											<div className="task-title-line">
+												<span className="task-title">{task.title}</span>
 												<UiBadge
-													category="overdueKind"
-													i18nKey="today.pastScheduled"
-													className="badge badge-warn"
+													category="dueKind"
+													i18nKey={`today.dueKinds.${dueKind}`}
+													className={`badge ${dueKindBadgeClass(dueKind)}`}
+													testId={`due-kind-badge-${task.id}`}
 												>
-													{t.today.pastScheduled}
+													{t.today.dueKinds[dueKind]}
 												</UiBadge>
-											) : null}
-											{renderTodayTaskMeta(task, item.effectiveAreaId)}
+												{isPastDue ? (
+													<UiBadge
+														category="overdueKind"
+														i18nKey="today.pastScheduled"
+														className="badge badge-warn"
+													>
+														{t.today.pastScheduled}
+													</UiBadge>
+												) : null}
+												{renderTodayTaskMeta(task, item.effectiveAreaId)}
+											</div>
+											<ItemSubtitle
+												dateText={buildTaskDateText(task)}
+												notes={task.notes}
+												testId={`due-subtitle-${task.id}`}
+											/>
 										</div>
 									</div>
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
@@ -627,27 +710,54 @@ export function TodayView({
 										>
 											{t.todayToggle.addToToday}
 										</button>
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`due-done-${task.id}`}
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
-											disabled={busy}
-											onClick={() =>
-												void runTaskAction(task.id, () =>
-													onTransitionTask(task.id, {
-														targetStatus: "Done",
-														expectedVersion: task.version,
-													}),
-												)
-											}
-										>
-											{t.today.done}
-										</button>
 										<PriorityStarButton
 											task={task}
 											onTogglePriority={onTogglePriority}
 											disabled={busy}
+										/>
+										<RowOverflowMenu
+											disabled={busy}
+											testId={`due-more-${task.id}`}
+											items={[
+												...(onMoveToInactive !== undefined
+													? [
+															{
+																key: "inactive",
+																label: t.review.moveToInactive,
+																i18nKey: "sharedActions.setInactive",
+																testId: `due-inactive-${task.id}`,
+																onClick: () => runTaskAction(task.id, () => onMoveToInactive(task)),
+															},
+														]
+													: []),
+												{
+													key: "abandon",
+													label: t.today.drop,
+													i18nKey: "sharedActions.abandon",
+													danger: true,
+													testId: `due-abandon-${task.id}`,
+													onClick: () =>
+														runTaskAction(task.id, () =>
+															onTransitionTask(task.id, {
+																targetStatus: "Dropped",
+																dropReason: "cancelled",
+																expectedVersion: task.version,
+															}),
+														),
+												},
+												...(onSoftDeleteTask !== undefined
+													? [
+															{
+																key: "delete",
+																label: t.common.delete,
+																i18nKey: "sharedActions.delete",
+																danger: true,
+																testId: `due-delete-${task.id}`,
+																onClick: () => runTaskAction(task.id, () => onSoftDeleteTask(task)),
+															},
+														]
+													: []),
+											]}
 										/>
 									</div>
 								</div>
@@ -704,80 +814,36 @@ export function TodayView({
 								}}
 							>
 								<div className="task-row">
-									<div className="task-title-block">
-										<div className="task-title-line">
-											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-											<span className="task-title">{task.title}</span>
-											<UiBadge
-												category="overdueKind"
-												i18nKey={`today.overdueKinds.${overdueKind}`}
-												className={`badge ${overdueKindBadgeClass(overdueKind)}`}
-												testId={`overdue-kind-badge-${task.id}`}
-											>
-												{t.today.overdueKinds[overdueKind]}
-											</UiBadge>
-											<UiBadge category="overdueKind" className="badge badge-neutral">
-												{t.today.daysOverdue(item.daysOverdue)}
-											</UiBadge>
-											{renderTodayTaskMeta(task, item.effectiveAreaId)}
+									<div className="task-main">
+										<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+										<CompleteCircleButton
+											testId={`overdue-done-${task.id}`}
+											disabled={busy}
+											onComplete={() => runSingleOverdueAction(task, { kind: "done" })}
+										/>
+										<div className="task-title-block">
+											<div className="task-title-line">
+												<span className="task-title">{task.title}</span>
+												<UiBadge
+													category="overdueKind"
+													i18nKey={`today.overdueKinds.${overdueKind}`}
+													className={`badge ${overdueKindBadgeClass(overdueKind)}`}
+													testId={`overdue-kind-badge-${task.id}`}
+												>
+													{t.today.overdueKinds[overdueKind]}
+												</UiBadge>
+												{renderTodayTaskMeta(task, item.effectiveAreaId)}
+											</div>
+											<ItemSubtitle
+												dateText={`${formatLocalDate(item.committedForDate, lang)} · ${t.today.daysOverdue(item.daysOverdue)}`}
+												dateOverdue={true}
+												notes={task.notes}
+												testId={`overdue-subtitle-${task.id}`}
+											/>
 										</div>
 									</div>
 
 									<div className="btn-row" onClick={(e) => e.stopPropagation()}>
-										{overdueKind === "waitingFollowUp" ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`overdue-reschedule-fu-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleFollowUp" : undefined}
-												disabled={busy}
-												onClick={() => {
-													setOverdueError(null);
-													setItemFollowUp(
-														resolveLocalDateTimeInTz(tomorrow, "09:00:00", DEFAULT_BEIJING_TZ),
-													);
-													setOverduePrompt({ kind: "reschedule_followup", task });
-												}}
-											>
-												{t.today.overdueRescheduleFollowUp}
-											</button>
-										) : overdueKind === "hardDeadline" ? (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`overdue-reschedule-dl-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleDeadline" : undefined}
-												disabled={busy}
-												onClick={() => {
-													setOverdueError(null);
-													setItemDeadline({
-														kind: "date",
-														date: tomorrow,
-														utc: "",
-														tz: DEFAULT_BEIJING_TZ,
-													});
-													setOverduePrompt({ kind: "reschedule_deadline", task });
-												}}
-											>
-												{t.today.overdueRescheduleDeadline}
-											</button>
-										) : (
-											<button
-												type="button"
-												className="btn btn-ghost btn-sm"
-												data-testid={`overdue-reschedule-${task.id}`}
-												data-i18n-key={import.meta.env.DEV ? "today.overdueRescheduleScheduled" : undefined}
-												disabled={busy}
-												onClick={() => {
-													setOverdueError(null);
-													setItemSchedDate(tomorrow);
-													setOverduePrompt({ kind: "reschedule_scheduled", task });
-												}}
-											>
-												{t.today.overdueRescheduleScheduled}
-											</button>
-										)}
-
 										<button
 											type="button"
 											className="btn btn-primary btn-sm"
@@ -796,21 +862,79 @@ export function TodayView({
 											{t.today.overdueAddToToday}
 										</button>
 
-										<button
-											type="button"
-											className="btn btn-ghost btn-sm"
-											data-testid={`overdue-done-${task.id}`}
-											data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
-											disabled={busy}
-											onClick={() => void runSingleOverdueAction(task, { kind: "done" })}
-										>
-											{t.today.done}
-										</button>
-
 										<PriorityStarButton
 											task={task}
 											onTogglePriority={onTogglePriority}
 											disabled={busy}
+										/>
+
+										<RowOverflowMenu
+											disabled={busy}
+											testId={`overdue-more-${task.id}`}
+											items={[
+												{
+													key: "reschedule",
+													label:
+														overdueKind === "waitingFollowUp"
+															? t.today.overdueRescheduleFollowUp
+															: overdueKind === "hardDeadline"
+																? t.today.overdueRescheduleDeadline
+																: t.today.overdueRescheduleScheduled,
+													testId:
+														overdueKind === "waitingFollowUp"
+															? `overdue-reschedule-fu-${task.id}`
+															: overdueKind === "hardDeadline"
+																? `overdue-reschedule-dl-${task.id}`
+																: `overdue-reschedule-${task.id}`,
+													onClick: () => {
+														setOverdueError(null);
+														if (overdueKind === "waitingFollowUp") {
+															setItemFollowUp(
+																resolveLocalDateTimeInTz(tomorrow, "09:00:00", DEFAULT_BEIJING_TZ),
+															);
+															setOverduePrompt({ kind: "reschedule_followup", task });
+														} else if (overdueKind === "hardDeadline") {
+															setItemDeadline({
+																kind: "date",
+																date: tomorrow,
+																utc: "",
+																tz: DEFAULT_BEIJING_TZ,
+															});
+															setOverduePrompt({ kind: "reschedule_deadline", task });
+														} else {
+															setItemSchedDate(tomorrow);
+															setOverduePrompt({ kind: "reschedule_scheduled", task });
+														}
+													},
+												},
+												{
+													key: "abandon",
+													label: t.today.drop,
+													i18nKey: "sharedActions.abandon",
+													danger: true,
+													testId: `overdue-abandon-${task.id}`,
+													onClick: () =>
+														runTaskAction(task.id, () =>
+															onTransitionTask(task.id, {
+																targetStatus: "Dropped",
+																dropReason: "cancelled",
+																expectedVersion: task.version,
+															}),
+														),
+												},
+												...(onSoftDeleteTask !== undefined
+													? [
+															{
+																key: "delete",
+																label: t.common.delete,
+																i18nKey: "sharedActions.delete",
+																danger: true,
+																testId: `overdue-delete-${task.id}`,
+																onClick: () => runTaskAction(task.id, () => onSoftDeleteTask(task)),
+															},
+														]
+													: []),
+											]}
 										/>
 									</div>
 								</div>

@@ -209,13 +209,16 @@ try {
 	assert.equal(await page.locator('[data-testid="today-view"] .task-meta-line').count(), 0);
 	assert.equal(await page.locator(".kbd-hint").count(), 0);
 	assert.equal(await page.locator(".brand-cluster .muted-mono").count(), 0);
-	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "新建");
+	assert.equal(await page.locator('[data-testid="app-sidebar"]').count(), 1);
+	assert.ok((await page.locator('[data-testid="sidebar-create-btn"]').textContent())?.includes("新建"));
+	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "收集箱");
 	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "全部");
+	assert.equal(await page.locator('[data-testid="tab-settings"]').textContent(), "⚙");
 	assert.equal(await page.locator('[data-testid="open-quick-capture-btn"]').count(), 0);
 	assert.equal(await page.locator('[data-testid="dev-calibrator-toggle"]').count(), 0);
 	assert.equal(await page.locator('[data-testid="wip-meter"]').count(), 0);
-	const headerText = await page.locator("header").textContent();
-	assert.ok(headerText && !headerText.includes(daemonTz) && !headerText.includes("Asia/Shanghai"), `Header must hide timezone, got: ${headerText}`);
+	const sidebarText = await page.locator('[data-testid="app-sidebar"]').textContent();
+	assert.ok(sidebarText && !sidebarText.includes(daemonTz) && !sidebarText.includes("Asia/Shanghai"), `Sidebar must hide timezone, got: ${sidebarText}`);
 
 	const initialSnap = await daemonHttpJson(portInfo, "GET", "/snapshot");
 	const seededAreaIds = initialSnap.data.areas.filter((a) => a.deletedAt === null).map((a) => a.id).sort();
@@ -294,7 +297,7 @@ try {
 	await page.locator('[data-testid="today-quick-add-success"]', { hasText: "已新建并放入：今日 · 今日任务" }).waitFor({ state: "visible" });
 	const todayQuickRow = page.locator('[data-testid="today-committed-section"] [data-testid^="today-item-"]', { hasText: "Today Quick Probe" });
 	await todayQuickRow.waitFor({ state: "visible" });
-	await todayQuickRow.locator('button:has-text("完成")').click();
+	await todayQuickRow.locator('[data-testid^="today-complete-"]').click();
 	await todayQuickRow.waitFor({ state: "detached" });
 
 	await page.keyboard.press("3");
@@ -332,7 +335,13 @@ try {
 	assert.equal(await page.locator('[data-testid="inbox-batch-form"]').count(), 0);
 	assert.equal(await page.locator('[data-testid^="edit-task-"]').count(), 0);
 	assert.equal(await page.locator('button:has-text("整理...")').count(), 0);
-	assert.equal(await page.locator('[data-testid^="new-task-mode-"]').count(), 3);
+	assert.equal(await page.locator('[data-testid="inbox-view"] [data-testid^="new-task-mode-"]').count(), 0);
+	// Sidebar "+ 新建" modal exposes all 3 creation modes (Task / Project / Recurrence)
+	await page.click('[data-testid="sidebar-create-btn"]');
+	await page.locator('[data-testid="create-modal"]').waitFor({ state: "visible" });
+	assert.equal(await page.locator('[data-testid="create-modal"] [data-testid^="new-task-mode-"]').count(), 3);
+	await page.keyboard.press("Escape");
+	await page.locator('[data-testid="create-modal"]').waitFor({ state: "detached" });
 
 	// Soft-delete Inbox Isolation Probe in TaskEditor -> recall from Browse Trash back to Create ('1')
 	const probeCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Inbox Isolation Probe" });
@@ -556,6 +565,8 @@ try {
 	await taskEditor.locator("#te-notes").fill("Updated in TaskEditor");
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.waitFor({ state: "detached" });
+	// Dated task with notes collapses notes into "≡" indicator in ItemSubtitle
+	await alphaTodayRow.locator('[data-testid$="-note-indicator"]').waitFor({ state: "visible" });
 
 	// Transition Live Gamma to Waiting via TaskEditor -> verifies Today committed shows [Done, Remove, ★] cleanly and waitingOn === "外部"
 	const gammaTodayRow = page.locator('[data-testid^="today-item-"]', { hasText: "Live Gamma" });
@@ -626,9 +637,10 @@ try {
 	await overdueSchedRow.waitFor({ state: "detached" });
 	await page.locator('[data-testid="today-committed-section"]', { hasText: "Overdue Expense Report" }).waitFor({ state: "visible" });
 
-	// 5b) HardDeadline overdue -> per-item Reschedule Deadline (moves to deadlineDate -> Lookahead)
+	// 5b) HardDeadline overdue -> per-item Reschedule Deadline (via ⋯ menu, moves to deadlineDate -> Lookahead)
 	const overdueDlRow = page.locator('[data-testid^="overdue-item-"]', { hasText: "Overdue Filing Deadline" });
 	await overdueDlRow.locator('[data-testid^="overdue-kind-badge-"]').filter({ hasText: "截止日期逾期" }).waitFor({ state: "visible" });
+	await overdueDlRow.locator('[data-testid^="overdue-more-"]').click();
 	await overdueDlRow.locator('[data-testid^="overdue-reschedule-dl-"]').click();
 	const dlForm = overdueDlRow.locator('[data-testid^="overdue-inline-form-"]');
 	await pickCalendarDate(page, `#overdue-item-dl-${overdueDlRes.data.task.id}-date`, deadlineDate);
@@ -654,57 +666,60 @@ try {
 		"Overdue waitingFollowUp Add to Today activates Waiting->Active",
 	);
 
-	// 6. Create Project & Recurrence in New Task ('1'), then manage in Browse ('5') + RecurrenceEditor
-	await page.keyboard.press("1");
-	await page.waitForSelector('main[data-ready="inbox"]');
+	// 6. Create Project & Recurrence in Global Create Modal (+ 新建), then manage in Browse ('5') + RecurrenceEditor
+	await page.click('[data-testid="sidebar-create-btn"]');
+	const createModal = page.locator('[data-testid="create-modal"]');
+	await createModal.waitFor({ state: "visible" });
 
-	// 6a) Create Recurrence Rules in Create ('1') -> Recurring Task tab (hidden mode, Date Type + Start Date)
-	await page.click('[data-testid="new-task-mode-recurrence"]');
-	await page.waitForSelector('[data-testid="create-recurrence-form"]');
-	assert.equal(await page.locator("#rec-mode").count(), 0);
-	assert.equal(await page.locator('[data-testid="rec-create-priority-star"]').count(), 0);
-	assert.equal(await page.locator('[data-testid="rec-create-alert"]').getAttribute("role"), "switch");
-	assert.equal(await page.locator('[data-testid="rec-create-alert"]').getAttribute("aria-checked"), "false");
-	assert.equal(await page.locator('#rec-anchor-field option[value="deferUntil"]').count(), 0);
+	// 6a) Create Recurrence Rules in Create Modal -> Recurring Task tab (hidden mode, Date Type + Start Date)
+	await createModal.locator('[data-testid="new-task-mode-recurrence"]').click();
+	await createModal.locator('[data-testid="create-recurrence-form"]').waitFor({ state: "visible" });
+	assert.equal(await createModal.locator("#rec-mode").count(), 0);
+	assert.equal(await createModal.locator('[data-testid="rec-create-priority-star"]').count(), 0);
+	assert.equal(await createModal.locator('[data-testid="rec-create-alert"]').getAttribute("role"), "switch");
+	assert.equal(await createModal.locator('[data-testid="rec-create-alert"]').getAttribute("aria-checked"), "false");
+	assert.equal(await createModal.locator('#rec-anchor-field option[value="deferUntil"]').count(), 0);
 
-	await page.fill("#rec-title", "Daily Filter Check");
-	await page.fill("#rec-notes", "Filter check routine");
+	await createModal.locator("#rec-title").fill("Daily Filter Check");
+	await createModal.locator("#rec-notes").fill("Filter check routine");
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
-	await page.fill("#rec-every", "1");
-	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
-	await page.locator('[data-testid="rec-create-success"]', { hasText: "已新建并放入：全部 · 周期任务" }).waitFor({ state: "visible" });
+	await createModal.locator("#rec-every").fill("1");
+	await createModal.locator('[data-testid="create-recurrence-form"] button[type="submit"]').click();
+	await createModal.locator('[data-testid="rec-create-success"]', { hasText: "已新建并放入：全部 · 周期任务" }).waitFor({ state: "visible" });
 
-	await page.fill("#rec-title", "Disposable Rule");
+	await createModal.locator("#rec-title").fill("Disposable Rule");
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
-	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
-	await page.locator('[data-testid="rec-create-success"]', { hasText: "已新建并放入：全部 · 周期任务" }).waitFor({ state: "visible" });
+	await createModal.locator('[data-testid="create-recurrence-form"] button[type="submit"]').click();
+	await createModal.locator('[data-testid="rec-create-success"]', { hasText: "已新建并放入：全部 · 周期任务" }).waitFor({ state: "visible" });
 
-	// 6b) Create Projects in Create ('1') -> Project tab (collapsed quick-create creates Active project directly; expand reveals StatusRadioGroup & Deadline)
-	await page.click('[data-testid="new-task-mode-project"]');
-	await page.waitForSelector('[data-testid="create-project-form"]');
-	assert.equal(await page.locator('[data-testid="proj-create-details"]').count(), 0);
-	const projExpandToggle = page.locator('[data-testid="proj-create-expand-toggle"]');
+	// 6b) Create Projects in Create Modal -> Project tab (collapsed quick-create creates Active project directly; expand reveals StatusRadioGroup & Deadline)
+	await createModal.locator('[data-testid="new-task-mode-project"]').click();
+	await createModal.locator('[data-testid="create-project-form"]').waitFor({ state: "visible" });
+	assert.equal(await createModal.locator('[data-testid="proj-create-details"]').count(), 0);
+	const projExpandToggle = createModal.locator('[data-testid="proj-create-expand-toggle"]');
 	assert.equal(await projExpandToggle.textContent(), "▾");
 	await projExpandToggle.click();
 	assert.equal(await projExpandToggle.textContent(), "▴");
-	assert.equal(await page.locator("#proj-lead").count(), 0);
-	assert.equal(await page.locator('[data-testid="proj-create-alert"]').count(), 0);
-	assert.equal(await page.locator('[data-testid="proj-create-status-Active"]').isChecked(), true);
-	await page.fill("#proj-title", "Buffer Launch");
-	await page.click('[data-testid="proj-create-area-area-work"]');
-	await page.selectOption("#proj-dl-kind", "date");
-	await page.locator("#proj-lead").waitFor({ state: "visible" });
-	await page.locator('[data-testid="proj-create-alert"]').waitFor({ state: "visible" });
-	assert.equal(await page.locator('[data-testid="proj-create-alert"]').getAttribute("aria-checked"), "false");
-	await page.fill("#proj-lead", "3");
+	assert.equal(await createModal.locator("#proj-lead").count(), 0);
+	assert.equal(await createModal.locator('[data-testid="proj-create-alert"]').count(), 0);
+	assert.equal(await createModal.locator('[data-testid="proj-create-status-Active"]').isChecked(), true);
+	await createModal.locator("#proj-title").fill("Buffer Launch");
+	await createModal.locator('[data-testid="proj-create-area-area-work"]').click();
+	await createModal.locator("#proj-dl-kind").selectOption("date");
+	await createModal.locator("#proj-lead").waitFor({ state: "visible" });
+	await createModal.locator('[data-testid="proj-create-alert"]').waitFor({ state: "visible" });
+	assert.equal(await createModal.locator('[data-testid="proj-create-alert"]').getAttribute("aria-checked"), "false");
+	await createModal.locator("#proj-lead").fill("3");
 	await pickCalendarDate(page, "#proj-dl-date", deadlineDate);
-	await page.click('[data-testid="create-project-form"] button[type="submit"]');
-	await page.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：前瞻 · 项目缓冲" }).waitFor({ state: "visible" });
+	await createModal.locator('[data-testid="create-project-form"] button[type="submit"]').click();
+	await createModal.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：前瞻 · 项目缓冲" }).waitFor({ state: "visible" });
 
 	await projExpandToggle.click();
-	await page.fill("#proj-title", "Disposable Project");
-	await page.click('[data-testid="create-project-form"] button[type="submit"]');
-	await page.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：全部 · 项目" }).waitFor({ state: "visible" });
+	await createModal.locator("#proj-title").fill("Disposable Project");
+	await createModal.locator('[data-testid="create-project-form"] button[type="submit"]').click();
+	await createModal.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：全部 · 项目" }).waitFor({ state: "visible" });
+	await page.keyboard.press("Escape");
+	await createModal.waitFor({ state: "detached" });
 
 	// 6c) Switch to Browse ('5') -> verify Round 8 no h2, no redundant subtab h3, "周期任务" subtab, Search & Sort, RecurrenceEditor, Projects, Closed, Trash
 	await page.keyboard.press("5");
@@ -1046,6 +1061,7 @@ try {
 	});
 	await apCard.waitFor({ state: "visible" });
 	assert.equal(await page.locator('button:has-text("已重审")').count(), 0);
+	await apCard.locator('[data-testid^="review-active-more-"]').click();
 	await apCard.locator('[data-testid^="review-active-inactive-"]').click();
 	await apCard.waitFor({ state: "detached" });
 	// Now only 5 tasks remain -> pagination bar disappears cleanly
@@ -1180,7 +1196,8 @@ try {
 	await page.waitForSelector('main[data-ready="settings"]');
 	await page.click('[data-testid="lang-btn-en"]');
 	assert.equal(await page.evaluate(() => localStorage.getItem("gtd.lang")), "en");
-	assert.equal(await page.locator('[data-testid="tab-inbox"]').textContent(), "Create");
+	assert.ok((await page.locator('[data-testid="tab-inbox"]').textContent())?.startsWith("Inbox"));
+	assert.ok((await page.locator('[data-testid="sidebar-create-btn"]').textContent())?.includes("New"));
 	assert.equal(await page.locator('[data-testid="tab-projects"]').textContent(), "All");
 	assert.equal(await page.locator('label[for="set-ip-aging"]').textContent(), "Aging Days");
 	assert.equal(await page.locator('text=/Vacation/i').count(), 0);

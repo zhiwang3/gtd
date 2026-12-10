@@ -52,6 +52,7 @@ import {
 	type UpdateSettingsPayload,
 } from "./api.js";
 import { FIXED_AREAS, DEFAULT_AREA_ID, DEFAULT_WAITING_ON, ensureFixedAreas, getAreaLabel, isFixedAreaId } from "./areas.js";
+import { CreateModal } from "./components/CreateModal.js";
 import { InboxView, type CaptureClarifiedTaskPayload } from "./components/InboxView.js";
 import { LookaheadView } from "./components/LookaheadView.js";
 import { ProjectEditor } from "./components/ProjectEditor.js";
@@ -65,6 +66,7 @@ import { UiBadge } from "./components/UiBadge.js";
 import { I18nProvider, formatAlertLevelLabel, useHasI18nProvider, useI18n } from "./i18n.js";
 import { resolveGlobalShortcut, WORKSPACE_TABS, type WorkspaceTab } from "./keyboard.js";
 import { UiConfigProvider, useHasUiConfigProvider } from "./ui-config.js";
+import { isRecurringSeriesEndingCheckNeeded } from "./validation.js";
 
 const ENABLE_DEV_UI_CALIBRATOR =
 	import.meta.env.DEV && import.meta.env.VITE_ENABLE_UI_CALIBRATOR === "true";
@@ -110,9 +112,12 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 	const { lang, setLang, t } = useI18n();
 
 	const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
+	const [createModalOpen, setCreateModalOpen] = useState(false);
 	const [selectedTaskId, setSelectedTaskId] = useState<TaskId | null>(null);
 	const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
 	const [selectedRecurrenceId, setSelectedRecurrenceId] = useState<RecurrenceRuleId | null>(null);
+	const createModalOpenRef = useRef(createModalOpen);
+	createModalOpenRef.current = createModalOpen;
 	const selectedTaskIdRef = useRef(selectedTaskId);
 	selectedTaskIdRef.current = selectedTaskId;
 	const selectedProjectIdRef = useRef(selectedProjectId);
@@ -229,6 +234,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 	useLayoutEffect(() => {
 		const onKeyDown = (e: KeyboardEvent): void => {
 			const hasModal =
+				createModalOpenRef.current ||
 				selectedTaskIdRef.current !== null ||
 				selectedProjectIdRef.current !== null ||
 				selectedRecurrenceIdRef.current !== null;
@@ -249,7 +255,9 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 			e.preventDefault();
 			switch (action.kind) {
 				case "close_modal":
-					if (selectedTaskIdRef.current !== null) {
+					if (createModalOpenRef.current) {
+						setCreateModalOpen(false);
+					} else if (selectedTaskIdRef.current !== null) {
 						setSelectedTaskId(null);
 					} else if (selectedProjectIdRef.current !== null) {
 						setSelectedProjectId(null);
@@ -361,7 +369,11 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		async (task: Task): Promise<void> => {
 			await runMutation(async () => {
 				let targetVersion = task.version;
-				if (task.lifecycle.status === "Waiting" || task.lifecycle.status === "Someday") {
+				if (
+					task.lifecycle.status === "Inbox" ||
+					task.lifecycle.status === "Waiting" ||
+					task.lifecycle.status === "Someday"
+				) {
 					const res = await api.transitionTask(task.id, {
 						targetStatus: "Active",
 						expectedVersion: task.version,
@@ -372,6 +384,40 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				}
 				await api.commitForToday(task.id, { expectedVersion: targetVersion });
 			});
+		},
+		[api, runMutation],
+	);
+
+	const handleCompleteTask = useCallback(
+		async (task: Task): Promise<void> => {
+			await runMutation(async () => {
+				let targetVersion = task.version;
+				if (task.lifecycle.status === "Inbox" || task.lifecycle.status === "Someday") {
+					const res = await api.transitionTask(task.id, {
+						targetStatus: "Active",
+						expectedVersion: task.version,
+					});
+					if (res.status === "applied") {
+						targetVersion = res.task.version;
+					}
+				}
+				await api.transitionTask(task.id, {
+					targetStatus: "Done",
+					expectedVersion: targetVersion,
+				});
+			});
+		},
+		[api, runMutation],
+	);
+
+	const handleSoftDeleteTaskEntity = useCallback(
+		async (task: Task): Promise<void> => {
+			await runMutation(() =>
+				api.softDeleteTask(task.id, {
+					expectedVersion: task.version,
+					...(isRecurringSeriesEndingCheckNeeded(task) ? { seriesAction: "end_series" as const } : {}),
+				}),
+			);
 		},
 		[api, runMutation],
 	);
@@ -545,24 +591,100 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 			? liveAreas.find((a) => a.id === activeFocusId)
 			: undefined;
 
+	const sidebarTabs = useMemo(
+		() => WORKSPACE_TABS.filter((tab) => tab.id !== "settings"),
+		[],
+	);
+
 	return (
 		<div className="app-shell">
-			<header className="app-header">
-				<div className="app-header-inner">
-					<div className="brand-cluster">
-						<span
-							className="brand-mark"
-							data-i18n-key={import.meta.env.DEV ? "common.gtdMark" : undefined}
+			<aside className="app-sidebar" data-testid="app-sidebar">
+				<div className="sidebar-top">
+					<div className="sidebar-brand-row">
+						<div className="brand-cluster">
+							<span
+								className="brand-mark"
+								data-i18n-key={import.meta.env.DEV ? "common.gtdMark" : undefined}
+							>
+								{t.common.gtdMark}
+							</span>
+							<strong
+								className="sidebar-workspace-label"
+								data-i18n-key={import.meta.env.DEV ? "common.workspaceLabel" : undefined}
+							>
+								{t.common.workspaceLabel}
+							</strong>
+						</div>
+						<button
+							type="button"
+							className="btn btn-primary btn-sm"
+							data-testid="sidebar-create-btn"
+							data-i18n-key={import.meta.env.DEV ? "createModal.openBtn" : undefined}
+							onClick={() => setCreateModalOpen(true)}
 						>
-							{t.common.gtdMark}
-						</span>
-						<h1 data-i18n-key={import.meta.env.DEV ? "common.appTitle" : undefined}>
-							{t.common.appTitle}
-						</h1>
+							+ {t.createModal.openBtn}
+						</button>
 					</div>
 
-					<div className="header-controls">
-						<div className="chip-group" role="group" aria-label={t.header.langSwitchAria}>
+					<nav className="sidebar-nav" aria-label={t.header.navAriaLabel}>
+						{sidebarTabs.map((tab) => {
+							const isActive = activeTab === tab.id;
+							let badgeCount: number | null = null;
+							if (tab.id === "inbox" && inboxCount > 0) badgeCount = inboxCount;
+							if (tab.id === "review" && conflictCount > 0) badgeCount = conflictCount;
+
+							return (
+								<button
+									key={tab.id}
+									type="button"
+									data-testid={`tab-${tab.id}`}
+									data-i18n-key={import.meta.env.DEV ? `tabs.${tab.id}` : undefined}
+									className={`sidebar-item ${isActive ? "sidebar-item-active" : ""}`}
+									aria-current={isActive ? "page" : undefined}
+									onClick={() => switchTab(tab.id)}
+								>
+									<span>{t.tabs[tab.id]}</span>
+									{badgeCount !== null ? (
+										<UiBadge
+											category={tab.id === "review" ? "conflict" : "count"}
+											className={`badge ${tab.id === "review" ? "badge-danger" : "badge-neutral"}`}
+										>
+											{badgeCount}
+										</UiBadge>
+									) : null}
+								</button>
+							);
+						})}
+					</nav>
+				</div>
+
+				<div className="sidebar-footer">
+					{snapshot !== null ? (
+						<select
+							aria-label={t.header.focusAriaLabel}
+							className="header-select sidebar-focus-select"
+							value={snapshot.settings.activeAreaId ?? ""}
+							onChange={(e) => {
+								const nextArea = e.target.value ? (e.target.value as AreaId) : null;
+								void runMutation(() => api.updateSettings({ activeAreaId: nextArea }));
+							}}
+						>
+							<option value="">{t.header.focusAllAreas}</option>
+							{FIXED_AREAS.map((area) => (
+								<option key={area.id} value={area.id}>
+									{t.header.focusPrefix(getAreaLabel(area.id, lang, area[lang]))}
+								</option>
+							))}
+							{legacyFocusArea !== undefined ? (
+								<option value={legacyFocusArea.id}>
+									{t.header.focusPrefix(legacyFocusArea.name)}
+								</option>
+							) : null}
+						</select>
+					) : null}
+
+					<div className="sidebar-footer-row">
+						<div className="chip-group sidebar-lang-group" role="group" aria-label={t.header.langSwitchAria}>
 							<button
 								type="button"
 								data-testid="header-lang-zh"
@@ -583,66 +705,24 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							</button>
 						</div>
 
-						{snapshot !== null ? (
-							<select
-								aria-label={t.header.focusAriaLabel}
-								className="header-select"
-								value={snapshot.settings.activeAreaId ?? ""}
-								onChange={(e) => {
-									const nextArea = e.target.value ? (e.target.value as AreaId) : null;
-									void runMutation(() => api.updateSettings({ activeAreaId: nextArea }));
-								}}
-							>
-								<option value="">{t.header.focusAllAreas}</option>
-								{FIXED_AREAS.map((area) => (
-									<option key={area.id} value={area.id}>
-										{t.header.focusPrefix(getAreaLabel(area.id, lang, area[lang]))}
-									</option>
-								))}
-								{legacyFocusArea !== undefined ? (
-									<option value={legacyFocusArea.id}>
-										{t.header.focusPrefix(legacyFocusArea.name)}
-									</option>
-								) : null}
-							</select>
-						) : null}
+						<button
+							type="button"
+							data-testid="tab-settings"
+							aria-label={t.tabs.settings}
+							title={t.tabs.settings}
+							aria-current={activeTab === "settings" ? "page" : undefined}
+							className={`sidebar-gear-btn ${activeTab === "settings" ? "sidebar-gear-btn-active" : ""}`}
+							onClick={() => switchTab("settings")}
+						>
+							⚙
+						</button>
 					</div>
 				</div>
+			</aside>
 
-				<nav className="nav-rail" aria-label={t.header.navAriaLabel}>
-					{WORKSPACE_TABS.map((tab) => {
-						const isActive = activeTab === tab.id;
-						let badgeCount: number | null = null;
-						if (tab.id === "inbox" && inboxCount > 0) badgeCount = inboxCount;
-						if (tab.id === "review" && conflictCount > 0) badgeCount = conflictCount;
-
-						return (
-							<button
-								key={tab.id}
-								type="button"
-								data-testid={`tab-${tab.id}`}
-								data-i18n-key={import.meta.env.DEV ? `tabs.${tab.id}` : undefined}
-								className={`nav-tab ${isActive ? "nav-tab-active" : ""}`}
-								aria-current={isActive ? "page" : undefined}
-								onClick={() => switchTab(tab.id)}
-							>
-								<span>{t.tabs[tab.id]}</span>
-								{badgeCount !== null ? (
-									<UiBadge
-										category={tab.id === "review" ? "conflict" : "count"}
-										className={`badge ${tab.id === "review" ? "badge-danger" : "badge-neutral"}`}
-									>
-										{badgeCount}
-									</UiBadge>
-								) : null}
-							</button>
-						);
-					})}
-				</nav>
-			</header>
-
-			{/* Global Daemon Offline / Conflict Banners / Active Alerts Strip */}
-			<div className="alerts-strip">
+			<div className="app-content">
+				{/* Global Daemon Offline / Conflict Banners / Active Alerts Strip */}
+				<div className="alerts-strip">
 				{offlineMessage !== null ? (
 					<div className="alert-banner alert-banner-critical" role="alert" data-testid="daemon-offline-banner">
 						<div>
@@ -777,15 +857,13 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onTriageTask={(taskId: TaskId, payload: TriageTaskPayload) =>
 							runMutation(() => api.triageTask(taskId, payload)).then(() => undefined)
 						}
-						onCreateProject={(payload: CreateProjectPayload) =>
-							runMutation(() => api.createProject(payload)).then(() => undefined)
+						onCompleteTask={handleCompleteTask}
+						onAddToToday={handleReviewAddToToday}
+						onMoveToInactive={handleReviewMoveToInactive}
+						onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload) =>
+							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
-						onCreateRecurrence={(payload: CreateRecurrencePayload) =>
-							runMutation(() => api.createRecurrence(payload).then((res) => res.rule))
-						}
-						onUpdateRecurrence={(ruleId: RecurrenceRuleId, payload: UpdateRecurrencePayload) =>
-							runMutation(() => api.updateRecurrence(ruleId, payload).then((res) => res.rule))
-						}
+						onSoftDeleteTask={handleSoftDeleteTaskEntity}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 					/>
@@ -801,6 +879,8 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						}
 						onAddToToday={handleAddToToday}
 						onRemoveFromToday={handleRemoveFromToday}
+						onMoveToInactive={handleReviewMoveToInactive}
+						onSoftDeleteTask={handleSoftDeleteTaskEntity}
 						onBatchOverdueTriage={(items: readonly BatchOverdueTriagePayloadItem[]) =>
 							runMutation(() => api.batchOverdueTriage(items)).then(() => undefined)
 						}
@@ -814,9 +894,11 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						projects={snapshot.projects}
 						clock={clock}
 						onAddToToday={handleAddToToday}
+						onMoveToInactive={handleReviewMoveToInactive}
 						onTransitionTask={(taskId, payload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
+						onSoftDeleteTask={handleSoftDeleteTaskEntity}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
@@ -832,8 +914,10 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						onTransitionTask={(taskId, payload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
+						onCompleteTask={handleCompleteTask}
 						onAddToToday={handleReviewAddToToday}
 						onMoveToInactive={handleReviewMoveToInactive}
+						onSoftDeleteTask={handleSoftDeleteTaskEntity}
 						onResolveConflict={(originalTaskId: TaskId, payload: ResolveConflictPayload) =>
 							runMutation(() => api.resolveConflict(originalTaskId, payload)).then(() => undefined)
 						}
@@ -849,6 +933,13 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						recurrenceRules={snapshot.recurrenceRules}
 						clock={clock}
 						onCreateProjectTask={handleCreateProjectTask}
+						onCompleteTask={handleCompleteTask}
+						onAddToToday={handleReviewAddToToday}
+						onMoveToInactive={handleReviewMoveToInactive}
+						onTransitionTask={(taskId, payload) =>
+							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
+						}
+						onSoftDeleteTask={handleSoftDeleteTaskEntity}
 						onRestoreTask={(taskId: TaskId, payload: RestoreTaskPayload) =>
 							runMutation(() =>
 								api.restoreTask(taskId, {
@@ -888,6 +979,30 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 					</div>
 				)}
 			</main>
+			</div>
+
+			<CreateModal
+				open={createModalOpen}
+				projects={snapshot?.projects ?? []}
+				clock={clock}
+				defaultAlertLevel={snapshot?.settings.defaultAlertLevel}
+				lookaheadHorizonDays={snapshot?.settings.lookaheadHorizonDays}
+				idPrefix={activeTab === "inbox" ? "modal-qc" : "inline-qc"}
+				onClose={() => setCreateModalOpen(false)}
+				onCaptureTask={(payload: CaptureTaskPayload) =>
+					runMutation(() => api.captureTask(payload)).then(() => undefined)
+				}
+				onCaptureClarifiedTask={handleCaptureClarifiedTask}
+				onCreateProject={(payload: CreateProjectPayload) =>
+					runMutation(() => api.createProject(payload)).then(() => undefined)
+				}
+				onCreateRecurrence={(payload: CreateRecurrencePayload) =>
+					runMutation(() => api.createRecurrence(payload).then((res) => res.rule))
+				}
+				onUpdateRecurrence={(ruleId: RecurrenceRuleId, payload: UpdateRecurrencePayload) =>
+					runMutation(() => api.updateRecurrence(ruleId, payload).then((res) => res.rule))
+				}
+			/>
 
 			<TaskEditor
 				task={selectedTask}

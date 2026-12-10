@@ -17,8 +17,11 @@ import {
 	useI18n,
 } from "../i18n.js";
 import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
+import { CompleteCircleButton } from "./CompleteCircleButton.js";
+import { ItemSubtitle } from "./ItemSubtitle.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
+import { RowOverflowMenu } from "./RowOverflowMenu.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
 
@@ -32,10 +35,12 @@ export interface LookaheadViewProps {
 		expectedVersion: number,
 		activateIfWaiting?: boolean,
 	) => Promise<void>;
+	readonly onMoveToInactive?: ((task: Task) => Promise<void>) | undefined;
 	readonly onTransitionTask: (
 		taskId: TaskId,
-		payload: Pick<TransitionTaskPayload, "targetStatus" | "expectedVersion">,
+		payload: TransitionTaskPayload,
 	) => Promise<void>;
+	readonly onSoftDeleteTask?: ((task: Task) => Promise<void>) | undefined;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
 	readonly onOpenProject: (projectId: ProjectId) => void;
@@ -47,7 +52,9 @@ export function LookaheadView({
 	projects,
 	clock,
 	onAddToToday,
+	onMoveToInactive,
 	onTransitionTask,
+	onSoftDeleteTask,
 	onTogglePriority,
 	onOpenTask,
 	onOpenProject,
@@ -97,21 +104,48 @@ export function LookaheadView({
 				>
 					{t.todayToggle.addToToday}
 				</button>
-				<button
-					type="button"
-					className="btn btn-ghost btn-sm"
-					data-testid={`lookahead-done-${task.id}`}
-					data-i18n-key={import.meta.env.DEV ? "sharedActions.complete" : undefined}
-					onClick={() =>
-						void onTransitionTask(task.id, {
-							targetStatus: "Done",
-							expectedVersion: task.version,
-						})
-					}
-				>
-					{t.lookahead.done}
-				</button>
 				<PriorityStarButton task={task} onTogglePriority={onTogglePriority} />
+				<RowOverflowMenu
+					testId={`lookahead-more-${task.id}`}
+					items={[
+						...(onMoveToInactive !== undefined
+							? [
+									{
+										key: "inactive",
+										label: t.review.moveToInactive,
+										i18nKey: "sharedActions.setInactive",
+										testId: `lookahead-inactive-${task.id}`,
+										onClick: () => onMoveToInactive(task),
+									},
+								]
+							: []),
+						{
+							key: "abandon",
+							label: t.today.drop,
+							i18nKey: "sharedActions.abandon",
+							danger: true,
+							testId: `lookahead-abandon-${task.id}`,
+							onClick: () =>
+								onTransitionTask(task.id, {
+									targetStatus: "Dropped",
+									dropReason: "cancelled",
+									expectedVersion: task.version,
+								}),
+						},
+						...(onSoftDeleteTask !== undefined
+							? [
+									{
+										key: "delete",
+										label: t.common.delete,
+										i18nKey: "sharedActions.delete",
+										danger: true,
+										testId: `lookahead-delete-${task.id}`,
+										onClick: () => onSoftDeleteTask(task),
+									},
+								]
+							: []),
+					]}
+				/>
 			</div>
 		);
 	}
@@ -190,12 +224,11 @@ export function LookaheadView({
 												<span className="muted-text">({t.review.clickAgainToEdit})</span>
 											) : null}
 										</div>
-										<div className="task-meta-line">
-											<span>
-												{t.lookahead.hardDeadlineAnchorLabel}{" "}
-												{formatLocalDate(buffer.anchorDeadlineDate, lang)}
-											</span>
-										</div>
+										<ItemSubtitle
+											dateText={`${t.lookahead.hardDeadlineAnchorLabel} ${formatLocalDate(buffer.anchorDeadlineDate, lang)}`}
+											notes={proj?.notes}
+											testId={`buffer-subtitle-${buffer.projectId}`}
+										/>
 									</div>
 								</div>
 								{isExpanded ? (
@@ -278,30 +311,37 @@ export function LookaheadView({
 							}}
 						>
 							<div className="task-row">
-								<div className="task-title-block">
-									<div className="task-title-line">
-										<AlertColorBar
-											alertLevel={item.task.alertLevel}
-											hasDate={taskHasDate(item.task)}
+								<div className="task-main">
+									<AlertColorBar
+										alertLevel={item.task.alertLevel}
+										hasDate={taskHasDate(item.task)}
+									/>
+									<CompleteCircleButton
+										testId={`lookahead-done-${item.task.id}`}
+										onComplete={() =>
+											onTransitionTask(item.task.id, {
+												targetStatus: "Done",
+												expectedVersion: item.task.version,
+											})
+										}
+									/>
+									<div className="task-title-block">
+										<div className="task-title-line">
+											<span className="task-title">{item.task.title}</span>
+											{item.isActiveNow ? (
+												<UiBadge category="warning" i18nKey="lookahead.warningActive" className="badge badge-warn">
+													{t.lookahead.warningActive}
+												</UiBadge>
+											) : (
+												<UiBadge category="warning" i18nKey="lookahead.upcomingLead" className="badge badge-neutral">
+													{t.lookahead.upcomingLead}
+												</UiBadge>
+											)}
+										</div>
+										<ItemSubtitle
+											dateText={`${t.lookahead.warnStart}: ${formatUtcLocalized(item.warningStartUtc, DEFAULT_BEIJING_TZ, lang)} · ${t.lookahead.breachAt}: ${formatUtcLocalized(item.breachUtc, DEFAULT_BEIJING_TZ, lang)}`}
+											notes={item.task.notes}
 										/>
-										<span className="task-title">{item.task.title}</span>
-										{item.isActiveNow ? (
-											<UiBadge category="warning" i18nKey="lookahead.warningActive" className="badge badge-warn">
-												{t.lookahead.warningActive}
-											</UiBadge>
-										) : (
-											<UiBadge category="warning" i18nKey="lookahead.upcomingLead" className="badge badge-neutral">
-												{t.lookahead.upcomingLead}
-											</UiBadge>
-										)}
-									</div>
-									<div className="task-meta-line">
-										<span>
-											{t.lookahead.warnStart}: {formatUtcLocalized(item.warningStartUtc, DEFAULT_BEIJING_TZ, lang)}
-										</span>
-										<span>
-											{t.lookahead.breachAt}: {formatUtcLocalized(item.breachUtc, DEFAULT_BEIJING_TZ, lang)}
-										</span>
 									</div>
 								</div>
 								{renderLookaheadTaskActions(item.task)}
@@ -334,26 +374,38 @@ export function LookaheadView({
 							}}
 						>
 							<div className="task-row">
-								<div className="task-title-block">
-									<div className="task-title-line">
-										<AlertColorBar
-											alertLevel={item.task.alertLevel}
-											hasDate={taskHasDate(item.task)}
+								<div className="task-main">
+									<AlertColorBar
+										alertLevel={item.task.alertLevel}
+										hasDate={taskHasDate(item.task)}
+									/>
+									<CompleteCircleButton
+										testId={`lookahead-done-${item.task.id}`}
+										onComplete={() =>
+											onTransitionTask(item.task.id, {
+												targetStatus: "Done",
+												expectedVersion: item.task.version,
+											})
+										}
+									/>
+									<div className="task-title-block">
+										<div className="task-title-line">
+											<span className="task-title">{item.task.title}</span>
+											{item.isOverdue ? (
+												<UiBadge category="overdueKind" i18nKey="lookahead.overdue" className="badge badge-danger">
+													{t.lookahead.overdue}
+												</UiBadge>
+											) : null}
+										</div>
+										<ItemSubtitle
+											dateText={
+												item.task.hardDeadline !== null
+													? `${t.lookahead.anchorDate}: ${formatDeadline(item.task.hardDeadline, clock, lang)}`
+													: `${t.lookahead.anchorDate}: ${formatLocalDate(item.anchorDate, lang)}`
+											}
+											dateOverdue={item.isOverdue}
+											notes={item.task.notes}
 										/>
-										<span className="task-title">{item.task.title}</span>
-										{item.isOverdue ? (
-											<UiBadge category="overdueKind" i18nKey="lookahead.overdue" className="badge badge-danger">
-												{t.lookahead.overdue}
-											</UiBadge>
-										) : null}
-									</div>
-									<div className="task-meta-line">
-										<span>
-											{t.lookahead.anchorDate}: {formatLocalDate(item.anchorDate, lang)}
-										</span>
-										{item.task.hardDeadline !== null ? (
-											<span>{formatDeadline(item.task.hardDeadline, clock, lang)}</span>
-										) : null}
 									</div>
 								</div>
 								{renderLookaheadTaskActions(item.task)}
@@ -386,30 +438,41 @@ export function LookaheadView({
 							}}
 						>
 							<div className="task-row">
-								<div className="task-title-block">
-									<div className="task-title-line">
-										<AlertColorBar
-											alertLevel={item.task.alertLevel}
-											hasDate={taskHasDate(item.task)}
-										/>
-										<span className="task-title">{item.task.title}</span>
-										{item.isPastDue ? (
-											<UiBadge category="overdueKind" i18nKey="today.pastScheduled" className="badge badge-warn">
-												{t.today.pastScheduled}
+								<div className="task-main">
+									<AlertColorBar
+										alertLevel={item.task.alertLevel}
+										hasDate={taskHasDate(item.task)}
+									/>
+									<CompleteCircleButton
+										testId={`lookahead-done-${item.task.id}`}
+										onComplete={() =>
+											onTransitionTask(item.task.id, {
+												targetStatus: "Done",
+												expectedVersion: item.task.version,
+											})
+										}
+									/>
+									<div className="task-title-block">
+										<div className="task-title-line">
+											<span className="task-title">{item.task.title}</span>
+											{item.isPastDue ? (
+												<UiBadge category="overdueKind" i18nKey="today.pastScheduled" className="badge badge-warn">
+													{t.today.pastScheduled}
+												</UiBadge>
+											) : null}
+											<UiBadge
+												category="status"
+												i18nKey={`taskStatus.${item.task.lifecycle.status}`}
+												className="badge badge-neutral"
+											>
+												{t.taskStatus[item.task.lifecycle.status]}
 											</UiBadge>
-										) : null}
-										<UiBadge
-											category="status"
-											i18nKey={`taskStatus.${item.task.lifecycle.status}`}
-											className="badge badge-neutral"
-										>
-											{t.taskStatus[item.task.lifecycle.status]}
-										</UiBadge>
-									</div>
-									<div className="task-meta-line">
-										<span>
-											{t.lookahead.scheduledLabel}: {formatLocalDate(item.scheduled, lang)}
-										</span>
+										</div>
+										<ItemSubtitle
+											dateText={`${t.lookahead.scheduledLabel}: ${formatLocalDate(item.scheduled, lang)}`}
+											dateOverdue={item.isPastDue}
+											notes={item.task.notes}
+										/>
 									</div>
 								</div>
 								{renderLookaheadTaskActions(item.task)}
@@ -442,23 +505,33 @@ export function LookaheadView({
 							}}
 						>
 							<div className="task-row">
-								<div className="task-title-block">
-									<div className="task-title-line">
-										<AlertColorBar
-											alertLevel={item.task.alertLevel}
-											hasDate={taskHasDate(item.task)}
+								<div className="task-main">
+									<AlertColorBar
+										alertLevel={item.task.alertLevel}
+										hasDate={taskHasDate(item.task)}
+									/>
+									<CompleteCircleButton
+										testId={`lookahead-done-${item.task.id}`}
+										onComplete={() =>
+											onTransitionTask(item.task.id, {
+												targetStatus: "Done",
+												expectedVersion: item.task.version,
+											})
+										}
+									/>
+									<div className="task-title-block">
+										<div className="task-title-line">
+											<span className="task-title">{item.task.title}</span>
+											{item.isDueNow ? (
+												<UiBadge category="dueKind" i18nKey="lookahead.followUpDue" className="badge badge-warn">
+													{t.lookahead.followUpDue}
+												</UiBadge>
+											) : null}
+										</div>
+										<ItemSubtitle
+											dateText={`${t.lookahead.followUpAt}: ${formatUtcLocalized(item.followUpAt, DEFAULT_BEIJING_TZ, lang)}`}
+											notes={item.task.notes}
 										/>
-										<span className="task-title">{item.task.title}</span>
-										{item.isDueNow ? (
-											<UiBadge category="dueKind" i18nKey="lookahead.followUpDue" className="badge badge-warn">
-												{t.lookahead.followUpDue}
-											</UiBadge>
-										) : null}
-									</div>
-									<div className="task-meta-line">
-										<span>
-											{t.lookahead.followUpAt}: {formatUtcLocalized(item.followUpAt, DEFAULT_BEIJING_TZ, lang)}
-										</span>
 									</div>
 								</div>
 								{renderLookaheadTaskActions(item.task)}

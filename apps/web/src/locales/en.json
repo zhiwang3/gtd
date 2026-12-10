@@ -28,11 +28,18 @@
 	"common": {
 		"appTitle": "",
 		"gtdMark": "GTD",
+		"workspaceLabel": "Workspace",
+		"moreActions": "More actions",
 		"loadingWorkspace": "Loading workspace...",
 		"waitingForDaemon": "Waiting for GTD daemon...",
 		"none": "None",
 		"versionPrefix": "v",
 		"idPrefix": "id:"
+	},
+	"createModal": {
+		"heading": "Create",
+		"closeAria": "Close create dialog",
+		"openBtn": "New"
 	},
 	"header": {
 		"daemonOffline": "Daemon Offline",
@@ -49,7 +56,7 @@
 		"unmarkImportant": "Remove important mark"
 	},
 	"tabs": {
-		"inbox": "Create",
+		"inbox": "Inbox",
 		"today": "Today",
 		"lookahead": "Lookahead",
 		"review": "Review",
@@ -224,8 +231,8 @@
 		"invalidLeadDays": "Warning lead days must be a non-negative integer."
 	},
 	"inbox": {
-		"title": "Create",
-		"subtitlePrefix": "Create tasks, projects, or recurring tasks, and triage unprocessed inbox items. Default alert level:",
+		"title": "Inbox",
+		"subtitlePrefix": "Triage unprocessed inbox items. Default alert level:",
 		"defaultAlertLabel": "Default alert level",
 		"modeQuick": "Task",
 		"modeProject": "Project",

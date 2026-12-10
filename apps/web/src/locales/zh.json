@@ -28,11 +28,18 @@
 	"common": {
 		"appTitle": "",
 		"gtdMark": "GTD",
+		"workspaceLabel": "工作区",
+		"moreActions": "更多操作",
 		"loadingWorkspace": "正在加载工作区...",
 		"waitingForDaemon": "正在等待 GTD 守护进程...",
 		"none": "无",
 		"versionPrefix": "v",
 		"idPrefix": "ID:"
+	},
+	"createModal": {
+		"heading": "新建",
+		"closeAria": "关闭新建弹窗",
+		"openBtn": "新建"
 	},
 	"header": {
 		"daemonOffline": "守护进程离线",
@@ -49,7 +56,7 @@
 		"unmarkImportant": "取消重要标记"
 	},
 	"tabs": {
-		"inbox": "新建",
+		"inbox": "收集箱",
 		"today": "今日",
 		"lookahead": "前瞻",
 		"review": "回顾",
@@ -224,8 +231,8 @@
 		"invalidLeadDays": "提前预警天数必须为非负整数。"
 	},
 	"inbox": {
-		"title": "新建",
-		"subtitlePrefix": "创建任务、项目或周期任务，并整理收集箱待办事项。默认提醒方式：",
+		"title": "收集箱",
+		"subtitlePrefix": "整理收集箱待办事项。默认提醒方式：",
 		"defaultAlertLabel": "默认提醒",
 		"modeQuick": "任务",
 		"modeProject": "项目",
