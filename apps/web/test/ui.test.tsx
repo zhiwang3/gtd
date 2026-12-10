@@ -815,6 +815,8 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		expect(screen.queryByRole("button", { name: "暂停" })).toBeNull();
 		expect(screen.queryByTestId("edit-task-today-1")).toBeNull();
 		expect(screen.queryByRole("group", { name: zh.today.tagFilterAria })).toBeNull();
+		expect(screen.queryByRole("group", { name: zh.today.areaFilterAria })).toBeNull();
+		expect(zh.today.recurringBadge).toBe("周期");
 		expect(screen.getByTestId("today-view")).not.toHaveTextContent(/America\/New_York|Asia\/Shanghai|普通|重要|不急|正在进行|InProgress|就绪|Ready|计划|今日承诺|温和逾期清理/);
 
 		// Committed section ("今日任务 (3)") combines legacy InProgress, Active, and Waiting items
@@ -2178,11 +2180,16 @@ describe("Review 4-Section MECE Layout, Aging Badges, and Pool Quick Actions", (
 
 		render(<App api={api} initialTab="review" pollAlertsMs={0} />);
 
-		// Summary counters match MECE totals (excluding inactive recurrences); conflicts section, inbox badge, and openProjects button are hidden
-		expect(await screen.findByTestId("review-stat-exceptions")).toHaveTextContent("1");
-		expect(screen.getByTestId("review-stat-active-pool")).toHaveTextContent("3");
-		expect(screen.getByTestId("review-stat-waiting-pool")).toHaveTextContent("3");
-		expect(screen.getByTestId("review-stat-inactive-pool")).toHaveTextContent("2");
+		// Top summary stat boxes are removed; section headings carry MECE totals (excluding inactive recurrences); conflicts section, inbox badge, and openProjects button are hidden
+		await screen.findByTestId("review-view");
+		expect(screen.queryByTestId("review-stat-exceptions")).toBeNull();
+		expect(screen.queryByTestId("review-stat-active-pool")).toBeNull();
+		expect(screen.queryByTestId("review-stat-waiting-pool")).toBeNull();
+		expect(screen.queryByTestId("review-stat-inactive-pool")).toBeNull();
+		expect(screen.getByTestId("review-exceptions-section")).toHaveTextContent("(1)");
+		expect(screen.getByTestId("review-active-pool-section")).toHaveTextContent("(3)");
+		expect(screen.getByTestId("review-waiting-pool-section")).toHaveTextContent("(3)");
+		expect(screen.getByTestId("review-inactive-toggle")).toHaveTextContent("(2)");
 		expect(screen.queryByTestId("review-conflicts-section")).toBeNull();
 		expect(screen.queryByTestId("review-inbox-badge")).toBeNull();
 		expect(screen.queryByRole("button", { name: zh.review.openProjects })).toBeNull();

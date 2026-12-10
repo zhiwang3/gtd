@@ -352,7 +352,7 @@
 		"scheduledDateError": "请选择新的开始日期。",
 		"followUpDateError": "请选择新的跟进日期与时间。",
 		"waitError": "等待状态必须填写等待对象。",
-		"recurringBadge": "重复",
+		"recurringBadge": "周期",
 		"quickAddPlaceholder": "输入任务名称...",
 		"quickAddSubmit": "加入今日",
 		"quickAddAria": "快速新建今日任务"

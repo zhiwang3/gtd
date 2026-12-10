@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import {
 	addCalendarDays,
 	resolveLocalDateTimeInTz,
@@ -18,7 +18,7 @@ import {
 	type TodayWindowItem,
 } from "@gtd/domain";
 import type { BatchOverdueTriagePayloadItem, TransitionTaskPayload } from "../api.js";
-import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ, FIXED_AREAS, getAreaLabel, isFixedAreaId } from "../areas.js";
+import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ, getAreaLabel } from "../areas.js";
 import {
 	formatDeadline,
 	formatLocalDate,
@@ -97,11 +97,6 @@ export function TodayView({
 	onOpenTask,
 }: TodayViewProps) {
 	const { lang, t } = useI18n();
-	const [areaFilter, setAreaFilter] = useState<string>(today.activeAreaId ?? "__all__");
-
-	useEffect(() => {
-		setAreaFilter(today.activeAreaId ?? "__all__");
-	}, [today.activeAreaId]);
 
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [busyTaskId, setBusyTaskId] = useState<TaskId | null>(null);
@@ -128,32 +123,22 @@ export function TodayView({
 	const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
 
 	function matchesFilters(effectiveAreaId: string | null): boolean {
-		if (areaFilter === "__focus__" && today.activeAreaId !== null && effectiveAreaId !== today.activeAreaId) {
-			return false;
-		}
-		if (
-			areaFilter !== "__all__" &&
-			areaFilter !== "__focus__" &&
-			effectiveAreaId !== areaFilter
-		) {
-			return false;
-		}
-		return true;
+		return today.activeAreaId === null || effectiveAreaId === today.activeAreaId;
 	}
 
 	const committedItems = useMemo(
 		() => today.items.filter((item) => matchesFilters(item.effectiveAreaId)),
-		[today.items, areaFilter, today.activeAreaId],
+		[today.items, today.activeAreaId],
 	);
 
 	const scheduledDueItems = useMemo(
 		() => today.scheduledDueItems.filter((item) => matchesFilters(item.effectiveAreaId)),
-		[today.scheduledDueItems, areaFilter, today.activeAreaId],
+		[today.scheduledDueItems, today.activeAreaId],
 	);
 
 	const overdueItems = useMemo(
 		() => today.overdueTriageItems.filter((item) => matchesFilters(item.effectiveAreaId)),
-		[today.overdueTriageItems, areaFilter, today.activeAreaId],
+		[today.overdueTriageItems, today.activeAreaId],
 	);
 
 	async function runTaskAction(taskId: TaskId, fn: () => Promise<void>): Promise<void> {
@@ -176,11 +161,7 @@ export function TodayView({
 			setQuickAddSuccess(null);
 			return;
 		}
-		const targetAreaId: AreaId = isFixedAreaId(areaFilter)
-			? areaFilter
-			: today.activeAreaId !== null
-				? today.activeAreaId
-				: DEFAULT_AREA_ID;
+		const targetAreaId: AreaId = today.activeAreaId ?? DEFAULT_AREA_ID;
 		setQuickAddError(null);
 		setQuickAddSuccess(null);
 		setQuickAddBusy(true);
@@ -416,45 +397,6 @@ export function TodayView({
 				<UiHint id="today.localDate" as="p" className="muted-text">
 					{t.today.localDateLine(formatLocalDate(today.localDate, lang))}
 				</UiHint>
-				<div className="panel-header">
-					<div className="filter-bar">
-						<div className="chip-group" role="group" aria-label={t.today.areaFilterAria}>
-							<button
-								type="button"
-								className={`chip ${areaFilter === "__all__" ? "chip-active" : ""}`}
-								data-i18n-key={import.meta.env.DEV ? "today.allAreas" : undefined}
-								onClick={() => setAreaFilter("__all__")}
-							>
-								{t.today.allAreas}
-							</button>
-							{today.activeAreaId !== null ? (
-								<button
-									type="button"
-									className={`chip ${areaFilter === "__focus__" ? "chip-active" : ""}`}
-									onClick={() => setAreaFilter("__focus__")}
-								>
-									{t.today.activeFocus(
-										getAreaLabel(
-											today.activeAreaId,
-											lang,
-											areaById.get(today.activeAreaId)?.name,
-										),
-									)}
-								</button>
-							) : null}
-							{FIXED_AREAS.map((area) => (
-								<button
-									key={area.id}
-									type="button"
-									className={`chip ${areaFilter === area.id ? "chip-active" : ""}`}
-									onClick={() => setAreaFilter(area.id)}
-								>
-									{area[lang]}
-								</button>
-							))}
-						</div>
-					</div>
-				</div>
 
 				{today.wipExceeded ? (
 					<div className="alert-inline alert-warn" role="alert" data-testid="wip-warning-banner">

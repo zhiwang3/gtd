@@ -484,38 +484,11 @@ export function ReviewView({
 
 	return (
 		<section className="stack-lg" data-testid="review-view">
-			{/* Top Summary Header */}
+			{/* Top Toolbar */}
 			<div className="panel">
 				<UiHint id="review.reviewDate" as="p" className="muted-text">
 					{t.review.reviewDateLine(formatLocalDate(review.localDate, lang))}
 				</UiHint>
-
-				<div className="summary-grid mono">
-					<div className="stat-box" data-testid="review-stat-exceptions">
-						<span data-i18n-key={import.meta.env.DEV ? "review.stats.exceptions" : undefined}>
-							{t.review.stats.exceptions}
-						</span>
-						<strong>{exceptionsCount}</strong>
-					</div>
-					<div className="stat-box" data-testid="review-stat-active-pool">
-						<span data-i18n-key={import.meta.env.DEV ? "review.stats.activePool" : undefined}>
-							{t.review.stats.activePool}
-						</span>
-						<strong>{activePoolCount}</strong>
-					</div>
-					<div className="stat-box" data-testid="review-stat-waiting-pool">
-						<span data-i18n-key={import.meta.env.DEV ? "review.stats.waitingPool" : undefined}>
-							{t.review.stats.waitingPool}
-						</span>
-						<strong>{waitingPoolCount}</strong>
-					</div>
-					<div className="stat-box" data-testid="review-stat-inactive-pool">
-						<span data-i18n-key={import.meta.env.DEV ? "review.stats.inactivePool" : undefined}>
-							{t.review.stats.inactivePool}
-						</span>
-						<strong>{inactiveTotal}</strong>
-					</div>
-				</div>
 
 				<div className="review-toolbar">
 					<select
