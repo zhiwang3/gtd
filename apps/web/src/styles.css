@@ -1258,6 +1258,43 @@ select {
 	color: var(--surface);
 }
 
+.quick-create-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.quick-create-input {
+	flex: 1;
+	min-width: 0;
+}
+
+.quick-create-expand-btn {
+	flex-shrink: 0;
+	min-width: 34px;
+	height: 33px;
+	padding: 0 8px;
+	line-height: 1;
+	font-size: 14px;
+}
+
+.quick-create-expand-btn-open {
+	background: var(--primary-soft);
+	border-color: var(--primary);
+	color: var(--primary);
+}
+
+.quick-create-details {
+	padding-top: 10px;
+	border-top: 1px solid var(--border);
+}
+
+.interval-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 6px;
+}
+
 .alert-color-bar {
 	display: inline-block;
 	width: 4px;

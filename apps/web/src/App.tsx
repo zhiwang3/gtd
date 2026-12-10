@@ -16,6 +16,7 @@ import {
 	type AreaId,
 	type ClockContext,
 	type DomainSnapshot,
+	type IsoUtc,
 	type LookaheadWindow,
 	type ProjectId,
 	type RecurrenceRule,
@@ -50,8 +51,8 @@ import {
 	type UpdateRecurrencePayload,
 	type UpdateSettingsPayload,
 } from "./api.js";
-import { FIXED_AREAS, ensureFixedAreas, getAreaLabel, isFixedAreaId } from "./areas.js";
-import { InboxView } from "./components/InboxView.js";
+import { FIXED_AREAS, DEFAULT_AREA_ID, DEFAULT_WAITING_ON, ensureFixedAreas, getAreaLabel, isFixedAreaId } from "./areas.js";
+import { InboxView, type CaptureClarifiedTaskPayload } from "./components/InboxView.js";
 import { LookaheadView } from "./components/LookaheadView.js";
 import { ProjectEditor } from "./components/ProjectEditor.js";
 import { ProjectsDagView } from "./components/ProjectsDagView.js";
@@ -410,6 +411,43 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		[api, runMutation],
 	);
 
+	const handleCaptureClarifiedTask = useCallback(
+		async (payload: CaptureClarifiedTaskPayload): Promise<void> => {
+			await runMutation(async () => {
+				const captured = await api.captureTask(payload.capture);
+				if (payload.targetStatus !== "Inbox") {
+					await api.triageTask(captured.task.id, {
+						expectedVersion: captured.task.version,
+						targetStatus: payload.targetStatus,
+						...(payload.targetStatus === "Waiting"
+							? {
+									waitingOn: DEFAULT_WAITING_ON,
+									followUpAt: payload.followUpAt ?? null,
+								}
+							: {}),
+					});
+				}
+			});
+		},
+		[api, runMutation],
+	);
+
+	const handleQuickAddToToday = useCallback(
+		async (title: string, areaId: AreaId): Promise<void> => {
+			await runMutation(async () => {
+				const captured = await api.captureTask({ title, areaId, alertLevel: "Silent" });
+				const triaged = await api.triageTask(captured.task.id, {
+					targetStatus: "Active",
+					expectedVersion: captured.task.version,
+				});
+				const nextVersion =
+					triaged.status === "applied" ? triaged.task.version : captured.task.version + 1;
+				await api.commitForToday(captured.task.id, { expectedVersion: nextVersion });
+			});
+		},
+		[api, runMutation],
+	);
+
 	const activeAlerts = useMemo(
 		() => buildActiveAlertEntries(alerts, snapshot),
 		[alerts, snapshot],
@@ -731,9 +769,11 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						areas={snapshot.areas}
 						clock={clock}
 						defaultAlertLevel={snapshot.settings.defaultAlertLevel}
+						lookaheadHorizonDays={snapshot.settings.lookaheadHorizonDays}
 						onCaptureTask={(payload: CaptureTaskPayload) =>
 							runMutation(() => api.captureTask(payload)).then(() => undefined)
 						}
+						onCaptureClarifiedTask={handleCaptureClarifiedTask}
 						onTriageTask={(taskId: TaskId, payload: TriageTaskPayload) =>
 							runMutation(() => api.triageTask(taskId, payload)).then(() => undefined)
 						}
@@ -755,6 +795,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						projects={snapshot.projects}
 						areas={snapshot.areas}
 						clock={clock}
+						onQuickAddToToday={handleQuickAddToToday}
 						onTransitionTask={(taskId: TaskId, payload: TransitionTaskPayload) =>
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}

@@ -1,18 +1,24 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type {
-	AlertLevel,
-	Area,
-	AreaId,
-	ClockContext,
-	PlainDate,
-	Project,
-	ProjectId,
-	RecurrenceAnchorField,
-	RecurrenceRule,
-	RecurrenceRuleId,
-	RecurrenceUnit,
-	Task,
-	TaskId,
+import {
+	addCalendarDays,
+	deadlineBreachUtc,
+	resolveLocalDateTimeInTz,
+	utcToLocalDateTimeInTz,
+	type AlertLevel,
+	type AnchoredDeadline,
+	type Area,
+	type AreaId,
+	type ClockContext,
+	type IsoUtc,
+	type PlainDate,
+	type Project,
+	type ProjectId,
+	type RecurrenceAnchorField,
+	type RecurrenceRule,
+	type RecurrenceRuleId,
+	type RecurrenceUnit,
+	type Task,
+	type TaskId,
 } from "@gtd/domain";
 import type {
 	CaptureTaskPayload,
@@ -27,6 +33,7 @@ import {
 	formatDeadline,
 	formatLocalDate,
 	useI18n,
+	type Translations,
 } from "../i18n.js";
 import {
 	createEmptyDeadlineDraft,
@@ -37,14 +44,28 @@ import {
 import { AlertColorBar, taskHasDate } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
+import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PaginatedList } from "./PaginatedList.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 import { PriorityStarButton } from "./PriorityStarButton.js";
+import {
+	CANONICAL_CREATE_PROJECT_STATUS_ORDER,
+	CANONICAL_CREATE_TASK_STATUS_ORDER,
+	CANONICAL_RECURRENCE_STATUS_ORDER,
+	StatusRadioGroup,
+} from "./StatusRadioGroup.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
 
 type CreationMode = "quick" | "project" | "recurrence";
+export type CreateTaskTargetStatus = "Inbox" | "Active" | "Waiting" | "Someday";
+
+export interface CaptureClarifiedTaskPayload {
+	readonly capture: CaptureTaskPayload;
+	readonly targetStatus: CreateTaskTargetStatus;
+	readonly followUpAt?: IsoUtc | null | undefined;
+}
 
 export interface InboxViewProps {
 	readonly tasks: readonly Task[];
@@ -52,7 +73,9 @@ export interface InboxViewProps {
 	readonly areas: readonly Area[];
 	readonly clock: ClockContext;
 	readonly defaultAlertLevel?: AlertLevel | undefined;
+	readonly lookaheadHorizonDays?: number | undefined;
 	readonly onCaptureTask: (payload: CaptureTaskPayload) => Promise<void>;
+	readonly onCaptureClarifiedTask?: ((payload: CaptureClarifiedTaskPayload) => Promise<void>) | undefined;
 	readonly onTriageTask: (taskId: TaskId, payload: TriageTaskPayload) => Promise<void>;
 	readonly onCreateProject: (payload: CreateProjectPayload) => Promise<void>;
 	readonly onCreateRecurrence: (payload: CreateRecurrencePayload) => Promise<RecurrenceRule | void>;
@@ -64,13 +87,118 @@ export interface InboxViewProps {
 	readonly onOpenTask: (taskId: TaskId) => void;
 }
 
+function resolveTaskDestinationLabel(
+	params: {
+		readonly targetStatus: CreateTaskTargetStatus;
+		readonly parentProject: Project | null;
+		readonly scheduled: PlainDate | "";
+		readonly hardDeadline: AnchoredDeadline | null;
+		readonly warningLeadDays: number | null;
+		readonly followUpAt: IsoUtc | "";
+	},
+	clock: ClockContext,
+	lookaheadHorizonDays: number,
+	inboxT: Translations["inbox"],
+): string {
+	const { targetStatus, parentProject, scheduled, hardDeadline, warningLeadDays, followUpAt } = params;
+	if (targetStatus === "Inbox") {
+		return inboxT.destInbox;
+	}
+	if (targetStatus === "Someday") {
+		return inboxT.destReviewInactive;
+	}
+
+	const nowMs = Date.parse(clock.nowUtc);
+	const todayLocal = clock.localDate;
+	const horizonEndDate = addCalendarDays(todayLocal, lookaheadHorizonDays);
+	const horizonEndMs = Date.parse(resolveLocalDateTimeInTz(horizonEndDate, "23:59:59", clock.tz));
+	const parentOnHold = parentProject?.status === "OnHold";
+
+	if (targetStatus === "Waiting") {
+		if (!parentOnHold && followUpAt !== "") {
+			const followUpMs = Date.parse(followUpAt);
+			const followUpLocalDate = utcToLocalDateTimeInTz(followUpAt, clock.tz).date;
+			if (followUpLocalDate < todayLocal || followUpMs < nowMs) {
+				return inboxT.destTodayOverdue;
+			}
+			if (followUpLocalDate === todayLocal) {
+				return inboxT.destTodayDue;
+			}
+			if (followUpMs <= horizonEndMs) {
+				return inboxT.destLookaheadFollowUps;
+			}
+		}
+		if (hardDeadline !== null) {
+			const breachUtc = deadlineBreachUtc(hardDeadline);
+			const breachMs = Date.parse(breachUtc);
+			const effDate =
+				hardDeadline.kind === "date"
+					? hardDeadline.date
+					: utcToLocalDateTimeInTz(breachUtc, clock.tz).date;
+			if ((hardDeadline.kind === "date" && hardDeadline.date < todayLocal) || breachMs < nowMs) {
+				return inboxT.destTodayOverdue;
+			}
+			if (effDate === todayLocal) {
+				return inboxT.destTodayDue;
+			}
+		}
+		return parentOnHold ? inboxT.destReviewInactive : inboxT.destReviewWaiting;
+	}
+
+	// Active
+	if (hardDeadline !== null) {
+		const breachUtc = deadlineBreachUtc(hardDeadline);
+		const breachMs = Date.parse(breachUtc);
+		const effDate =
+			hardDeadline.kind === "date"
+				? hardDeadline.date
+				: utcToLocalDateTimeInTz(breachUtc, clock.tz).date;
+		if ((hardDeadline.kind === "date" && hardDeadline.date < todayLocal) || breachMs < nowMs) {
+			return inboxT.destTodayOverdue;
+		}
+		if (effDate === todayLocal) {
+			return inboxT.destTodayDue;
+		}
+	}
+
+	if (scheduled !== "") {
+		if (scheduled < todayLocal) {
+			return inboxT.destTodayOverdue;
+		}
+		if (scheduled === todayLocal && !parentOnHold) {
+			return inboxT.destTodayDue;
+		}
+	}
+
+	if (hardDeadline !== null) {
+		const breachUtc = deadlineBreachUtc(hardDeadline);
+		const breachMs = Date.parse(breachUtc);
+		const effDate =
+			hardDeadline.kind === "date"
+				? hardDeadline.date
+				: utcToLocalDateTimeInTz(breachUtc, clock.tz).date;
+		const leadMs = Math.max(0, warningLeadDays ?? 0) * 86_400_000;
+		if (effDate > todayLocal && (breachMs <= horizonEndMs || breachMs - leadMs <= horizonEndMs)) {
+			return inboxT.destLookahead;
+		}
+	}
+
+	if (scheduled !== "" && scheduled > todayLocal && scheduled <= horizonEndDate) {
+		return inboxT.destLookahead;
+	}
+
+	return parentOnHold ? inboxT.destReviewInactive : inboxT.destReviewActive;
+}
+
 export function InboxView({
 	tasks,
 	projects,
 	areas,
 	clock,
 	defaultAlertLevel = "Silent",
+	lookaheadHorizonDays = 7,
 	onCaptureTask,
+	onCaptureClarifiedTask,
 	onTriageTask,
 	onCreateProject,
 	onCreateRecurrence,
@@ -82,8 +210,11 @@ export function InboxView({
 	const [mode, setMode] = useState<CreationMode>("quick");
 
 	// Task creation form
+	const [taskExpanded, setTaskExpanded] = useState(false);
 	const [inlineTitle, setInlineTitle] = useState("");
 	const [inlineNotes, setInlineNotes] = useState("");
+	const [inlineProjectId, setInlineProjectId] = useState("");
+	const [inlineStatus, setInlineStatus] = useState<CreateTaskTargetStatus>("Active");
 	const [inlineAreaId, setInlineAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
 	const [inlinePopupAlert, setInlinePopupAlert] = useState(defaultAlertLevel === "Critical");
 	const [inlineScheduled, setInlineScheduled] = useState<PlainDate | "">("");
@@ -91,11 +222,13 @@ export function InboxView({
 		createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ),
 	);
 	const [inlineWarningLeadDays, setInlineWarningLeadDays] = useState("");
+	const [inlineFollowUpAt, setInlineFollowUpAt] = useState<IsoUtc | "">("");
 	const [inlineError, setInlineError] = useState<string | null>(null);
 	const [inlineSuccess, setInlineSuccess] = useState<string | null>(null);
 	const [inlineSubmitting, setInlineSubmitting] = useState(false);
 
 	// New Project form
+	const [projExpanded, setProjExpanded] = useState(false);
 	const [projTitle, setProjTitle] = useState("");
 	const [projNotes, setProjNotes] = useState("");
 	const [projAreaId, setProjAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
@@ -131,7 +264,11 @@ export function InboxView({
 		setRecPopupAlert(isCritical);
 	}, [defaultAlertLevel]);
 
-	const inlineHasDate = inlineScheduled !== "" || inlineDeadline.kind !== "none";
+	const inlineShowScheduling = inlineStatus === "Active" || inlineStatus === "Someday";
+	const inlineShowWaiting = inlineStatus === "Waiting";
+	const inlineHasDate =
+		(inlineShowScheduling && (inlineScheduled !== "" || inlineDeadline.kind !== "none")) ||
+		(inlineShowWaiting && inlineFollowUpAt !== "");
 	const projHasDate = projDeadline.kind !== "none";
 
 	// Unprocessed inbox list state
@@ -143,9 +280,15 @@ export function InboxView({
 		() => projects.filter((p) => p.deletedAt === null && p.conflictOf === null),
 		[projects],
 	);
+	const openProjects = useMemo(
+		() => liveProjects.filter((p) => p.status === "Active" || p.status === "OnHold"),
+		[liveProjects],
+	);
 	const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 	const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
 
+	const selectedInlineProject =
+		inlineProjectId !== "" ? (projectById.get(inlineProjectId as ProjectId) ?? null) : null;
 	const selectedRecProject =
 		recProjectId !== "" ? (projectById.get(recProjectId as ProjectId) ?? null) : null;
 
@@ -170,17 +313,40 @@ export function InboxView({
 			setInlineSuccess(null);
 			return;
 		}
-		const dlRes = parseDeadlineDraft(inlineDeadline, {
-			dateRequired: t.deadline.dateRequiredError,
-			instantRequired: t.deadline.instantRequiredError,
-		});
+
+		if (!taskExpanded) {
+			setInlineError(null);
+			setInlineSuccess(null);
+			setInlineSubmitting(true);
+			try {
+				await onCaptureTask({
+					title: trimmedTitle,
+					areaId: DEFAULT_AREA_ID,
+					alertLevel: "Silent",
+				});
+				setInlineTitle("");
+				setInlineSuccess(t.inbox.createdAndRouted(t.inbox.destInbox));
+			} catch (err) {
+				setInlineError(err instanceof Error ? err.message : t.quickCapture.failed);
+			} finally {
+				setInlineSubmitting(false);
+			}
+			return;
+		}
+
+		const dlRes = inlineShowScheduling
+			? parseDeadlineDraft(inlineDeadline, {
+					dateRequired: t.deadline.dateRequiredError,
+					instantRequired: t.deadline.instantRequiredError,
+				})
+			: ({ ok: true, value: null } as const);
 		if (!dlRes.ok) {
 			setInlineError(dlRes.error);
 			setInlineSuccess(null);
 			return;
 		}
 		const leadRes =
-			inlineDeadline.kind !== "none"
+			inlineShowScheduling && inlineDeadline.kind !== "none"
 				? parseOptionalPositiveIntField(inlineWarningLeadDays, 0, t.inbox.warningLeadDays, {
 						mustBeInt: t.settings.errors.mustBeInt,
 						minValue: t.settings.errors.minValue,
@@ -192,29 +358,58 @@ export function InboxView({
 			return;
 		}
 
+		const isProjBound = selectedInlineProject !== null;
+		const capturePayload: CaptureTaskPayload = {
+			title: trimmedTitle,
+			...(inlineNotes.trim().length > 0 ? { notes: inlineNotes.trim() } : {}),
+			...(isProjBound ? { projectId: selectedInlineProject.id } : { areaId: inlineAreaId }),
+			...(!isProjBound
+				? { alertLevel: inlineHasDate ? (inlinePopupAlert ? "Critical" : "Nudge") : "Silent" }
+				: {}),
+			...(inlineShowScheduling && inlineScheduled !== "" ? { scheduled: inlineScheduled } : {}),
+			...(inlineShowScheduling && dlRes.value !== null ? { hardDeadline: dlRes.value } : {}),
+			...(inlineShowScheduling && inlineDeadline.kind !== "none" && leadRes.value !== null
+				? { warningLeadDays: leadRes.value }
+				: {}),
+		};
+
 		setInlineError(null);
 		setInlineSuccess(null);
 		setInlineSubmitting(true);
 		try {
-			await onCaptureTask({
-				title: trimmedTitle,
-				...(inlineNotes.trim().length > 0 ? { notes: inlineNotes.trim() } : {}),
-				areaId: inlineAreaId,
-				alertLevel: inlineHasDate ? (inlinePopupAlert ? "Critical" : "Nudge") : "Silent",
-				...(inlineScheduled !== "" ? { scheduled: inlineScheduled } : {}),
-				...(dlRes.value !== null ? { hardDeadline: dlRes.value } : {}),
-				...(inlineDeadline.kind !== "none" && leadRes.value !== null
-					? { warningLeadDays: leadRes.value }
-					: {}),
-			});
+			if (onCaptureClarifiedTask !== undefined) {
+				await onCaptureClarifiedTask({
+					capture: capturePayload,
+					targetStatus: inlineStatus,
+					...(inlineShowWaiting ? { followUpAt: inlineFollowUpAt === "" ? null : inlineFollowUpAt } : {}),
+				});
+			} else {
+				await onCaptureTask(capturePayload);
+			}
+			const destLabel = resolveTaskDestinationLabel(
+				{
+					targetStatus: inlineStatus,
+					parentProject: selectedInlineProject,
+					scheduled: inlineShowScheduling ? inlineScheduled : "",
+					hardDeadline: inlineShowScheduling ? dlRes.value : null,
+					warningLeadDays: leadRes.value,
+					followUpAt: inlineShowWaiting ? inlineFollowUpAt : "",
+				},
+				clock,
+				lookaheadHorizonDays,
+				t.inbox,
+			);
 			setInlineTitle("");
 			setInlineNotes("");
+			setInlineProjectId("");
+			setInlineStatus("Active");
 			setInlineAreaId(DEFAULT_AREA_ID);
 			setInlinePopupAlert(defaultAlertLevel === "Critical");
 			setInlineScheduled("");
 			setInlineDeadline(createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ));
 			setInlineWarningLeadDays("");
-			setInlineSuccess(t.inbox.inlineCreated);
+			setInlineFollowUpAt("");
+			setInlineSuccess(t.inbox.createdAndRouted(destLabel));
 		} catch (err) {
 			setInlineError(err instanceof Error ? err.message : t.quickCapture.failed);
 		} finally {
@@ -224,11 +419,35 @@ export function InboxView({
 
 	async function handleCreateProject(e: FormEvent): Promise<void> {
 		e.preventDefault();
-		if (projTitle.trim().length === 0) {
+		const trimmedTitle = projTitle.trim();
+		if (trimmedTitle.length === 0) {
 			setProjError(t.projects.projectTitleError);
 			setProjSuccess(null);
 			return;
 		}
+
+		if (!projExpanded) {
+			setProjError(null);
+			setProjSuccess(null);
+			setProjSubmitting(true);
+			try {
+				await onCreateProject({
+					title: trimmedTitle,
+					status: "Active",
+					areaId: DEFAULT_AREA_ID,
+					alertLevel: "Silent",
+					hardDeadline: null,
+				});
+				setProjTitle("");
+				setProjSuccess(t.inbox.createdAndRouted(t.inbox.destBrowseProjects));
+			} catch (err) {
+				setProjError(err instanceof Error ? err.message : "Failed to create project.");
+			} finally {
+				setProjSubmitting(false);
+			}
+			return;
+		}
+
 		const dlRes = parseDeadlineDraft(projDeadline, {
 			dateRequired: t.deadline.dateRequiredError,
 			instantRequired: t.deadline.instantRequiredError,
@@ -256,7 +475,7 @@ export function InboxView({
 		setProjSubmitting(true);
 		try {
 			await onCreateProject({
-				title: projTitle.trim(),
+				title: trimmedTitle,
 				...(projNotes.trim().length > 0 ? { notes: projNotes.trim() } : {}),
 				status: projStatus,
 				areaId: projAreaId,
@@ -266,6 +485,12 @@ export function InboxView({
 					? { warningLeadDays: leadRes.value }
 					: {}),
 			});
+			const projDest =
+				projStatus === "OnHold"
+					? t.inbox.destReviewInactive
+					: dlRes.value !== null
+						? t.inbox.destLookaheadBuffers
+						: t.inbox.destBrowseProjects;
 			setProjTitle("");
 			setProjNotes("");
 			setProjAreaId(DEFAULT_AREA_ID);
@@ -273,7 +498,7 @@ export function InboxView({
 			setProjPopupAlert(defaultAlertLevel === "Critical");
 			setProjDeadline(createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ));
 			setProjWarningLeadDays("");
-			setProjSuccess(t.inbox.projectCreated);
+			setProjSuccess(t.inbox.createdAndRouted(projDest));
 		} catch (err) {
 			setProjError(err instanceof Error ? err.message : "Failed to create project.");
 		} finally {
@@ -322,6 +547,7 @@ export function InboxView({
 					expectedVersion: createdRule.version,
 				});
 			}
+			const recDest = !recActive ? t.inbox.destReviewInactive : t.inbox.destBrowseRecurrences;
 			setRecTitle("");
 			setRecNotes("");
 			setRecProjectId("");
@@ -332,7 +558,7 @@ export function InboxView({
 			setRecAnchorField("scheduled");
 			setRecEvery("1");
 			setRecUnit("week");
-			setRecSuccess(t.inbox.recurrenceCreated);
+			setRecSuccess(t.inbox.createdAndRouted(recDest));
 		} catch (err) {
 			setRecError(err instanceof Error ? err.message : "Failed to create recurrence series.");
 		} finally {
@@ -409,131 +635,28 @@ export function InboxView({
 						className="stack-md"
 						data-testid="inline-quick-create-form"
 					>
-						<div className="detail-grid">
-							<div className="span-2">
-								<label
-									htmlFor="inline-qc-title"
-									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "inbox.inlineTitleLabel" : undefined}
-								>
-									{t.inbox.inlineTitleLabel}
-								</label>
-								<input
-									id="inline-qc-title"
-									data-testid="inline-qc-title"
-									type="text"
-									placeholder={t.inbox.inlineTitlePlaceholder}
-									value={inlineTitle}
-									onChange={(e) => setInlineTitle(e.target.value)}
-								/>
-							</div>
-
-							<div className="span-2">
-								<label
-									htmlFor="inline-qc-notes"
-									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "inbox.notesLabel" : undefined}
-								>
-									{t.inbox.notesLabel}
-								</label>
-								<textarea
-									id="inline-qc-notes"
-									data-testid="inline-qc-notes"
-									rows={2}
-									placeholder={t.inbox.notesPlaceholder}
-									value={inlineNotes}
-									onChange={(e) => setInlineNotes(e.target.value)}
-								/>
-							</div>
-
-							<div className="span-2">
-								<span
-									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "inbox.area" : undefined}
-								>
-									{t.inbox.area}
-								</span>
-								<AreaRadioGroup
-									name="inline-qc-area"
-									value={inlineAreaId}
-									ariaLabel={t.inbox.area}
-									testIdPrefix="inline-qc-area"
-									onChange={(next) => {
-										if (next !== "") setInlineAreaId(next);
-									}}
-								/>
-							</div>
-
-							<div>
-								<label
-									htmlFor="inline-qc-scheduled"
-									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "inbox.scheduled" : undefined}
-								>
-									{t.inbox.scheduled}
-								</label>
-								<DatePicker
-									id="inline-qc-scheduled"
-									value={inlineScheduled}
-									referenceDate={clock.localDate}
-									ariaLabel={t.inbox.scheduled}
-									onChange={setInlineScheduled}
-								/>
-							</div>
-
-							<div>
-								<DeadlineEditor
-									idPrefix="inline-qc-dl"
-									value={inlineDeadline}
-									referenceDate={clock.localDate}
-									onChange={setInlineDeadline}
-								/>
-							</div>
-
-							{inlineDeadline.kind !== "none" ? (
-								<div>
-									<label
-										htmlFor="inline-qc-lead"
-										className="field-label"
-										data-i18n-key={import.meta.env.DEV ? "inbox.warningLeadDays" : undefined}
-									>
-										{t.inbox.warningLeadDays}
-									</label>
-									<input
-										id="inline-qc-lead"
-										data-testid="inline-qc-lead"
-										type="number"
-										min={0}
-										value={inlineWarningLeadDays}
-										onChange={(e) => setInlineWarningLeadDays(e.target.value)}
-									/>
-								</div>
-							) : null}
-
-							{inlineHasDate ? (
-								<div>
-									<PopupAlertDotToggle
-										id="inline-qc-alert"
-										testId="inline-qc-alert"
-										enabled={inlinePopupAlert}
-										onChange={setInlinePopupAlert}
-									/>
-								</div>
-							) : null}
-						</div>
-
-						{inlineError !== null ? (
-							<div className="alert-inline alert-danger" role="alert">
-								{inlineError}
-							</div>
-						) : null}
-						{inlineSuccess !== null ? (
-							<div className="alert-inline alert-success" role="status">
-								{inlineSuccess}
-							</div>
-						) : null}
-
-						<div className="btn-row-end">
+						<div className="quick-create-row">
+							<input
+								id="inline-qc-title"
+								data-testid="inline-qc-title"
+								className="quick-create-input"
+								type="text"
+								aria-label={t.inbox.inlineTitleLabel}
+								placeholder={t.inbox.inlineTitlePlaceholder}
+								value={inlineTitle}
+								onChange={(e) => setInlineTitle(e.target.value)}
+							/>
+							<button
+								type="button"
+								className={`btn btn-ghost quick-create-expand-btn ${taskExpanded ? "quick-create-expand-btn-open" : ""}`}
+								data-testid="inline-qc-expand-toggle"
+								aria-expanded={taskExpanded}
+								aria-label={taskExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
+								title={taskExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
+								onClick={() => setTaskExpanded((prev) => !prev)}
+							>
+								{taskExpanded ? "▴" : "▾"}
+							</button>
 							<button
 								type="submit"
 								className="btn btn-primary"
@@ -544,6 +667,203 @@ export function InboxView({
 								{inlineSubmitting ? t.inbox.inlineSubmitting : t.inbox.inlineSubmit}
 							</button>
 						</div>
+
+						{taskExpanded ? (
+							<div className="detail-grid quick-create-details" data-testid="inline-qc-details">
+								<div className="span-2">
+									<label
+										htmlFor="inline-qc-notes"
+										className="field-label"
+										data-i18n-key={import.meta.env.DEV ? "inbox.notesLabel" : undefined}
+									>
+										{t.inbox.notesLabel}
+									</label>
+									<textarea
+										id="inline-qc-notes"
+										data-testid="inline-qc-notes"
+										rows={2}
+										placeholder={t.inbox.notesPlaceholder}
+										value={inlineNotes}
+										onChange={(e) => setInlineNotes(e.target.value)}
+									/>
+								</div>
+
+								<div className="span-2">
+									<label
+										htmlFor="inline-qc-project"
+										className="field-label"
+										data-i18n-key={import.meta.env.DEV ? "inbox.project" : undefined}
+									>
+										{t.taskEditor.projectLabel}
+									</label>
+									<select
+										id="inline-qc-project"
+										data-testid="inline-qc-project"
+										value={inlineProjectId}
+										onChange={(e) => setInlineProjectId(e.target.value)}
+									>
+										<option value="">{t.common.none}</option>
+										{openProjects.map((p) => (
+											<option key={p.id} value={p.id}>
+												{p.title}
+											</option>
+										))}
+									</select>
+								</div>
+
+								<div className="span-2">
+									<span
+										className="field-label"
+										data-i18n-key={import.meta.env.DEV ? "inbox.area" : undefined}
+									>
+										{t.inbox.area}
+										{selectedInlineProject !== null ? (
+											<UiHint id="inbox.taskAreaDerived" as="span" className="muted-text">
+												{" "}
+												({t.taskEditor.derivedFromProject(selectedInlineProject.title)})
+											</UiHint>
+										) : null}
+									</span>
+									<AreaRadioGroup
+										name="inline-qc-area"
+										value={
+											selectedInlineProject !== null
+												? (selectedInlineProject.areaId ?? DEFAULT_AREA_ID)
+												: inlineAreaId
+										}
+										disabled={selectedInlineProject !== null}
+										ariaLabel={t.inbox.area}
+										testIdPrefix="inline-qc-area"
+										onChange={(next) => {
+											if (next !== "") setInlineAreaId(next);
+										}}
+									/>
+								</div>
+
+								<div className="span-2">
+									<span
+										className="field-label"
+										data-i18n-key={import.meta.env.DEV ? "inbox.statusLabel" : undefined}
+									>
+										{t.inbox.statusLabel}
+									</span>
+									<StatusRadioGroup
+										name="inline-qc-status"
+										value={inlineStatus}
+										options={CANONICAL_CREATE_TASK_STATUS_ORDER.map((st) => ({
+											value: st,
+											label: t.taskStatus[st],
+										}))}
+										ariaLabel={t.inbox.statusLabel}
+										testId="inline-qc-status"
+										testIdPrefix="inline-qc-status"
+										onChange={setInlineStatus}
+									/>
+								</div>
+
+								{inlineShowScheduling ? (
+									<>
+										<div>
+											<label
+												htmlFor="inline-qc-scheduled"
+												className="field-label"
+												data-i18n-key={import.meta.env.DEV ? "inbox.scheduled" : undefined}
+											>
+												{t.inbox.scheduled}
+											</label>
+											<DatePicker
+												id="inline-qc-scheduled"
+												value={inlineScheduled}
+												referenceDate={clock.localDate}
+												ariaLabel={t.inbox.scheduled}
+												onChange={setInlineScheduled}
+											/>
+										</div>
+
+										<div>
+											<DeadlineEditor
+												idPrefix="inline-qc-dl"
+												value={inlineDeadline}
+												referenceDate={clock.localDate}
+												onChange={setInlineDeadline}
+											/>
+										</div>
+
+										{inlineDeadline.kind !== "none" ? (
+											<div>
+												<label
+													htmlFor="inline-qc-lead"
+													className="field-label"
+													data-i18n-key={import.meta.env.DEV ? "inbox.warningLeadDays" : undefined}
+												>
+													{t.inbox.warningLeadDays}
+												</label>
+												<input
+													id="inline-qc-lead"
+													data-testid="inline-qc-lead"
+													type="number"
+													min={0}
+													value={inlineWarningLeadDays}
+													onChange={(e) => setInlineWarningLeadDays(e.target.value)}
+												/>
+											</div>
+										) : null}
+									</>
+								) : null}
+
+								{inlineShowWaiting ? (
+									<div className="span-2">
+										<label htmlFor="inline-qc-follow-up" className="field-label">
+											{t.inbox.followUpAt}
+										</label>
+										<DateTimePicker
+											id="inline-qc-follow-up"
+											value={inlineFollowUpAt}
+											tz={DEFAULT_BEIJING_TZ}
+											referenceDate={clock.localDate}
+											ariaLabel={t.inbox.followUpAt}
+											onChange={setInlineFollowUpAt}
+										/>
+									</div>
+								) : null}
+
+								{inlineHasDate ? (
+									<div>
+										<PopupAlertDotToggle
+											id="inline-qc-alert"
+											testId="inline-qc-alert"
+											enabled={
+												selectedInlineProject !== null
+													? selectedInlineProject.alertLevel === "Critical"
+													: inlinePopupAlert
+											}
+											disabled={selectedInlineProject !== null}
+											inheritedHint={
+												selectedInlineProject !== null
+													? t.taskEditor.derivedFromProject(selectedInlineProject.title)
+													: undefined
+											}
+											onChange={setInlinePopupAlert}
+										/>
+									</div>
+								) : null}
+							</div>
+						) : null}
+
+						{inlineError !== null ? (
+							<div className="alert-inline alert-danger" role="alert">
+								{inlineError}
+							</div>
+						) : null}
+						{inlineSuccess !== null ? (
+							<div
+								className="alert-inline alert-success"
+								role="status"
+								data-testid="inline-qc-success"
+							>
+								{inlineSuccess}
+							</div>
+						) : null}
 					</form>
 				) : null}
 
@@ -553,127 +873,28 @@ export function InboxView({
 						className="stack-md"
 						data-testid="create-project-form"
 					>
-						<div className="detail-grid">
-							<div className="span-2">
-								<label
-									htmlFor="proj-title"
-									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "projects.projectTitle" : undefined}
-								>
-									{t.projects.projectTitle}
-								</label>
-								<input
-									id="proj-title"
-									data-testid="proj-create-title"
-									type="text"
-									value={projTitle}
-									onChange={(e) => setProjTitle(e.target.value)}
-								/>
-							</div>
-
-							<div className="span-2">
-								<label
-									htmlFor="proj-notes"
-									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "projects.projectNotes" : undefined}
-								>
-									{t.projects.projectNotes}
-								</label>
-								<textarea
-									id="proj-notes"
-									data-testid="proj-create-notes"
-									rows={2}
-									placeholder={t.projects.projectNotesPlaceholder}
-									value={projNotes}
-									onChange={(e) => setProjNotes(e.target.value)}
-								/>
-							</div>
-
-							<div className="span-2">
-								<span
-									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "projects.area" : undefined}
-								>
-									{t.projects.area}
-								</span>
-								<AreaRadioGroup
-									name="proj-create-area"
-									value={projAreaId}
-									ariaLabel={t.projects.area}
-									testIdPrefix="proj-create-area"
-									onChange={(next) => {
-										if (next !== "") setProjAreaId(next);
-									}}
-								/>
-							</div>
-
-							<div>
-								<label
-									htmlFor="proj-status"
-									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "projects.initialStatus" : undefined}
-								>
-									{t.projects.initialStatus}
-								</label>
-								<select
-									id="proj-status"
-									data-testid="proj-create-status"
-									value={projStatus}
-									onChange={(e) => setProjStatus(e.target.value as "Active" | "OnHold")}
-								>
-									<option value="Active">{t.projectStatus.Active}</option>
-									<option value="OnHold">{t.projectStatus.OnHold}</option>
-								</select>
-							</div>
-
-							<div>
-								<DeadlineEditor
-									idPrefix="proj-dl"
-									value={projDeadline}
-									referenceDate={clock.localDate}
-									onChange={setProjDeadline}
-								/>
-							</div>
-
-							{projDeadline.kind !== "none" ? (
-								<>
-									<div>
-										<label htmlFor="proj-lead" className="field-label">
-											{t.inbox.warningLeadDays}
-										</label>
-										<input
-											id="proj-lead"
-											data-testid="proj-create-lead"
-											type="number"
-											min={0}
-											value={projWarningLeadDays}
-											onChange={(e) => setProjWarningLeadDays(e.target.value)}
-										/>
-									</div>
-									<div>
-										<PopupAlertDotToggle
-											id="proj-alert"
-											testId="proj-create-alert"
-											enabled={projPopupAlert}
-											onChange={setProjPopupAlert}
-										/>
-									</div>
-								</>
-							) : null}
-						</div>
-
-						{projError !== null ? (
-							<div className="alert-inline alert-danger" role="alert">
-								{projError}
-							</div>
-						) : null}
-						{projSuccess !== null ? (
-							<div className="alert-inline alert-success" role="status">
-								{projSuccess}
-							</div>
-						) : null}
-
-						<div className="btn-row-end">
+						<div className="quick-create-row">
+							<input
+								id="proj-title"
+								data-testid="proj-create-title"
+								className="quick-create-input"
+								type="text"
+								aria-label={t.projects.projectTitle}
+								placeholder={t.inbox.projectTitlePlaceholder}
+								value={projTitle}
+								onChange={(e) => setProjTitle(e.target.value)}
+							/>
+							<button
+								type="button"
+								className={`btn btn-ghost quick-create-expand-btn ${projExpanded ? "quick-create-expand-btn-open" : ""}`}
+								data-testid="proj-create-expand-toggle"
+								aria-expanded={projExpanded}
+								aria-label={projExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
+								title={projExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
+								onClick={() => setProjExpanded((prev) => !prev)}
+							>
+								{projExpanded ? "▴" : "▾"}
+							</button>
 							<button
 								type="submit"
 								className="btn btn-primary"
@@ -684,6 +905,117 @@ export function InboxView({
 								{projSubmitting ? t.projects.creating : t.projects.createProjectBtn}
 							</button>
 						</div>
+
+						{projExpanded ? (
+							<div className="detail-grid quick-create-details" data-testid="proj-create-details">
+								<div className="span-2">
+									<label
+										htmlFor="proj-notes"
+										className="field-label"
+										data-i18n-key={import.meta.env.DEV ? "projects.projectNotes" : undefined}
+									>
+										{t.projects.projectNotes}
+									</label>
+									<textarea
+										id="proj-notes"
+										data-testid="proj-create-notes"
+										rows={2}
+										placeholder={t.projects.projectNotesPlaceholder}
+										value={projNotes}
+										onChange={(e) => setProjNotes(e.target.value)}
+									/>
+								</div>
+
+								<div className="span-2">
+									<span
+										className="field-label"
+										data-i18n-key={import.meta.env.DEV ? "projects.area" : undefined}
+									>
+										{t.projects.area}
+									</span>
+									<AreaRadioGroup
+										name="proj-create-area"
+										value={projAreaId}
+										ariaLabel={t.projects.area}
+										testIdPrefix="proj-create-area"
+										onChange={(next) => {
+											if (next !== "") setProjAreaId(next);
+										}}
+									/>
+								</div>
+
+								<div className="span-2">
+									<span
+										className="field-label"
+										data-i18n-key={import.meta.env.DEV ? "projects.initialStatus" : undefined}
+									>
+										{t.projects.initialStatus}
+									</span>
+									<StatusRadioGroup
+										name="proj-create-status"
+										value={projStatus}
+										options={CANONICAL_CREATE_PROJECT_STATUS_ORDER.map((st) => ({
+											value: st,
+											label: t.projectStatus[st],
+										}))}
+										ariaLabel={t.projects.initialStatus}
+										testId="proj-create-status"
+										testIdPrefix="proj-create-status"
+										onChange={setProjStatus}
+									/>
+								</div>
+
+								<div className="span-2">
+									<DeadlineEditor
+										idPrefix="proj-dl"
+										value={projDeadline}
+										referenceDate={clock.localDate}
+										onChange={setProjDeadline}
+									/>
+								</div>
+
+								{projDeadline.kind !== "none" ? (
+									<>
+										<div>
+											<label htmlFor="proj-lead" className="field-label">
+												{t.inbox.warningLeadDays}
+											</label>
+											<input
+												id="proj-lead"
+												data-testid="proj-create-lead"
+												type="number"
+												min={0}
+												value={projWarningLeadDays}
+												onChange={(e) => setProjWarningLeadDays(e.target.value)}
+											/>
+										</div>
+										<div>
+											<PopupAlertDotToggle
+												id="proj-alert"
+												testId="proj-create-alert"
+												enabled={projPopupAlert}
+												onChange={setProjPopupAlert}
+											/>
+										</div>
+									</>
+								) : null}
+							</div>
+						) : null}
+
+						{projError !== null ? (
+							<div className="alert-inline alert-danger" role="alert">
+								{projError}
+							</div>
+						) : null}
+						{projSuccess !== null ? (
+							<div
+								className="alert-inline alert-success"
+								role="status"
+								data-testid="proj-create-success"
+							>
+								{projSuccess}
+							</div>
+						) : null}
 					</form>
 				) : null}
 
@@ -693,24 +1025,29 @@ export function InboxView({
 						className="stack-md"
 						data-testid="create-recurrence-form"
 					>
-						<div className="detail-grid">
-							<div className="span-2">
-								<label
-									htmlFor="rec-title"
-									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "projects.seriesTitle" : undefined}
-								>
-									{t.projects.seriesTitle}
-								</label>
-								<input
-									id="rec-title"
-									data-testid="rec-create-title"
-									type="text"
-									value={recTitle}
-									onChange={(e) => setRecTitle(e.target.value)}
-								/>
-							</div>
+						<div className="quick-create-row">
+							<input
+								id="rec-title"
+								data-testid="rec-create-title"
+								className="quick-create-input"
+								type="text"
+								aria-label={t.projects.seriesTitle}
+								placeholder={t.inbox.recurrenceTitlePlaceholder}
+								value={recTitle}
+								onChange={(e) => setRecTitle(e.target.value)}
+							/>
+							<button
+								type="submit"
+								className="btn btn-primary"
+								data-testid="rec-create-submit"
+								data-i18n-key={import.meta.env.DEV ? "sharedActions.create" : undefined}
+								disabled={recSubmitting}
+							>
+								{recSubmitting ? t.projects.creating : t.projects.createRecurrenceBtn}
+							</button>
+						</div>
 
+						<div className="detail-grid quick-create-details">
 							<div className="span-2">
 								<label
 									htmlFor="rec-notes"
@@ -747,13 +1084,11 @@ export function InboxView({
 									}}
 								>
 									<option value="">{t.common.none}</option>
-									{liveProjects
-										.filter((p) => p.status === "Active" || p.status === "OnHold")
-										.map((p) => (
-											<option key={p.id} value={p.id}>
-												{p.title}
-											</option>
-										))}
+									{openProjects.map((p) => (
+										<option key={p.id} value={p.id}>
+											{p.title}
+										</option>
+									))}
 								</select>
 							</div>
 
@@ -786,37 +1121,19 @@ export function InboxView({
 								/>
 							</div>
 
-							<div>
-								<label htmlFor="rec-active" className="field-label">
-									{t.recurrenceEditor.activeLabel}
-								</label>
-								<select
-									id="rec-active"
-									data-testid="rec-create-active"
+							<div className="span-2">
+								<span className="field-label">{t.recurrenceEditor.activeLabel}</span>
+								<StatusRadioGroup
+									name="rec-create-active"
 									value={recActive ? "true" : "false"}
-									onChange={(e) => setRecActive(e.target.value === "true")}
-								>
-									<option value="true">{t.recurrenceStatus.active}</option>
-									<option value="false">{t.recurrenceStatus.inactive}</option>
-								</select>
-							</div>
-
-							<div>
-								<PopupAlertDotToggle
-									id="rec-alert"
-									testId="rec-create-alert"
-									enabled={
-										selectedRecProject !== null
-											? selectedRecProject.alertLevel === "Critical"
-											: recPopupAlert
-									}
-									disabled={selectedRecProject !== null}
-									inheritedHint={
-										selectedRecProject !== null
-											? t.taskEditor.derivedFromProject(selectedRecProject.title)
-											: undefined
-									}
-									onChange={setRecPopupAlert}
+									options={CANONICAL_RECURRENCE_STATUS_ORDER.map((val) => ({
+										value: val,
+										label: val === "true" ? t.recurrenceStatus.active : t.recurrenceStatus.inactive,
+									}))}
+									ariaLabel={t.recurrenceEditor.activeLabel}
+									testId="rec-create-active"
+									testIdPrefix="rec-create-active"
+									onChange={(next) => setRecActive(next === "true")}
 								/>
 							</div>
 
@@ -848,11 +1165,11 @@ export function InboxView({
 								</select>
 							</div>
 
-							<div className="span-2">
+							<div>
 								<label htmlFor="rec-every" className="field-label">
 									{t.projects.everyUnit}
 								</label>
-								<div className="btn-row">
+								<div className="interval-row">
 									<input
 										id="rec-every"
 										type="number"
@@ -872,6 +1189,25 @@ export function InboxView({
 									</select>
 								</div>
 							</div>
+
+							<div>
+								<PopupAlertDotToggle
+									id="rec-alert"
+									testId="rec-create-alert"
+									enabled={
+										selectedRecProject !== null
+											? selectedRecProject.alertLevel === "Critical"
+											: recPopupAlert
+									}
+									disabled={selectedRecProject !== null}
+									inheritedHint={
+										selectedRecProject !== null
+											? t.taskEditor.derivedFromProject(selectedRecProject.title)
+											: undefined
+									}
+									onChange={setRecPopupAlert}
+								/>
+							</div>
 						</div>
 
 						{recError !== null ? (
@@ -880,22 +1216,14 @@ export function InboxView({
 							</div>
 						) : null}
 						{recSuccess !== null ? (
-							<div className="alert-inline alert-success" role="status">
+							<div
+								className="alert-inline alert-success"
+								role="status"
+								data-testid="rec-create-success"
+							>
 								{recSuccess}
 							</div>
 						) : null}
-
-						<div className="btn-row-end">
-							<button
-								type="submit"
-								className="btn btn-primary"
-								data-testid="rec-create-submit"
-								data-i18n-key={import.meta.env.DEV ? "sharedActions.create" : undefined}
-								disabled={recSubmitting}
-							>
-								{recSubmitting ? t.projects.creating : t.projects.createRecurrenceBtn}
-							</button>
-						</div>
 					</form>
 				) : null}
 			</div>

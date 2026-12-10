@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import {
 	isOpenLifecycleStatus,
 	type AlertLevel,
@@ -30,6 +30,7 @@ import { AlertColorBar, projectHasDate } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
+import { CANONICAL_PROJECT_STATUS_ORDER, StatusRadioGroup } from "./StatusRadioGroup.js";
 import type { MutationOptions } from "./TaskEditor.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
@@ -41,16 +42,8 @@ const ALLOWED_PROJECT_TRANSITIONS: Readonly<Record<ProjectStatus, readonly Proje
 	Dropped: ["Active"],
 };
 
-const PROJECT_STATUS_ORDER: readonly ProjectStatus[] = [
-	"Active",
-	"OnHold",
-	"Completed",
-	"Dropped",
-];
-
-function getAllowedProjectStatusOptions(status: ProjectStatus): readonly ProjectStatus[] {
-	const allowed = ALLOWED_PROJECT_TRANSITIONS[status];
-	return [status, ...PROJECT_STATUS_ORDER.filter((s) => s !== status && allowed.includes(s))];
+function getAllowedProjectStatusSet(status: ProjectStatus): ReadonlySet<ProjectStatus> {
+	return new Set<ProjectStatus>([status, ...ALLOWED_PROJECT_TRANSITIONS[status]]);
 }
 
 function deadlinesEqual(a: AnchoredDeadline | null, b: AnchoredDeadline | null): boolean {
@@ -89,7 +82,20 @@ export interface ProjectEditorProps {
 	readonly onRefresh?: (() => Promise<void>) | undefined;
 }
 
-export function ProjectEditor({
+export function ProjectEditor(props: ProjectEditorProps) {
+	if (props.project === null) {
+		return null;
+	}
+	return (
+		<ProjectEditorContent
+			key={`${props.project.id}:${props.project.version}:${props.project.status}`}
+			{...props}
+			project={props.project}
+		/>
+	);
+}
+
+function ProjectEditorContent({
 	project,
 	tasks,
 	recurrenceRules,
@@ -99,18 +105,20 @@ export function ProjectEditor({
 	onTransitionProject,
 	onSoftDeleteProject,
 	onRefresh,
-}: ProjectEditorProps) {
+}: Omit<ProjectEditorProps, "project"> & { readonly project: Project }) {
 	const { lang, t } = useI18n();
 
-	const [title, setTitle] = useState("");
-	const [notes, setNotes] = useState("");
-	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
-	const [selectedStatus, setSelectedStatus] = useState<ProjectStatus>("Active");
-	const [popupAlert, setPopupAlert] = useState(false);
+	const [title, setTitle] = useState(project.title);
+	const [notes, setNotes] = useState(project.notes);
+	const [areaId, setAreaId] = useState<AreaId>(project.areaId ?? DEFAULT_AREA_ID);
+	const [selectedStatus, setSelectedStatus] = useState<ProjectStatus>(project.status);
+	const [popupAlert, setPopupAlert] = useState(project.alertLevel === "Critical");
 	const [deadline, setDeadline] = useState<DeadlineDraft>(() =>
-		deadlineToDraft(null, DEFAULT_BEIJING_TZ),
+		deadlineToDraft(project.hardDeadline, DEFAULT_BEIJING_TZ),
 	);
-	const [warningLeadDays, setWarningLeadDays] = useState("");
+	const [warningLeadDays, setWarningLeadDays] = useState(
+		project.warningLeadDays !== null ? String(project.warningLeadDays) : "",
+	);
 
 	const [childDisp, setChildDisp] = useState<ProjectChildDisposition>("complete_remaining");
 	const [recDisp, setRecDisp] = useState<ProjectRecurrenceDisposition>("end_series");
@@ -120,29 +128,7 @@ export function ProjectEditor({
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
-	const projectId = project?.id ?? null;
-	const projectVersion = project?.version ?? 0;
-	const projectStatus = project?.status ?? null;
-
-	useEffect(() => {
-		if (project === null) {
-			return;
-		}
-		setTitle(project.title);
-		setNotes(project.notes);
-		setAreaId(project.areaId ?? DEFAULT_AREA_ID);
-		setSelectedStatus(project.status);
-		setPopupAlert(project.alertLevel === "Critical");
-		setDeadline(deadlineToDraft(project.hardDeadline, DEFAULT_BEIJING_TZ));
-		setWarningLeadDays(project.warningLeadDays !== null ? String(project.warningLeadDays) : "");
-		setChildDisp("complete_remaining");
-		setRecDisp("end_series");
-		setConfirmDelete(false);
-		setError(null);
-	}, [projectId, projectVersion, projectStatus]);
-
 	const openChildrenCount = useMemo(() => {
-		if (project === null) return 0;
 		return tasks.filter(
 			(tItem) =>
 				tItem.projectId === project.id &&
@@ -153,7 +139,6 @@ export function ProjectEditor({
 	}, [project, tasks]);
 
 	const activeRulesCount = useMemo(() => {
-		if (project === null) return 0;
 		return recurrenceRules.filter(
 			(r) =>
 				r.projectId === project.id &&
@@ -163,15 +148,11 @@ export function ProjectEditor({
 		).length;
 	}, [project, recurrenceRules]);
 
-	if (project === null) {
-		return null;
-	}
-
 	const isTerminalClosed = project.status === "Completed" || project.status === "Dropped";
 	const isReopeningToActive = isTerminalClosed && selectedStatus === "Active";
 	const isFormReadOnly = project.deletedAt !== null || (isTerminalClosed && !isReopeningToActive);
 	const isStatusSelectDisabled = project.deletedAt !== null || busy;
-	const allowedStatusOptions = getAllowedProjectStatusOptions(project.status);
+	const allowedStatusSet = getAllowedProjectStatusSet(project.status);
 	const showWarningLeadField = deadline.kind !== "none";
 	const showClosureDispositions =
 		(selectedStatus === "Completed" || selectedStatus === "Dropped") &&
@@ -423,39 +404,6 @@ export function ProjectEditor({
 					</div>
 
 					<div className="span-2">
-						<label
-							htmlFor="pe-status"
-							className="field-label"
-							data-i18n-key={import.meta.env.DEV ? "projectEditor.statusFieldLabel" : undefined}
-						>
-							{t.projectEditor.statusFieldLabel}
-						</label>
-						<select
-							id="pe-status"
-							data-testid="project-editor-status"
-							disabled={isStatusSelectDisabled}
-							value={selectedStatus}
-							onChange={(e) => {
-								const next = e.target.value as ProjectStatus;
-								setSelectedStatus(next);
-								if (next === "Completed") {
-									setChildDisp("complete_remaining");
-									setRecDisp("end_series");
-								} else if (next === "Dropped") {
-									setChildDisp("drop_remaining");
-									setRecDisp("end_series");
-								}
-							}}
-						>
-							{allowedStatusOptions.map((st) => (
-								<option key={st} value={st}>
-									{t.projectStatus[st]}
-								</option>
-							))}
-						</select>
-					</div>
-
-					<div className="span-2">
 						<span className="field-label">{t.projectEditor.areaLabel}</span>
 						<AreaRadioGroup
 							name="pe-area"
@@ -465,6 +413,38 @@ export function ProjectEditor({
 							testIdPrefix="pe-area"
 							onChange={(next) => {
 								if (next !== "") setAreaId(next);
+							}}
+						/>
+					</div>
+
+					<div className="span-2">
+						<span
+							className="field-label"
+							data-i18n-key={import.meta.env.DEV ? "projectEditor.statusFieldLabel" : undefined}
+						>
+							{t.projectEditor.statusFieldLabel}
+						</span>
+						<StatusRadioGroup
+							name="pe-status"
+							value={selectedStatus}
+							options={CANONICAL_PROJECT_STATUS_ORDER.map((st) => ({
+								value: st,
+								label: t.projectStatus[st],
+								disabled: !allowedStatusSet.has(st),
+							}))}
+							disabled={isStatusSelectDisabled}
+							ariaLabel={t.projectEditor.statusFieldLabel}
+							testId="project-editor-status"
+							testIdPrefix="project-editor-status"
+							onChange={(next) => {
+								setSelectedStatus(next);
+								if (next === "Completed") {
+									setChildDisp("complete_remaining");
+									setRecDisp("end_series");
+								} else if (next === "Dropped") {
+									setChildDisp("drop_remaining");
+									setRecDisp("end_series");
+								}
 							}}
 						/>
 					</div>

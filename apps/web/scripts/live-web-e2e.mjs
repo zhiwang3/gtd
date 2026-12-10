@@ -230,6 +230,13 @@ try {
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
 	await page.waitForSelector('[data-testid="inline-quick-create-form"]');
+	assert.equal(await page.locator('[data-testid="inline-qc-details"]').count(), 0);
+	const taskExpandToggle = page.locator('[data-testid="inline-qc-expand-toggle"]');
+	assert.equal(await taskExpandToggle.textContent(), "▾");
+	assert.equal(await taskExpandToggle.getAttribute("aria-expanded"), "false");
+	await taskExpandToggle.click();
+	assert.equal(await taskExpandToggle.textContent(), "▴");
+	assert.equal(await taskExpandToggle.getAttribute("aria-expanded"), "true");
 	assert.equal(await page.locator('[data-testid="inline-qc-alert"]').count(), 0);
 
 	const taskDateRowRects = await page.evaluate(() => {
@@ -254,15 +261,20 @@ try {
 		Math.abs(taskDateRowRects.schedCtrl.height - taskDateRowRects.dlCtrl.height) <= 1,
 		`Task date control heights differ: ${taskDateRowRects.schedCtrl.height} vs ${taskDateRowRects.dlCtrl.height}`,
 	);
+	await taskExpandToggle.click();
+	assert.equal(await page.locator('[data-testid="inline-qc-details"]').count(), 0);
+
 	await page.fill("#inline-qc-title", "Live Alpha");
 	await page.click('[data-testid="inline-qc-submit"]');
+	await page.locator('[data-testid="inline-qc-success"]', { hasText: "已新建并放入：收集箱" }).waitFor({ state: "visible" });
 	await page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Alpha" }).waitFor({ state: "visible" });
 
 	await page.fill("#inline-qc-title", "Live Beta");
 	await page.click('[data-testid="inline-qc-submit"]');
+	await page.locator('[data-testid="inline-qc-success"]', { hasText: "已新建并放入：收集箱" }).waitFor({ state: "visible" });
 	await page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Beta" }).waitFor({ state: "visible" });
 
-	// Create an Inbox task with today's scheduled & committed dates -> verify Inbox isolation in Today & Lookahead!
+	// Create an Inbox task with today's scheduled & committed dates -> verify Inbox isolation in Today & Lookahead, and Today-only Top Quick-Add Bar!
 	const isoProbeRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
 		title: "Inbox Isolation Probe",
 		scheduled: todayLocal,
@@ -273,10 +285,22 @@ try {
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	assert.equal(await page.locator('text="Inbox Isolation Probe"').count(), 0);
+	const todayQuickForm = page.locator('[data-testid="today-quick-add-form"]');
+	await todayQuickForm.waitFor({ state: "visible" });
+	assert.equal(await todayQuickForm.locator('[data-testid="today-quick-add-expand-toggle"]').count(), 0);
+	assert.equal(await todayQuickForm.locator('[data-testid="today-quick-add-submit"]').textContent(), "加入今日");
+	await page.fill('[data-testid="today-quick-add-input"]', "Today Quick Probe");
+	await page.click('[data-testid="today-quick-add-submit"]');
+	await page.locator('[data-testid="today-quick-add-success"]', { hasText: "已新建并放入：今日 · 今日任务" }).waitFor({ state: "visible" });
+	const todayQuickRow = page.locator('[data-testid="today-committed-section"] [data-testid^="today-item-"]', { hasText: "Today Quick Probe" });
+	await todayQuickRow.waitFor({ state: "visible" });
+	await todayQuickRow.locator('button:has-text("完成")').click();
+	await todayQuickRow.waitFor({ state: "detached" });
 
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
 	assert.equal(await page.locator('text="Inbox Isolation Probe"').count(), 0);
+	assert.equal(await page.locator('[data-testid="today-quick-add-form"]').count(), 0);
 
 	// 2. Settings ('6'): verify hidden h2, area CRUD, nudge window, vacationMode, & 3 hidden fields (#set-wip-cap, #set-default-alert, #set-tick-ms), set todayWipCap = 2 via daemon and verify Save preserves it
 	const wipPatchRes = await daemonHttpJson(portInfo, "PATCH", "/settings", { todayWipCap: 2 });
@@ -325,7 +349,11 @@ try {
 	assert.equal(taskFooterBtns.length, 2);
 	assert.equal(taskFooterBtns[0], taskFooterBtns[1]);
 	assert.equal(await taskEditor.locator('[data-testid="task-editor-transition-form"]').count(), 0);
-	assert.equal(await taskEditor.locator('#te-status option[value="InProgress"], #te-status option[value="Skipped"], #te-status option[value="Done"]').count(), 0);
+	const probeStatusValues = await taskEditor
+		.locator('[data-testid="task-editor-status"] input[type="radio"]')
+		.evaluateAll((els) => els.map((el) => el.value));
+	assert.deepEqual(probeStatusValues, ["Inbox", "Active", "Waiting", "Someday", "Done", "Dropped"]);
+	assert.equal(await taskEditor.locator('[data-testid="task-editor-status-Done"]').isDisabled(), true);
 	// Inbox status hides scheduled, deadline, leadDays, followUp
 	assert.equal(await taskEditor.locator("#te-scheduled, #te-dl-kind, #te-lead, #te-follow-up").count(), 0);
 	await taskEditor.locator('[data-testid="task-editor-delete"]').click();
@@ -407,7 +435,7 @@ try {
 	await probeCard.click();
 	await taskEditor.waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator("#te-trans-drop-reason").count(), 0);
-	await taskEditor.locator("#te-status").selectOption("Dropped");
+	await taskEditor.locator('[data-testid="task-editor-status-Dropped"]').click();
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.waitFor({ state: "detached" });
 	await probeCard.waitFor({ state: "detached" });
@@ -421,8 +449,8 @@ try {
 	assert.equal(noneBarBg, "rgba(0, 0, 0, 0)");
 	await alphaCard.click();
 	await taskEditor.waitFor({ state: "visible" });
-	assert.equal(await taskEditor.locator('[data-testid="task-editor-add-today"], #te-project, #te-priority, #te-tags, #te-defer').count(), 0);
-	await taskEditor.locator("#te-status").selectOption("Active");
+	assert.equal(await taskEditor.locator('[data-testid="task-editor-add-today"], #te-priority, #te-tags, #te-defer').count(), 0);
+	await taskEditor.locator('[data-testid="task-editor-status-Active"]').click();
 	await taskEditor.locator("#te-scheduled").waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator("#te-lead").count(), 0);
 	await taskEditor.locator("#te-dl-kind").selectOption("date");
@@ -438,16 +466,19 @@ try {
 	const betaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Beta" });
 	await betaCard.click();
 	await taskEditor.waitFor({ state: "visible" });
-	await taskEditor.locator("#te-status").selectOption("Active");
+	await taskEditor.locator('[data-testid="task-editor-status-Active"]').click();
 	await pickCalendarDate(page, "#te-scheduled", todayLocal);
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.waitFor({ state: "detached" });
 	await betaCard.waitFor({ state: "detached" });
 
-	// Capture Live Gamma inline in Create ('1'): default area-other, pick area-work, set scheduled = todayLocal -> reveals PopupAlertDotToggle (Nudge view alert bar)
+	// Capture Live Gamma via expanded Task create in Create ('1'): default area-other & Active, pick area-work, set scheduled = todayLocal -> reveals PopupAlertDotToggle (Nudge) and routes directly to Today · Due Today
 	const inlineForm = page.locator('[data-testid="inline-quick-create-form"]');
+	await page.click('[data-testid="inline-qc-expand-toggle"]');
+	await page.locator('[data-testid="inline-qc-details"]').waitFor({ state: "visible" });
 	assert.equal(await inlineForm.locator('input[type="date"]').count(), 0);
 	assert.equal(await inlineForm.locator('[data-testid="inline-qc-area-area-other"]').isChecked(), true);
+	assert.equal(await inlineForm.locator('[data-testid="inline-qc-status-Active"]').isChecked(), true);
 	assert.equal(await inlineForm.locator('[data-testid="inline-qc-alert"]').count(), 0);
 	await page.click('[data-testid="inline-qc-area-area-work"]');
 	await pickCalendarDate(page, "#inline-qc-scheduled", todayLocal);
@@ -456,17 +487,19 @@ try {
 	assert.equal(await inlineDot.getAttribute("aria-checked"), "false");
 	await page.fill("#inline-qc-title", "Live Gamma");
 	await page.click('[data-testid="inline-qc-submit"]');
+	await page.locator('[data-testid="inline-qc-success"]', { hasText: "已新建并放入：今日 · 到期" }).waitFor({ state: "visible" });
+	await page.click('[data-testid="inline-qc-expand-toggle"]');
 
-	// Verify view alert color bar and toggle star on Live Gamma in Inbox, then 转为活跃
-	const gammaCard = page.locator('[data-testid^="inbox-item-"]', { hasText: "Live Gamma" });
-	await gammaCard.waitFor({ state: "visible" });
-	await gammaCard.locator('[data-testid="alert-color-bar-view"]').waitFor({ state: "visible" });
-	const gammaStar = gammaCard.locator('[data-testid^="priority-star-"]');
+	// Switch to Today to inspect view alert bar and star Live Gamma right in Due Today!
+	await page.keyboard.press("2");
+	await page.waitForSelector('main[data-ready="today"]');
+	const gammaDueCard = page.locator('[data-testid^="scheduled-candidate-"]', { hasText: "Live Gamma" });
+	await gammaDueCard.waitFor({ state: "visible" });
+	await gammaDueCard.locator('[data-testid="alert-color-bar-view"]').waitFor({ state: "visible" });
+	const gammaStar = gammaDueCard.locator('[data-testid^="priority-star-"]');
 	assert.equal(await gammaStar.textContent(), "☆");
 	await gammaStar.click();
-	await waitFor(async () => (await gammaStar.textContent()) === "★", 3000, 50, "Inbox star toggle");
-	await gammaCard.locator('button:has-text("转为活跃")').click();
-	await gammaCard.waitFor({ state: "detached" });
+	await waitFor(async () => (await gammaStar.textContent()) === "★", 3000, 50, "Due Today star toggle");
 
 	// Also seed a task with hardDeadline = todayLocal (Due Today: 硬截止到期)
 	const dueDlRes = await daemonHttpJson(portInfo, "POST", "/tasks", {
@@ -530,7 +563,7 @@ try {
 	assert.equal(await gammaTodayRow.locator('button:has-text("放弃")').count(), 0);
 	await gammaTodayRow.click();
 	await taskEditor.waitFor({ state: "visible" });
-	await taskEditor.locator('[data-testid="task-editor-status"]').selectOption("Waiting");
+	await taskEditor.locator('[data-testid="task-editor-status-Waiting"]').click();
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.waitFor({ state: "detached" });
 	await waitFor(
@@ -639,40 +672,24 @@ try {
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
 	await page.fill("#rec-every", "1");
 	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
-	await page.locator('text="周期任务已创建。"').waitFor({ state: "visible" });
+	await page.locator('[data-testid="rec-create-success"]', { hasText: "已新建并放入：全部 · 周期任务" }).waitFor({ state: "visible" });
 
 	await page.fill("#rec-title", "Disposable Rule");
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
 	await page.click('[data-testid="create-recurrence-form"] button[type="submit"]');
-	await page.locator('text="周期任务已创建。"').waitFor({ state: "visible" });
+	await page.locator('[data-testid="rec-create-success"]', { hasText: "已新建并放入：全部 · 周期任务" }).waitFor({ state: "visible" });
 
-	// 6b) Create Projects in Create ('1') -> Project tab (verify Status & Deadline side-by-side aligned + PopupAlertDotToggle hidden until deadline set + conditional warningLeadDays)
+	// 6b) Create Projects in Create ('1') -> Project tab (collapsed quick-create creates Active project directly; expand reveals StatusRadioGroup & Deadline)
 	await page.click('[data-testid="new-task-mode-project"]');
 	await page.waitForSelector('[data-testid="create-project-form"]');
-	const projRowRects = await page.evaluate(() => {
-		const grid = document.querySelector('[data-testid="create-project-form"] .detail-grid');
-		const statusLabel = grid?.querySelector('label[for="proj-status"]')?.getBoundingClientRect();
-		const statusCtrl = document.getElementById("proj-status")?.getBoundingClientRect();
-		const dlLabel = grid?.querySelector('label[for="proj-dl-kind"]')?.getBoundingClientRect();
-		const dlCtrl = document.getElementById("proj-dl-kind")?.getBoundingClientRect();
-		return { statusLabel, statusCtrl, dlLabel, dlCtrl };
-	});
-	assert.ok(projRowRects.statusCtrl && projRowRects.dlCtrl && projRowRects.statusLabel && projRowRects.dlLabel);
-	assert.ok(projRowRects.dlCtrl.left > projRowRects.statusCtrl.right, "Project Deadline must sit beside Status on the same row");
-	assert.ok(
-		Math.abs(projRowRects.statusLabel.top - projRowRects.dlLabel.top) <= 1,
-		`Project labels misaligned: ${projRowRects.statusLabel.top} vs ${projRowRects.dlLabel.top}`,
-	);
-	assert.ok(
-		Math.abs(projRowRects.statusCtrl.top - projRowRects.dlCtrl.top) <= 1,
-		`Project controls misaligned: ${projRowRects.statusCtrl.top} vs ${projRowRects.dlCtrl.top}`,
-	);
-	assert.ok(
-		Math.abs(projRowRects.statusCtrl.height - projRowRects.dlCtrl.height) <= 1,
-		`Project control heights differ: ${projRowRects.statusCtrl.height} vs ${projRowRects.dlCtrl.height}`,
-	);
+	assert.equal(await page.locator('[data-testid="proj-create-details"]').count(), 0);
+	const projExpandToggle = page.locator('[data-testid="proj-create-expand-toggle"]');
+	assert.equal(await projExpandToggle.textContent(), "▾");
+	await projExpandToggle.click();
+	assert.equal(await projExpandToggle.textContent(), "▴");
 	assert.equal(await page.locator("#proj-lead").count(), 0);
 	assert.equal(await page.locator('[data-testid="proj-create-alert"]').count(), 0);
+	assert.equal(await page.locator('[data-testid="proj-create-status-Active"]').isChecked(), true);
 	await page.fill("#proj-title", "Buffer Launch");
 	await page.click('[data-testid="proj-create-area-area-work"]');
 	await page.selectOption("#proj-dl-kind", "date");
@@ -682,11 +699,12 @@ try {
 	await page.fill("#proj-lead", "3");
 	await pickCalendarDate(page, "#proj-dl-date", deadlineDate);
 	await page.click('[data-testid="create-project-form"] button[type="submit"]');
-	await page.locator('text="项目已创建。"').waitFor({ state: "visible" });
+	await page.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：前瞻 · 项目缓冲" }).waitFor({ state: "visible" });
 
+	await projExpandToggle.click();
 	await page.fill("#proj-title", "Disposable Project");
 	await page.click('[data-testid="create-project-form"] button[type="submit"]');
-	await page.locator('text="项目已创建。"').waitFor({ state: "visible" });
+	await page.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：全部 · 项目" }).waitFor({ state: "visible" });
 
 	// 6c) Switch to Browse ('5') -> verify Round 8 no h2, no redundant subtab h3, "周期任务" subtab, Search & Sort, RecurrenceEditor, Projects, Closed, Trash
 	await page.keyboard.press("5");
@@ -748,7 +766,7 @@ try {
 	assert.ok(recEditorText && !/ID:/.test(recEditorText), `Unexpected metadata in RecurrenceEditor: ${recEditorText}`);
 	assert.equal(await recEditor.locator(".editor-footer-actions .btn-sm").count(), 0);
 	assert.equal(await recEditor.locator("#re-mode").count(), 0);
-	await recEditor.locator('[data-testid="recurrence-editor-active"]').selectOption("false");
+	await recEditor.locator('[data-testid="recurrence-editor-active-false"]').click();
 	await recEditor.locator('[data-testid="recurrence-editor-save"]').click();
 	await recEditor.waitFor({ state: "detached" });
 	await waitFor(
@@ -770,7 +788,7 @@ try {
 	await page.click('[data-testid="browse-subtab-recurrences"]');
 	await recRuleCard.click();
 	await recEditor.waitFor({ state: "visible" });
-	await recEditor.locator('[data-testid="recurrence-editor-active"]').selectOption("true");
+	await recEditor.locator('[data-testid="recurrence-editor-active-true"]').click();
 	await recEditor.locator('[data-testid="recurrence-editor-save"]').click();
 	await recEditor.waitFor({ state: "detached" });
 	await waitFor(
@@ -805,7 +823,7 @@ try {
 	await occ1Row.waitFor({ state: "visible" });
 	await occ1Row.click();
 	await taskEditor.waitFor({ state: "visible" });
-	await taskEditor.locator("#te-status").selectOption("Done");
+	await taskEditor.locator('[data-testid="task-editor-status-Done"]').click();
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.waitFor({ state: "detached" });
 
@@ -831,7 +849,7 @@ try {
 	await taskEditor.waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator('[data-testid="te-area-area-work"]').isChecked(), true);
 	assert.equal(await taskEditor.locator('[data-testid="te-area-area-work"]').isDisabled(), true);
-	await taskEditor.locator("#te-status").selectOption("Done");
+	await taskEditor.locator('[data-testid="task-editor-status-Done"]').click();
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
 	await taskEditor.waitFor({ state: "detached" });
 
@@ -840,7 +858,7 @@ try {
 	await taskEditor.waitFor({ state: "visible" });
 	await taskEditor.locator('[data-testid="task-editor-readonly-notice"]').waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator("#te-title").isDisabled(), true);
-	await taskEditor.locator("#te-status").selectOption("Active");
+	await taskEditor.locator('[data-testid="task-editor-status-Active"]').click();
 	assert.equal(await taskEditor.locator("#te-title").isDisabled(), false);
 	await page.keyboard.press("Escape");
 	await taskEditor.waitFor({ state: "detached" });
@@ -1090,7 +1108,7 @@ try {
 	assert.equal(await projectEditor.locator('[data-testid="project-editor-entity-badge"]').textContent(), "项目");
 	assert.equal(await projectEditor.locator('[data-testid="project-editor-alert"]').getAttribute("aria-checked"), "false");
 	assert.equal(await projectEditor.locator("#pe-lead").inputValue(), "3");
-	await projectEditor.locator("#pe-status").selectOption("Completed");
+	await projectEditor.locator('[data-testid="project-editor-status-Completed"]').click();
 	await projectEditor.locator('[data-testid="project-editor-save"]').click();
 	await projectEditor.waitFor({ state: "detached" });
 
@@ -1106,7 +1124,7 @@ try {
 	await projectEditor.waitFor({ state: "visible" });
 	await projectEditor.locator('[data-testid="project-editor-readonly-notice"]').waitFor({ state: "visible" });
 	assert.equal(await projectEditor.locator("#pe-title").isDisabled(), true);
-	await projectEditor.locator("#pe-status").selectOption("Active");
+	await projectEditor.locator('[data-testid="project-editor-status-Active"]').click();
 	assert.equal(await projectEditor.locator("#pe-title").isDisabled(), false);
 	await projectEditor.locator('[data-testid="project-editor-save"]').click();
 	await projectEditor.waitFor({ state: "detached" });
@@ -1129,9 +1147,10 @@ try {
 	await page.click('[data-testid="browse-subtab-recurrences"]');
 	await page.locator('[data-testid^="recurrence-rule-"]', { hasText: "Disposable Rule" }).waitFor({ state: "visible" });
 
-	// 9. Critical alert using DateTimePicker + PopupAlertDotToggle in Create ('1') -> Ack in UI
+	// 9. Critical alert using DateTimePicker + PopupAlertDotToggle in expanded Create ('1') -> Ack in UI
 	await page.keyboard.press("1");
 	await page.waitForSelector('main[data-ready="inbox"]');
+	await page.click('[data-testid="inline-qc-expand-toggle"]');
 	await page.fill("#inline-qc-title", "Critical Wire Deadline");
 	await page.selectOption("#inline-qc-dl-kind", "instant");
 	await pickCalendarDate(page, "#inline-qc-dl-dt", yesterdayLocal);
@@ -1140,12 +1159,7 @@ try {
 	await critInlineDot.click();
 	assert.equal(await critInlineDot.getAttribute("aria-checked"), "true");
 	await page.click('[data-testid="inline-qc-submit"]');
-
-	const critInb = page.locator('[data-testid^="inbox-item-"]', { hasText: "Critical Wire Deadline" });
-	await critInb.waitFor({ state: "visible" });
-	await critInb.locator('[data-testid="alert-color-bar-popup"]').waitFor({ state: "visible" });
-	await critInb.locator('button:has-text("转为活跃")').click();
-	await critInb.waitFor({ state: "detached" });
+	await page.locator('[data-testid="inline-qc-success"]', { hasText: "已新建并放入：今日 · 逾期" }).waitFor({ state: "visible" });
 
 	const alertBanner = page.locator('[data-testid^="active-alert-"]', {
 		hasText: "Critical Wire Deadline",

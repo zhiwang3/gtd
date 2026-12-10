@@ -312,11 +312,29 @@ export interface Translations {
 		readonly modeRecurrence: string;
 		readonly inlineTitleLabel: string;
 		readonly inlineTitlePlaceholder: string;
+		readonly projectTitlePlaceholder: string;
+		readonly recurrenceTitlePlaceholder: string;
 		readonly inlineSubmit: string;
 		readonly inlineSubmitting: string;
 		readonly inlineCreated: string;
 		readonly projectCreated: string;
 		readonly recurrenceCreated: string;
+		readonly expandDetailsAria: string;
+		readonly collapseDetailsAria: string;
+		readonly statusLabel: string;
+		readonly destInbox: string;
+		readonly destTodayCommitted: string;
+		readonly destTodayDue: string;
+		readonly destTodayOverdue: string;
+		readonly destLookahead: string;
+		readonly destLookaheadFollowUps: string;
+		readonly destLookaheadBuffers: string;
+		readonly destReviewActive: string;
+		readonly destReviewWaiting: string;
+		readonly destReviewInactive: string;
+		readonly destBrowseProjects: string;
+		readonly destBrowseRecurrences: string;
+		readonly createdAndRouted: (dest: string) => string;
 		readonly inboxListHeading: (count: number) => string;
 		readonly notesLabel: string;
 		readonly notesPlaceholder: string;
@@ -438,6 +456,9 @@ export interface Translations {
 		readonly followUpDateError: string;
 		readonly waitError: string;
 		readonly recurringBadge: string;
+		readonly quickAddPlaceholder: string;
+		readonly quickAddSubmit: string;
+		readonly quickAddAria: string;
 	};
 	readonly lookahead: {
 		readonly title: string;
@@ -914,6 +935,9 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 		inbox: {
 			...json.inbox,
 			inlineSubmit: sa.create,
+			createdAndRouted: isZh
+				? (dest) => `已新建并放入：${dest}`
+				: (dest) => `Created → ${dest}`,
 			todayCommitKeep: sa.keepUnchanged,
 			todayCommitAdd: sa.addToToday,
 			todayCommitClear: sa.removeFromToday,

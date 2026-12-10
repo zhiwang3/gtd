@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import {
 	computeAvailability,
 	isOpenLifecycleStatus,
@@ -10,6 +10,7 @@ import {
 	type IsoUtc,
 	type PlainDate,
 	type Project,
+	type ProjectId,
 	type SeriesEndAction,
 	type Task,
 	type TaskId,
@@ -31,6 +32,7 @@ import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
+import { CANONICAL_TASK_STATUS_ORDER, StatusRadioGroup } from "./StatusRadioGroup.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
 
@@ -45,30 +47,21 @@ const ALLOWED_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> =
 	Dropped: ["Active"],
 };
 
-const UI_TASK_STATUSES: readonly TaskStatus[] = [
-	"Inbox",
-	"Active",
-	"Waiting",
-	"Someday",
-	"Done",
-	"Dropped",
-];
-
 function toDisplayStatus(status: TaskStatus): TaskStatus {
 	if (status === "InProgress") return "Active";
 	if (status === "Skipped") return "Dropped";
 	return status;
 }
 
-function getAllowedTaskStatusOptions(status: TaskStatus): readonly TaskStatus[] {
+function getAllowedTaskStatusSet(status: TaskStatus): ReadonlySet<TaskStatus> {
 	const current = toDisplayStatus(status);
 	const allowedSet = new Set<TaskStatus>([current]);
 	for (const target of ALLOWED_TRANSITIONS[status]) {
-		if (UI_TASK_STATUSES.includes(target)) {
+		if (CANONICAL_TASK_STATUS_ORDER.includes(target)) {
 			allowedSet.add(target);
 		}
 	}
-	return [current, ...UI_TASK_STATUSES.filter((s) => s !== current && allowedSet.has(s))];
+	return allowedSet;
 }
 
 function deadlinesEqual(a: AnchoredDeadline | null, b: AnchoredDeadline | null): boolean {
@@ -111,7 +104,20 @@ export interface TaskEditorProps {
 	readonly onRefresh?: (() => Promise<void>) | undefined;
 }
 
-export function TaskEditor({
+export function TaskEditor(props: TaskEditorProps) {
+	if (props.task === null) {
+		return null;
+	}
+	return (
+		<TaskEditorContent
+			key={`${props.task.id}:${props.task.version}:${props.task.lifecycle.status}`}
+			{...props}
+			task={props.task}
+		/>
+	);
+}
+
+function TaskEditorContent({
 	task,
 	tasks,
 	projects,
@@ -121,36 +127,11 @@ export function TaskEditor({
 	onTransitionTask,
 	onSoftDeleteTask,
 	onRefresh,
-}: TaskEditorProps) {
+}: Omit<TaskEditorProps, "task"> & { readonly task: Task }) {
 	const { lang, t } = useI18n();
 
-	const [title, setTitle] = useState("");
-	const [notes, setNotes] = useState("");
-	const [selectedStatus, setSelectedStatus] = useState<TaskStatus>("Active");
-	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
-	const [popupAlert, setPopupAlert] = useState(false);
-	const [scheduled, setScheduled] = useState<PlainDate | "">("");
-	const [warningLeadDays, setWarningLeadDays] = useState("");
-	const [deadline, setDeadline] = useState<DeadlineDraft>(() =>
-		deadlineToDraft(null, DEFAULT_BEIJING_TZ),
-	);
-	const [followUpAt, setFollowUpAt] = useState<IsoUtc | "">("");
-
-	const [seriesAction, setSeriesAction] = useState<SeriesEndAction>("advance_next");
-	const [supersedeSuccessor, setSupersedeSuccessor] = useState(false);
-
-	// Delete confirmation
-	const [confirmDelete, setConfirmDelete] = useState(false);
-
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-
-	const taskId = task?.id ?? null;
-	const taskVersion = task?.version ?? 0;
-	const taskStatus = task?.lifecycle.status ?? null;
-
 	const hasOpenRecurringSuccessor = useMemo(() => {
-		if (task === null || task.recurrenceRuleId === null) {
+		if (task.recurrenceRuleId === null) {
 			return false;
 		}
 		return tasks.some(
@@ -163,43 +144,55 @@ export function TaskEditor({
 		);
 	}, [task, tasks]);
 
-	useEffect(() => {
-		if (task === null) {
-			return;
-		}
-		setTitle(task.title);
-		setNotes(task.notes);
-		setSelectedStatus(toDisplayStatus(task.lifecycle.status));
-		setAreaId(task.areaId ?? DEFAULT_AREA_ID);
-		setPopupAlert(task.alertLevel === "Critical");
-		setScheduled(task.scheduled ?? "");
-		setWarningLeadDays(task.warningLeadDays !== null ? String(task.warningLeadDays) : "");
-		setDeadline(deadlineToDraft(task.hardDeadline, DEFAULT_BEIJING_TZ));
-		setFollowUpAt(
-			task.lifecycle.status === "Waiting" ? (task.lifecycle.followUpAt ?? "") : "",
-		);
+	const [title, setTitle] = useState(task.title);
+	const [notes, setNotes] = useState(task.notes);
+	const [projectId, setProjectId] = useState(task.projectId ?? "");
+	const [selectedStatus, setSelectedStatus] = useState<TaskStatus>(() =>
+		toDisplayStatus(task.lifecycle.status),
+	);
+	const [areaId, setAreaId] = useState<AreaId>(task.areaId ?? DEFAULT_AREA_ID);
+	const [popupAlert, setPopupAlert] = useState(task.alertLevel === "Critical");
+	const [scheduled, setScheduled] = useState<PlainDate | "">(task.scheduled ?? "");
+	const [warningLeadDays, setWarningLeadDays] = useState(
+		task.warningLeadDays !== null ? String(task.warningLeadDays) : "",
+	);
+	const [deadline, setDeadline] = useState<DeadlineDraft>(() =>
+		deadlineToDraft(task.hardDeadline, DEFAULT_BEIJING_TZ),
+	);
+	const [followUpAt, setFollowUpAt] = useState<IsoUtc | "">(
+		task.lifecycle.status === "Waiting" ? (task.lifecycle.followUpAt ?? "") : "",
+	);
 
-		setSeriesAction("advance_next");
-		setSupersedeSuccessor(hasOpenRecurringSuccessor);
-		setConfirmDelete(false);
-		setError(null);
-	}, [taskId, taskVersion, taskStatus]);
+	const [seriesAction, setSeriesAction] = useState<SeriesEndAction>("advance_next");
+	const [supersedeSuccessor, setSupersedeSuccessor] = useState(hasOpenRecurringSuccessor);
 
-	if (task === null) {
-		return null;
-	}
+	// Delete confirmation
+	const [confirmDelete, setConfirmDelete] = useState(false);
+
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+
+	const openProjects = useMemo(
+		() =>
+			projects.filter(
+				(p) =>
+					p.deletedAt === null &&
+					p.conflictOf === null &&
+					(p.status === "Active" || p.status === "OnHold"),
+			),
+		[projects],
+	);
 
 	const currentProject =
-		task.projectId !== null ? (projects.find((p) => p.id === task.projectId) ?? null) : null;
+		projectId !== "" ? (projects.find((p) => p.id === projectId) ?? null) : null;
 	const availability = computeAvailability(task, currentProject, [], clock.localDate);
 	const isConflictCopy = task.conflictOf !== null;
 	const isTerminal = isTerminalLifecycleStatus(task.lifecycle.status);
-	const currentDisplayStatus = toDisplayStatus(task.lifecycle.status);
-	const allowedStatusOptions = getAllowedTaskStatusOptions(task.lifecycle.status);
+	const allowedStatusSet = getAllowedTaskStatusSet(task.lifecycle.status);
 	const isReopeningToActive = isTerminal && selectedStatus === "Active";
 	const isFormReadOnly = task.deletedAt !== null || (isTerminal && !isReopeningToActive);
 	const isStatusSelectDisabled = task.deletedAt !== null || busy;
-	const isProjectBound = task.projectId !== null;
+	const isProjectBound = projectId !== "";
 	const displayedAreaId: AreaId = isProjectBound
 		? (currentProject?.areaId ?? DEFAULT_AREA_ID)
 		: areaId;
@@ -274,6 +267,7 @@ export function TaskEditor({
 
 		const nextScheduled = scheduled === "" ? null : scheduled;
 		const nextFollowUpAt = followUpAt === "" ? null : followUpAt;
+		const nextProjectId = projectId !== "" ? (projectId as ProjectId) : null;
 
 		const statusChanged =
 			task.lifecycle.status === "Skipped"
@@ -281,6 +275,7 @@ export function TaskEditor({
 				: selectedStatus !== task.lifecycle.status;
 		const titleChanged = trimmedTitle !== task.title;
 		const notesChanged = notes !== task.notes;
+		const projectChanged = nextProjectId !== task.projectId;
 		const areaChanged = !isProjectBound && areaId !== (task.areaId ?? DEFAULT_AREA_ID);
 		const alertChanged = !isProjectBound && nextAlertLevel !== task.alertLevel;
 		const scheduledChanged = showSchedulingFields && nextScheduled !== task.scheduled;
@@ -294,6 +289,7 @@ export function TaskEditor({
 		const hasFieldChanges =
 			titleChanged ||
 			notesChanged ||
+			projectChanged ||
 			areaChanged ||
 			alertChanged ||
 			scheduledChanged ||
@@ -355,6 +351,7 @@ export function TaskEditor({
 					expectedVersion: currentTask.version,
 					title: trimmedTitle,
 					notes,
+					...(projectChanged ? { projectId: nextProjectId } : {}),
 					...(!isProjectBound ? { areaId, alertLevel: nextAlertLevel } : {}),
 					...(showSchedulingFields
 						? {
@@ -578,22 +575,28 @@ export function TaskEditor({
 
 							<div className="span-2">
 								<label
-									htmlFor="te-status"
+									htmlFor="te-project"
 									className="field-label"
-									data-i18n-key={import.meta.env.DEV ? "taskEditor.statusFieldLabel" : undefined}
+									data-i18n-key={import.meta.env.DEV ? "taskEditor.projectLabel" : undefined}
 								>
-									{t.taskEditor.statusFieldLabel}
+									{t.taskEditor.projectLabel}
 								</label>
 								<select
-									id="te-status"
-									data-testid="task-editor-status"
-									disabled={isStatusSelectDisabled}
-									value={selectedStatus}
-									onChange={(e) => setSelectedStatus(e.target.value as TaskStatus)}
+									id="te-project"
+									data-testid="task-editor-project"
+									disabled={isFormReadOnly || busy || task.recurrenceRuleId !== null}
+									value={projectId}
+									onChange={(e) => setProjectId(e.target.value)}
 								>
-									{allowedStatusOptions.map((st) => (
-										<option key={st} value={st}>
-											{t.taskStatus[st]}
+									<option value="">{t.common.none}</option>
+									{currentProject !== null && !openProjects.some((p) => p.id === currentProject.id) ? (
+										<option value={currentProject.id} disabled>
+											{currentProject.title} ({t.projectStatus[currentProject.status]})
+										</option>
+									) : null}
+									{openProjects.map((p) => (
+										<option key={p.id} value={p.id}>
+											{p.title}
 										</option>
 									))}
 								</select>
@@ -624,6 +627,29 @@ export function TaskEditor({
 								/>
 							</div>
 
+							<div className="span-2">
+								<span
+									className="field-label"
+									data-i18n-key={import.meta.env.DEV ? "taskEditor.statusFieldLabel" : undefined}
+								>
+									{t.taskEditor.statusFieldLabel}
+								</span>
+								<StatusRadioGroup
+									name="te-status"
+									value={selectedStatus}
+									options={CANONICAL_TASK_STATUS_ORDER.map((st) => ({
+										value: st,
+										label: t.taskStatus[st],
+										disabled: !allowedStatusSet.has(st),
+									}))}
+									disabled={isStatusSelectDisabled}
+									ariaLabel={t.taskEditor.statusFieldLabel}
+									testId="task-editor-status"
+									testIdPrefix="task-editor-status"
+									onChange={setSelectedStatus}
+								/>
+							</div>
+
 							{showSchedulingFields ? (
 								<>
 									<div>
@@ -641,6 +667,16 @@ export function TaskEditor({
 											ariaLabel={t.taskEditor.scheduledLabel}
 											disabled={isFormReadOnly || busy}
 											onChange={setScheduled}
+										/>
+									</div>
+
+									<div>
+										<DeadlineEditor
+											idPrefix="te-dl"
+											value={deadline}
+											referenceDate={clock.localDate}
+											disabled={isFormReadOnly || busy}
+											onChange={setDeadline}
 										/>
 									</div>
 
@@ -663,16 +699,6 @@ export function TaskEditor({
 											/>
 										</div>
 									) : null}
-
-									<div className="span-2">
-										<DeadlineEditor
-											idPrefix="te-dl"
-											value={deadline}
-											referenceDate={clock.localDate}
-											disabled={isFormReadOnly || busy}
-											onChange={setDeadline}
-										/>
-									</div>
 								</>
 							) : null}
 
@@ -694,7 +720,7 @@ export function TaskEditor({
 							) : null}
 
 							{showPopupAlertToggle ? (
-								<div className="span-2">
+								<div>
 									<PopupAlertDotToggle
 										id="te-alert"
 										testId="task-editor-alert"

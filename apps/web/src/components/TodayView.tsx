@@ -3,6 +3,7 @@ import {
 	addCalendarDays,
 	resolveLocalDateTimeInTz,
 	type Area,
+	type AreaId,
 	type ClockContext,
 	type IsoUtc,
 	type OverdueTriageAction,
@@ -17,7 +18,7 @@ import {
 	type TodayWindowItem,
 } from "@gtd/domain";
 import type { BatchOverdueTriagePayloadItem, TransitionTaskPayload } from "../api.js";
-import { DEFAULT_BEIJING_TZ, FIXED_AREAS, getAreaLabel } from "../areas.js";
+import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ, FIXED_AREAS, getAreaLabel, isFixedAreaId } from "../areas.js";
 import {
 	formatLocalDate,
 	useI18n,
@@ -37,6 +38,7 @@ export interface TodayViewProps {
 	readonly projects: readonly Project[];
 	readonly areas: readonly Area[];
 	readonly clock: ClockContext;
+	readonly onQuickAddToToday: (title: string, areaId: AreaId) => Promise<void>;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
 	readonly onAddToToday: (
 		taskId: TaskId,
@@ -78,6 +80,7 @@ export function TodayView({
 	projects,
 	areas,
 	clock,
+	onQuickAddToToday,
 	onTransitionTask,
 	onAddToToday,
 	onRemoveFromToday,
@@ -94,6 +97,10 @@ export function TodayView({
 
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [busyTaskId, setBusyTaskId] = useState<TaskId | null>(null);
+	const [quickAddTitle, setQuickAddTitle] = useState("");
+	const [quickAddBusy, setQuickAddBusy] = useState(false);
+	const [quickAddError, setQuickAddError] = useState<string | null>(null);
+	const [quickAddSuccess, setQuickAddSuccess] = useState<string | null>(null);
 
 	// Per-item overdue inline prompt state
 	const [overduePrompt, setOverduePrompt] = useState<OverdueInlinePrompt | null>(null);
@@ -150,6 +157,33 @@ export function TodayView({
 			setActionError(err instanceof Error ? err.message : "Task action failed.");
 		} finally {
 			setBusyTaskId(null);
+		}
+	}
+
+	async function handleQuickAddSubmit(e: FormEvent): Promise<void> {
+		e.preventDefault();
+		const trimmed = quickAddTitle.trim();
+		if (trimmed.length === 0) {
+			setQuickAddError(t.quickCapture.titleRequired);
+			setQuickAddSuccess(null);
+			return;
+		}
+		const targetAreaId: AreaId = isFixedAreaId(areaFilter)
+			? areaFilter
+			: today.activeAreaId !== null
+				? today.activeAreaId
+				: DEFAULT_AREA_ID;
+		setQuickAddError(null);
+		setQuickAddSuccess(null);
+		setQuickAddBusy(true);
+		try {
+			await onQuickAddToToday(trimmed, targetAreaId);
+			setQuickAddTitle("");
+			setQuickAddSuccess(t.inbox.createdAndRouted(t.inbox.destTodayCommitted));
+		} catch (err) {
+			setQuickAddError(err instanceof Error ? err.message : t.quickCapture.failed);
+		} finally {
+			setQuickAddBusy(false);
 		}
 	}
 
@@ -314,8 +348,50 @@ export function TodayView({
 
 	return (
 		<section className="stack-lg" data-testid="today-view">
-			{/* Filter Strip + WIP Warning */}
+			{/* Top Quick-Add Bar + Filter Strip + WIP Warning */}
 			<div className="panel">
+				<form
+					onSubmit={(e) => void handleQuickAddSubmit(e)}
+					className="stack-md"
+					data-testid="today-quick-add-form"
+				>
+					<div className="quick-create-row">
+						<input
+							type="text"
+							className="quick-create-input"
+							data-testid="today-quick-add-input"
+							aria-label={t.today.quickAddAria}
+							placeholder={t.today.quickAddPlaceholder}
+							disabled={quickAddBusy}
+							value={quickAddTitle}
+							onChange={(e) => setQuickAddTitle(e.target.value)}
+						/>
+						<button
+							type="submit"
+							className="btn btn-primary"
+							data-testid="today-quick-add-submit"
+							data-i18n-key={import.meta.env.DEV ? "today.quickAddSubmit" : undefined}
+							disabled={quickAddBusy}
+						>
+							{quickAddBusy ? t.inbox.inlineSubmitting : t.today.quickAddSubmit}
+						</button>
+					</div>
+					{quickAddError !== null ? (
+						<div className="alert-inline alert-danger" role="alert">
+							{quickAddError}
+						</div>
+					) : null}
+					{quickAddSuccess !== null ? (
+						<div
+							className="alert-inline alert-success"
+							role="status"
+							data-testid="today-quick-add-success"
+						>
+							{quickAddSuccess}
+						</div>
+					) : null}
+				</form>
+
 				<UiHint id="today.localDate" as="p" className="muted-text">
 					{t.today.localDateLine(formatLocalDate(today.localDate, lang))}
 				</UiHint>

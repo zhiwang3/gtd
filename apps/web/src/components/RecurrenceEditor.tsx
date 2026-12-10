@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import type {
 	AreaId,
 	ClockContext,
@@ -19,6 +19,7 @@ import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 import { DraftPriorityStarButton } from "./PriorityStarButton.js";
+import { CANONICAL_RECURRENCE_STATUS_ORDER, StatusRadioGroup } from "./StatusRadioGroup.js";
 import { UiBadge } from "./UiBadge.js";
 import { UiHint } from "./UiHint.js";
 
@@ -37,55 +38,47 @@ export interface RecurrenceEditorProps {
 	) => Promise<void>;
 }
 
-export function RecurrenceEditor({
+export function RecurrenceEditor(props: RecurrenceEditorProps) {
+	if (props.rule === null) {
+		return null;
+	}
+	return (
+		<RecurrenceEditorContent
+			key={`${props.rule.id}:${props.rule.version}:${String(props.rule.active)}`}
+			{...props}
+			rule={props.rule}
+		/>
+	);
+}
+
+function RecurrenceEditorContent({
 	rule,
 	projects,
 	clock,
 	onClose,
 	onUpdateRecurrence,
 	onSoftDeleteRecurrence,
-}: RecurrenceEditorProps) {
+}: Omit<RecurrenceEditorProps, "rule"> & { readonly rule: RecurrenceRule }) {
 	const { lang, t } = useI18n();
 
-	const [title, setTitle] = useState("");
-	const [notes, setNotes] = useState("");
-	const [projectId, setProjectId] = useState<string>("");
-	const [areaId, setAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
-	const [anchorField, setAnchorField] = useState<RecurrenceAnchorField>("scheduled");
-	const [anchorDate, setAnchorDate] = useState<PlainDate | "">(clock.localDate);
-	const [every, setEvery] = useState("1");
-	const [unit, setUnit] = useState<RecurrenceUnit>("week");
-	const [popupAlert, setPopupAlert] = useState(false);
-	const [priority, setPriority] = useState<Priority>("P2");
-	const [active, setActive] = useState(true);
+	const boundProj =
+		rule.projectId !== null ? (projects.find((p) => p.id === rule.projectId) ?? null) : null;
+
+	const [title, setTitle] = useState(rule.title);
+	const [notes, setNotes] = useState(rule.notes);
+	const [projectId, setProjectId] = useState<string>(rule.projectId ?? "");
+	const [areaId, setAreaId] = useState<AreaId>(rule.areaId ?? boundProj?.areaId ?? DEFAULT_AREA_ID);
+	const [anchorField, setAnchorField] = useState<RecurrenceAnchorField>(rule.anchorField);
+	const [anchorDate, setAnchorDate] = useState<PlainDate | "">(rule.anchorDate);
+	const [every, setEvery] = useState(String(rule.every));
+	const [unit, setUnit] = useState<RecurrenceUnit>(rule.unit);
+	const [popupAlert, setPopupAlert] = useState(rule.alertLevel === "Critical");
+	const [priority, setPriority] = useState<Priority>(rule.priority);
+	const [active, setActive] = useState(rule.active);
 
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-
-	const ruleId = rule?.id ?? null;
-	const ruleVersion = rule?.version ?? 0;
-
-	useEffect(() => {
-		if (rule === null) {
-			return;
-		}
-		const boundProj =
-			rule.projectId !== null ? (projects.find((p) => p.id === rule.projectId) ?? null) : null;
-		setTitle(rule.title);
-		setNotes(rule.notes);
-		setProjectId(rule.projectId ?? "");
-		setAreaId(rule.areaId ?? boundProj?.areaId ?? DEFAULT_AREA_ID);
-		setAnchorField(rule.anchorField);
-		setAnchorDate(rule.anchorDate);
-		setEvery(String(rule.every));
-		setUnit(rule.unit);
-		setPopupAlert(rule.alertLevel === "Critical");
-		setPriority(rule.priority);
-		setActive(rule.active);
-		setConfirmDelete(false);
-		setError(null);
-	}, [ruleId, ruleVersion]);
 
 	const openProjects = useMemo(
 		() =>
@@ -97,10 +90,6 @@ export function RecurrenceEditor({
 			),
 		[projects],
 	);
-
-	if (rule === null) {
-		return null;
-	}
 
 	const selectedProject =
 		projectId !== "" ? (projects.find((p) => p.id === projectId) ?? null) : null;
@@ -357,36 +346,21 @@ export function RecurrenceEditor({
 						/>
 					</div>
 
-					<div>
-						<label htmlFor="re-active" className="field-label">
-							{t.recurrenceEditor.activeLabel}
-						</label>
-						<select
-							id="re-active"
-							data-testid="recurrence-editor-active"
-							disabled={isDeleted || busy}
+					<div className="span-2">
+						<span className="field-label">{t.recurrenceEditor.activeLabel}</span>
+						<StatusRadioGroup
+							name="re-active"
 							value={active ? "true" : "false"}
-							onChange={(e) => setActive(e.target.value === "true")}
-						>
-							<option value="true" disabled={isBoundClosedProject}>
-								{t.recurrenceStatus.active}
-							</option>
-							<option value="false">{t.recurrenceStatus.inactive}</option>
-						</select>
-					</div>
-
-					<div>
-						<PopupAlertDotToggle
-							id="re-alert"
-							testId="recurrence-editor-alert"
-							enabled={displayedPopupAlert}
-							disabled={isDeleted || busy || isProjectBound}
-							inheritedHint={
-								selectedProject !== null
-									? t.taskEditor.derivedFromProject(selectedProject.title)
-									: undefined
-							}
-							onChange={setPopupAlert}
+							options={CANONICAL_RECURRENCE_STATUS_ORDER.map((val) => ({
+								value: val,
+								label: val === "true" ? t.recurrenceStatus.active : t.recurrenceStatus.inactive,
+								disabled: val === "true" && isBoundClosedProject,
+							}))}
+							disabled={isDeleted || busy}
+							ariaLabel={t.recurrenceEditor.activeLabel}
+							testId="recurrence-editor-active"
+							testIdPrefix="recurrence-editor-active"
+							onChange={(next) => setActive(next === "true")}
 						/>
 					</div>
 
@@ -423,11 +397,11 @@ export function RecurrenceEditor({
 						</select>
 					</div>
 
-					<div className="span-2">
+					<div>
 						<label htmlFor="re-every" className="field-label">
 							{t.recurrenceEditor.everyLabel}
 						</label>
-						<div className="btn-row">
+						<div className="interval-row">
 							<input
 								id="re-every"
 								type="number"
@@ -449,6 +423,21 @@ export function RecurrenceEditor({
 								<option value="year">{t.recurrenceUnit.year}</option>
 							</select>
 						</div>
+					</div>
+
+					<div>
+						<PopupAlertDotToggle
+							id="re-alert"
+							testId="recurrence-editor-alert"
+							enabled={displayedPopupAlert}
+							disabled={isDeleted || busy || isProjectBound}
+							inheritedHint={
+								selectedProject !== null
+									? t.taskEditor.derivedFromProject(selectedProject.title)
+									: undefined
+							}
+							onChange={setPopupAlert}
+						/>
 					</div>
 
 					<div className="span-2 editor-footer-actions divider-top">
