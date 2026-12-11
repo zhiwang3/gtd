@@ -4,7 +4,7 @@ import { DEFAULT_BEIJING_TZ } from "../areas.js";
 import { useT } from "../i18n.js";
 import type { DeadlineDraft } from "../validation.js";
 import { DatePicker } from "./DatePicker.js";
-import { HOUR_OPTIONS, MINUTE_OPTIONS } from "./DateTimePicker.js";
+import { TimePicker } from "./TimePicker.js";
 
 export interface DeadlineEditorProps {
 	readonly idPrefix: string;
@@ -37,8 +37,8 @@ export function DeadlineEditor({
 				? value.date
 				: "";
 
-	const selectedHour = value.kind === "instant" && instantParts !== null ? instantParts.timeHM.slice(0, 2) : "";
-	const selectedMinute = value.kind === "instant" && instantParts !== null ? instantParts.timeHM.slice(3, 5) : "00";
+	const selectedTimeHM: string =
+		value.kind === "instant" && instantParts !== null ? instantParts.timeHM : "";
 
 	function handleDateChange(nextDate: PlainDate | ""): void {
 		if (nextDate === "") {
@@ -50,11 +50,11 @@ export function DeadlineEditor({
 			});
 			return;
 		}
-		if (selectedHour !== "") {
+		if (selectedTimeHM !== "") {
 			onChange({
 				kind: "instant",
 				date: nextDate,
-				utc: resolveLocalDateTimeInTz(nextDate, `${selectedHour}:${selectedMinute}:00`, DEFAULT_BEIJING_TZ),
+				utc: resolveLocalDateTimeInTz(nextDate, `${selectedTimeHM}:00`, DEFAULT_BEIJING_TZ),
 				tz: DEFAULT_BEIJING_TZ,
 			});
 			return;
@@ -67,9 +67,9 @@ export function DeadlineEditor({
 		});
 	}
 
-	function handleHourChange(nextHour: string): void {
+	function handleTimeChange(nextHM: string): void {
 		if (selectedDate === "") return;
-		if (nextHour === "") {
+		if (nextHM === "") {
 			onChange({
 				kind: "date",
 				date: selectedDate,
@@ -78,21 +78,10 @@ export function DeadlineEditor({
 			});
 			return;
 		}
-		const mm = selectedHour !== "" ? selectedMinute : "00";
 		onChange({
 			kind: "instant",
 			date: selectedDate,
-			utc: resolveLocalDateTimeInTz(selectedDate, `${nextHour}:${mm}:00`, DEFAULT_BEIJING_TZ),
-			tz: DEFAULT_BEIJING_TZ,
-		});
-	}
-
-	function handleMinuteChange(nextMinute: string): void {
-		if (selectedDate === "" || selectedHour === "") return;
-		onChange({
-			kind: "instant",
-			date: selectedDate,
-			utc: resolveLocalDateTimeInTz(selectedDate, `${selectedHour}:${nextMinute}:00`, DEFAULT_BEIJING_TZ),
+			utc: resolveLocalDateTimeInTz(selectedDate, `${nextHM}:00`, DEFAULT_BEIJING_TZ),
 			tz: DEFAULT_BEIJING_TZ,
 		});
 	}
@@ -112,37 +101,15 @@ export function DeadlineEditor({
 					clearable={true}
 					onChange={handleDateChange}
 				/>
-				<select
-					id={`${idPrefix}-hour`}
-					aria-label={t.deadline.hourAria}
-					className="datetime-time-select"
-					value={selectedHour}
+				<TimePicker
+					id={`${idPrefix}-time`}
+					value={selectedTimeHM}
+					placeholder={t.deadline.timePlaceholder}
+					ariaLabel={t.deadline.timeAria}
 					disabled={disabled || selectedDate === ""}
-					onChange={(e) => handleHourChange(e.target.value)}
-				>
-					<option value="">{t.deadline.allDay}</option>
-					{HOUR_OPTIONS.map((hh) => (
-						<option key={hh} value={hh}>
-							{hh}
-						</option>
-					))}
-				</select>
-				{selectedDate !== "" && selectedHour !== "" ? (
-					<select
-						id={`${idPrefix}-minute`}
-						aria-label={t.deadline.minuteAria}
-						className="datetime-time-select"
-						value={selectedMinute}
-						disabled={disabled}
-						onChange={(e) => handleMinuteChange(e.target.value)}
-					>
-						{MINUTE_OPTIONS.map((mm) => (
-							<option key={mm} value={mm}>
-								{mm}
-							</option>
-						))}
-					</select>
-				) : null}
+					clearable={true}
+					onChange={handleTimeChange}
+				/>
 			</div>
 		</div>
 	);

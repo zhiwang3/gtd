@@ -266,6 +266,10 @@ export interface Translations {
 		readonly allDay: string;
 		readonly hourAria: string;
 		readonly minuteAria: string;
+		readonly timePlaceholder: string;
+		readonly timeAria: string;
+		readonly hourLabel: string;
+		readonly minuteLabel: string;
 		readonly dateAria: string;
 		readonly dateTimeAria: string;
 		readonly tzAria: string;

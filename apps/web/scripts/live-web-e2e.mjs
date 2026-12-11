@@ -1176,7 +1176,9 @@ try {
 	await page.click('[data-testid="inline-qc-expand-toggle"]');
 	await page.fill("#inline-qc-title", "Critical Wire Deadline");
 	await pickCalendarDate(page, "#inline-qc-dl-date", yesterdayLocal);
-	await page.selectOption("#inline-qc-dl-hour", "09");
+	await page.click("#inline-qc-dl-time");
+	await page.click('.time-picker-popover button[data-hour="09"]');
+	await page.click('.time-picker-popover button[data-minute="00"]');
 	const critInlineDot = page.locator('[data-testid="inline-qc-alert"]');
 	await critInlineDot.waitFor({ state: "visible" });
 	await critInlineDot.click();

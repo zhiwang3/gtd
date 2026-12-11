@@ -9,6 +9,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(SCRIPT_DIR, "..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "../..");
 const DAEMON_MAIN = path.resolve(REPO_ROOT, "apps/daemon/dist/main.js");
+const DAEMON_HTTP_JS = path.resolve(REPO_ROOT, "apps/daemon/dist/http.js");
 
 function resolveGtdDataDir() {
 	const explicit = process.env["GTD_DATA_DIR"]?.trim();
@@ -94,6 +95,33 @@ process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
 let portInfo = readLiveDaemonPortInfo(dataDir);
+if (portInfo !== null && fs.existsSync(DAEMON_HTTP_JS)) {
+	const distMtimeMs = fs.statSync(DAEMON_HTTP_JS).mtimeMs;
+	const startedAtMs = Date.parse(portInfo.startedAt);
+	if (Number.isFinite(startedAtMs) && distMtimeMs > startedAtMs) {
+		try {
+			await fetch(`http://127.0.0.1:${portInfo.port}/shutdown`, {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${portInfo.authToken}`,
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			});
+		} catch {
+			try {
+				process.kill(portInfo.pid);
+			} catch {
+				// Ignore if already exited.
+			}
+		}
+		const waitStopDeadline = Date.now() + 5000;
+		while (Date.now() < waitStopDeadline && readLiveDaemonPortInfo(dataDir) !== null) {
+			await sleep(100);
+		}
+		portInfo = null;
+	}
+}
 if (portInfo === null) {
 	if (!fs.existsSync(DAEMON_MAIN)) {
 		throw new Error(`Built daemon not found at ${DAEMON_MAIN}. Run npm run typecheck first.`);

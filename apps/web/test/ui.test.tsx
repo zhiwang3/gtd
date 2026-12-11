@@ -272,7 +272,7 @@ describe("DatePicker, DateTimePicker, and DeadlineEditor", () => {
 		expect(onChange).toHaveBeenLastCalledWith("2026-04-11T01:35:00.000Z");
 	});
 
-	it("DeadlineEditor uses unified Date + optional Hour/Minute without kind dropdown or TimeZoneSelect", () => {
+	it("DeadlineEditor renders two click-to-set columns (DatePicker + TimePicker) without dropdowns or TimeZoneSelect", () => {
 		const onChange = vi.fn();
 		const emptyDraft = createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ);
 		const { container, rerender } = render(
@@ -287,9 +287,10 @@ describe("DatePicker, DateTimePicker, and DeadlineEditor", () => {
 		expect(screen.queryByRole("button", { name: zh.deadline.originTzAria })).toBeNull();
 		expect(container.textContent).not.toContain("Asia/Shanghai");
 
-		// Unset by default -> hour is All Day & disabled until date is clicked
-		const hourSelect = container.querySelector("#dl-test-hour") as HTMLSelectElement;
-		expect(hourSelect.disabled).toBe(true);
+		// Unset by default -> TimePicker button shows "选择时间" & is disabled until a date is clicked
+		const timeBtn = screen.getByRole("button", { name: zh.deadline.timeAria }) as HTMLButtonElement;
+		expect(timeBtn).toHaveTextContent(zh.deadline.timePlaceholder);
+		expect(timeBtn.disabled).toBe(true);
 		fireEvent.click(screen.getByRole("button", { name: zh.deadline.dateAria }));
 		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.tomorrow }));
 		expect(onChange).toHaveBeenCalledWith(
@@ -300,7 +301,7 @@ describe("DatePicker, DateTimePicker, and DeadlineEditor", () => {
 			}),
 		);
 
-		// Once dated, choosing an hour switches smoothly to exact minute ("instant")
+		// Once dated, TimePicker opens on click -> clicking hour + minute sets exact instant
 		rerender(
 			<I18nProvider initialLanguage="zh">
 				<DeadlineEditor
@@ -311,11 +312,22 @@ describe("DatePicker, DateTimePicker, and DeadlineEditor", () => {
 				/>
 			</I18nProvider>,
 		);
-		fireEvent.change(container.querySelector("#dl-test-hour")!, { target: { value: "09" } });
+		const enabledTimeBtn = screen.getByRole("button", { name: zh.deadline.timeAria }) as HTMLButtonElement;
+		expect(enabledTimeBtn.disabled).toBe(false);
+		fireEvent.click(enabledTimeBtn);
+		fireEvent.click(container.querySelector('button[data-hour="09"]')!);
 		expect(onChange).toHaveBeenLastCalledWith(
 			expect.objectContaining({
 				kind: "instant",
 				utc: "2026-04-11T01:00:00.000Z",
+				tz: DEFAULT_BEIJING_TZ,
+			}),
+		);
+		fireEvent.click(container.querySelector('button[data-minute="30"]')!);
+		expect(onChange).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				kind: "instant",
+				utc: "2026-04-11T01:30:00.000Z",
 				tz: DEFAULT_BEIJING_TZ,
 			}),
 		);
