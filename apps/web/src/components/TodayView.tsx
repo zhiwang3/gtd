@@ -1,7 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
-	addCalendarDays,
-	resolveLocalDateTimeInTz,
 	type Area,
 	type AreaId,
 	type ClockContext,
@@ -24,7 +22,7 @@ import {
 	formatLocalDate,
 	useI18n,
 } from "../i18n.js";
-import { parseDeadlineDraft, type DeadlineDraft } from "../validation.js";
+import { createEmptyDeadlineDraft, parseDeadlineDraft, type DeadlineDraft } from "../validation.js";
 import { AlertColorBar, taskHasDate } from "./AlertColorBar.js";
 import { CompleteCircleButton } from "./CompleteCircleButton.js";
 import { DatePicker } from "./DatePicker.js";
@@ -105,17 +103,12 @@ export function TodayView({
 	const [quickAddError, setQuickAddError] = useState<string | null>(null);
 	const [quickAddSuccess, setQuickAddSuccess] = useState<string | null>(null);
 
-	// Per-item overdue inline prompt state
+	// Per-item overdue inline prompt state (all date fields unset by default until user picks)
 	const [overduePrompt, setOverduePrompt] = useState<OverdueInlinePrompt | null>(null);
-	const [itemSchedDate, setItemSchedDate] = useState<PlainDate | "">(() =>
-		addCalendarDays(today.localDate, 1),
+	const [itemSchedDate, setItemSchedDate] = useState<PlainDate | "">("");
+	const [itemDeadline, setItemDeadline] = useState<DeadlineDraft>(() =>
+		createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ),
 	);
-	const [itemDeadline, setItemDeadline] = useState<DeadlineDraft>(() => ({
-		kind: "date",
-		date: addCalendarDays(today.localDate, 1),
-		utc: "",
-		tz: DEFAULT_BEIJING_TZ,
-	}));
 	const [itemFollowUp, setItemFollowUp] = useState<IsoUtc | "">("");
 	const [overdueError, setOverdueError] = useState<string | null>(null);
 
@@ -220,6 +213,10 @@ export function TodayView({
 				});
 				if (!dlRes.ok) {
 					setOverdueError(dlRes.error);
+					return;
+				}
+				if (dlRes.value === null) {
+					setOverdueError(t.deadline.dateRequiredError);
 					return;
 				}
 				await runSingleOverdueAction(task, {
@@ -739,7 +736,6 @@ export function TodayView({
 						const { task } = item;
 						const overdueKind = item.overdueKind ?? "scheduled";
 						const busy = busyTaskId === task.id;
-						const tomorrow = addCalendarDays(today.localDate, 1);
 
 						return (
 							<div
@@ -831,20 +827,13 @@ export function TodayView({
 													onClick: () => {
 														setOverdueError(null);
 														if (overdueKind === "waitingFollowUp") {
-															setItemFollowUp(
-																resolveLocalDateTimeInTz(tomorrow, "09:00:00", DEFAULT_BEIJING_TZ),
-															);
+															setItemFollowUp("");
 															setOverduePrompt({ kind: "reschedule_followup", task });
 														} else if (overdueKind === "hardDeadline") {
-															setItemDeadline({
-																kind: "date",
-																date: tomorrow,
-																utc: "",
-																tz: DEFAULT_BEIJING_TZ,
-															});
+															setItemDeadline(createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ));
 															setOverduePrompt({ kind: "reschedule_deadline", task });
 														} else {
-															setItemSchedDate(tomorrow);
+															setItemSchedDate("");
 															setOverduePrompt({ kind: "reschedule_scheduled", task });
 														}
 													},

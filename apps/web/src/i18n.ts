@@ -244,6 +244,8 @@ export interface Translations {
 	readonly dateTimePicker: {
 		readonly datePlaceholder: string;
 		readonly timeLabel: string;
+		readonly hourAria: string;
+		readonly minuteAria: string;
 		readonly tomorrowNine: string;
 		readonly inThreeDays: string;
 		readonly nextMonNine: string;
@@ -261,6 +263,9 @@ export interface Translations {
 		readonly kindNone: string;
 		readonly kindDate: string;
 		readonly kindInstant: string;
+		readonly allDay: string;
+		readonly hourAria: string;
+		readonly minuteAria: string;
 		readonly dateAria: string;
 		readonly dateTimeAria: string;
 		readonly tzAria: string;
@@ -718,6 +723,21 @@ export interface Translations {
 		readonly languageHint: string;
 		readonly zhLabel: string;
 		readonly enLabel: string;
+		readonly themeHeading: string;
+		readonly themeLabel: string;
+		readonly themeLight: string;
+		readonly themeDark: string;
+		readonly backupHeading: string;
+		readonly backupHint: string;
+		readonly exportBtn: string;
+		readonly exporting: string;
+		readonly importLabel: string;
+		readonly importConfirmBtn: string;
+		readonly importing: string;
+		readonly importInvalid: string;
+		readonly exportSuccess: (tasks: number, projects: number, rules: number) => string;
+		readonly importReady: (tasks: number, projects: number, rules: number) => string;
+		readonly importSuccess: (tasks: number, projects: number, rules: number) => string;
 		readonly thresholdsHeading: string;
 		readonly activeFocusArea: string;
 		readonly allAreasOption: string;
@@ -1166,6 +1186,21 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 			creating: sa.creating,
 			deleteBtn: sa.delete,
 			saving: sa.saving,
+			exportSuccess: isZh
+				? (tasks, projects, rules) =>
+						`已导出 ${tasks} 条任务、${projects} 个项目与 ${rules} 条周期任务。`
+				: (tasks, projects, rules) =>
+						`Exported ${tasks} tasks, ${projects} projects, and ${rules} recurring rules.`,
+			importReady: isZh
+				? (tasks, projects, rules) =>
+						`已识别备份：${tasks} 条任务、${projects} 个项目、${rules} 条周期任务。`
+				: (tasks, projects, rules) =>
+						`Ready to restore: ${tasks} tasks, ${projects} projects, ${rules} recurring rules.`,
+			importSuccess: isZh
+				? (tasks, projects, rules) =>
+						`导入成功：已恢复 ${tasks} 条任务、${projects} 个项目与 ${rules} 条周期任务。`
+				: (tasks, projects, rules) =>
+						`Imported ${tasks} tasks, ${projects} projects, and ${rules} recurring rules.`,
 			errors: {
 				...json.settings.errors,
 				mustBeInt: isZh

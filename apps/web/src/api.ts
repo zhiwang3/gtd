@@ -296,6 +296,33 @@ export interface SnoozeAlertPayload {
 	readonly snoozedUntil: IsoUtc;
 }
 
+export interface BackupRowCounts {
+	readonly areas: number;
+	readonly projects: number;
+	readonly recurrence_rules: number;
+	readonly tasks: number;
+	readonly task_tags: number;
+	readonly task_dependencies: number;
+	readonly user_settings: number;
+	readonly alert_states: number;
+	readonly alert_deliveries: number;
+	readonly domain_events: number;
+}
+
+export interface ExportDataResponse {
+	readonly jsonl: string;
+	readonly exportedAt: IsoUtc;
+	readonly lineCount: number;
+	readonly rowCounts: BackupRowCounts;
+}
+
+export interface ImportDataResponse {
+	readonly ok: boolean;
+	readonly exportedAt: IsoUtc;
+	readonly lineCount: number;
+	readonly rowCounts: BackupRowCounts;
+}
+
 export interface GtdApiClient {
 	getHealth(): Promise<DaemonHealthSnapshot>;
 	getSnapshot(): Promise<DomainSnapshot>;
@@ -358,6 +385,8 @@ export interface GtdApiClient {
 	updateSettings(payload: UpdateSettingsPayload): Promise<{ readonly settings: UserSettings }>;
 	ackAlert(payload: AckAlertPayload): Promise<unknown>;
 	snoozeAlert(payload: SnoozeAlertPayload): Promise<unknown>;
+	exportData(): Promise<ExportDataResponse>;
+	importData(jsonl: string): Promise<ImportDataResponse>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -495,5 +524,7 @@ export function createGtdApiClient(
 		updateSettings: (payload) => request("PATCH", "/settings", payload),
 		ackAlert: (payload) => request("POST", "/alerts/ack", payload),
 		snoozeAlert: (payload) => request("POST", "/alerts/snooze", payload),
+		exportData: () => request("GET", "/export-data"),
+		importData: (jsonl) => request("POST", "/import-data", { jsonl }),
 	};
 }

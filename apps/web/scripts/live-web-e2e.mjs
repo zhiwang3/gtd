@@ -246,8 +246,8 @@ try {
 		const grid = document.querySelector('[data-testid="inline-quick-create-form"] .detail-grid');
 		const schedLabel = grid?.querySelector('label[for="inline-qc-scheduled"]')?.getBoundingClientRect();
 		const schedCtrl = document.getElementById("inline-qc-scheduled")?.getBoundingClientRect();
-		const dlLabel = grid?.querySelector('label[for="inline-qc-dl-kind"]')?.getBoundingClientRect();
-		const dlCtrl = document.getElementById("inline-qc-dl-kind")?.getBoundingClientRect();
+		const dlLabel = grid?.querySelector('label[for="inline-qc-dl-date"]')?.getBoundingClientRect();
+		const dlCtrl = document.getElementById("inline-qc-dl-date")?.getBoundingClientRect();
 		return { schedLabel, schedCtrl, dlLabel, dlCtrl };
 	});
 	assert.ok(taskDateRowRects.schedCtrl && taskDateRowRects.dlCtrl && taskDateRowRects.schedLabel && taskDateRowRects.dlLabel);
@@ -364,7 +364,7 @@ try {
 	assert.deepEqual(probeStatusValues, ["Inbox", "Active", "Waiting", "Someday", "Done", "Dropped"]);
 	assert.equal(await taskEditor.locator('[data-testid="task-editor-status-Done"]').isDisabled(), true);
 	// Inbox status hides scheduled, deadline, leadDays, followUp
-	assert.equal(await taskEditor.locator("#te-scheduled, #te-dl-kind, #te-lead, #te-follow-up").count(), 0);
+	assert.equal(await taskEditor.locator("#te-scheduled, #te-dl-date, #te-lead, #te-follow-up").count(), 0);
 	await taskEditor.locator('[data-testid="task-editor-delete"]').click();
 	assert.equal(await taskEditor.locator('[data-testid="task-editor-delete-zone"] select').count(), 0);
 	assert.equal(await taskEditor.locator('[data-testid="task-editor-confirm-delete"]').textContent(), "确认");
@@ -462,9 +462,10 @@ try {
 	await taskEditor.locator('[data-testid="task-editor-status-Active"]').click();
 	await taskEditor.locator("#te-scheduled").waitFor({ state: "visible" });
 	assert.equal(await taskEditor.locator("#te-lead").count(), 0);
-	await taskEditor.locator("#te-dl-kind").selectOption("date");
+	await pickCalendarDate(page, "#te-dl-date", todayLocal);
 	await taskEditor.locator("#te-lead").waitFor({ state: "visible" });
-	await taskEditor.locator("#te-dl-kind").selectOption("none");
+	await taskEditor.locator("#te-dl-date").click();
+	await page.locator('.picker-popover button:has-text("清除")').click();
 	assert.equal(await taskEditor.locator("#te-lead").count(), 0);
 	await pickCalendarDate(page, "#te-scheduled", todayLocal);
 	await taskEditor.locator('[data-testid="task-editor-save"]').click();
@@ -548,14 +549,25 @@ try {
 	const todayMainInitial = await page.locator("main").textContent();
 	assert.ok(todayMainInitial && !/就绪|Ready|计划|今日承诺/.test(todayMainInitial), `Today must hide Ready/计划/今日承诺, got: ${todayMainInitial}`);
 
-	// Test header Focus auto-filtering in TodayView
-	await page.selectOption(".header-select", "area-work");
-	await page.locator('[data-testid="today-item-' + (await (async () => {
-		const snap = await daemonHttpJson(portInfo, "GET", "/snapshot");
-		return snap.data.tasks.find((t) => t.title === "Live Alpha").id;
-	})()) + '"]').waitFor({ state: "detached" });
+	// Sidebar Area Focus <select> is removed; setting Focus inside Settings filters TodayView automatically
+	assert.equal(await page.locator(".sidebar-focus-select").count(), 0);
+	const alphaIdForFocus = (await daemonHttpJson(portInfo, "GET", "/snapshot")).data.tasks.find((t) => t.title === "Live Alpha").id;
+	await page.keyboard.press("6");
+	await page.waitForSelector('main[data-ready="settings"]');
+	await page.click('[data-testid="settings-area-area-work"]');
+	await page.click('[data-testid="settings-form"] button[type="submit"]');
+	await page.waitForSelector('text="设置已保存。"');
+	await page.keyboard.press("2");
+	await page.waitForSelector('main[data-ready="today"]');
+	await page.locator(`[data-testid="today-item-${alphaIdForFocus}"]`).waitFor({ state: "detached" });
 	await page.locator('[data-testid="today-committed-section"]', { hasText: "Live Gamma" }).waitFor({ state: "visible" });
-	await page.selectOption(".header-select", "");
+	await page.keyboard.press("6");
+	await page.waitForSelector('main[data-ready="settings"]');
+	await page.click('[data-testid="settings-area-all"]');
+	await page.click('[data-testid="settings-form"] button[type="submit"]');
+	await page.waitForSelector('text="设置已保存。"');
+	await page.keyboard.press("2");
+	await page.waitForSelector('main[data-ready="today"]');
 	await page.locator('[data-testid="today-committed-section"]', { hasText: "Live Alpha" }).waitFor({ state: "visible" });
 
 	// Click Live Alpha bar in Today -> edit notes in TaskEditor (auto-closes on Save)
@@ -692,29 +704,24 @@ try {
 	await createModal.locator('[data-testid="create-recurrence-form"] button[type="submit"]').click();
 	await createModal.locator('[data-testid="rec-create-success"]', { hasText: "已新建并放入：全部 · 周期任务" }).waitFor({ state: "visible" });
 
-	// 6b) Create Projects in Create Modal -> Project tab (collapsed quick-create creates Active project directly; expand reveals StatusRadioGroup & Deadline)
+	// 6b) Create Projects in Create Modal -> Project tab (always expanded without collapse toggle)
 	await createModal.locator('[data-testid="new-task-mode-project"]').click();
 	await createModal.locator('[data-testid="create-project-form"]').waitFor({ state: "visible" });
-	assert.equal(await createModal.locator('[data-testid="proj-create-details"]').count(), 0);
-	const projExpandToggle = createModal.locator('[data-testid="proj-create-expand-toggle"]');
-	assert.equal(await projExpandToggle.textContent(), "▾");
-	await projExpandToggle.click();
-	assert.equal(await projExpandToggle.textContent(), "▴");
+	assert.equal(await createModal.locator('[data-testid="proj-create-expand-toggle"]').count(), 0);
+	await createModal.locator('[data-testid="proj-create-details"]').waitFor({ state: "visible" });
 	assert.equal(await createModal.locator("#proj-lead").count(), 0);
 	assert.equal(await createModal.locator('[data-testid="proj-create-alert"]').count(), 0);
 	assert.equal(await createModal.locator('[data-testid="proj-create-status-Active"]').isChecked(), true);
 	await createModal.locator("#proj-title").fill("Buffer Launch");
 	await createModal.locator('[data-testid="proj-create-area-area-work"]').click();
-	await createModal.locator("#proj-dl-kind").selectOption("date");
+	await pickCalendarDate(page, "#proj-dl-date", deadlineDate);
 	await createModal.locator("#proj-lead").waitFor({ state: "visible" });
 	await createModal.locator('[data-testid="proj-create-alert"]').waitFor({ state: "visible" });
 	assert.equal(await createModal.locator('[data-testid="proj-create-alert"]').getAttribute("aria-checked"), "false");
 	await createModal.locator("#proj-lead").fill("3");
-	await pickCalendarDate(page, "#proj-dl-date", deadlineDate);
 	await createModal.locator('[data-testid="create-project-form"] button[type="submit"]').click();
 	await createModal.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：前瞻 · 项目缓冲" }).waitFor({ state: "visible" });
 
-	await projExpandToggle.click();
 	await createModal.locator("#proj-title").fill("Disposable Project");
 	await createModal.locator('[data-testid="create-project-form"] button[type="submit"]').click();
 	await createModal.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：全部 · 项目" }).waitFor({ state: "visible" });
@@ -1168,8 +1175,8 @@ try {
 	await page.waitForSelector('main[data-ready="inbox"]');
 	await page.click('[data-testid="inline-qc-expand-toggle"]');
 	await page.fill("#inline-qc-title", "Critical Wire Deadline");
-	await page.selectOption("#inline-qc-dl-kind", "instant");
-	await pickCalendarDate(page, "#inline-qc-dl-dt", yesterdayLocal);
+	await pickCalendarDate(page, "#inline-qc-dl-date", yesterdayLocal);
+	await page.selectOption("#inline-qc-dl-hour", "09");
 	const critInlineDot = page.locator('[data-testid="inline-qc-alert"]');
 	await critInlineDot.waitFor({ state: "visible" });
 	await critInlineDot.click();
@@ -1191,9 +1198,16 @@ try {
 	const ackedRow = alertsAfterAck.data.states.find((s) => s.taskId === critTask.id);
 	assert.ok(ackedRow && ackedRow.ackedAt !== null, "Expected ackedAt persisted in daemon DB");
 
-	// 10. Switch language to English -> assert Round 8 EN parity, ZERO 年|月|日, ZERO Ready, ZERO Vacation Mode, and Aging Days label
+	// 10. Verify Dark Mode + JSONL Export + Switch language to English -> assert Round 8 EN parity, ZERO 年|月|日, ZERO Ready, ZERO Vacation Mode, and Aging Days label
 	await page.keyboard.press("6");
 	await page.waitForSelector('main[data-ready="settings"]');
+	await page.click('[data-testid="theme-btn-dark"]');
+	assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+	assert.equal(await page.evaluate(() => localStorage.getItem("gtd.theme")), "dark");
+	await page.click('[data-testid="theme-btn-light"]');
+	assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
+	await page.click('[data-testid="settings-export-btn"]');
+	await page.locator('[data-testid="settings-backup-status"]').waitFor({ state: "visible" });
 	await page.click('[data-testid="lang-btn-en"]');
 	assert.equal(await page.evaluate(() => localStorage.getItem("gtd.lang")), "en");
 	assert.ok((await page.locator('[data-testid="tab-inbox"]').textContent())?.startsWith("Inbox"));

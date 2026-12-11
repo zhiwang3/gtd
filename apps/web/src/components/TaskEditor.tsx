@@ -206,9 +206,7 @@ function TaskEditorContent({
 	const showPopupAlertToggle =
 		editorHasDate ||
 		(isProjectBound && taskHasDate(task) && (showSchedulingFields || showWaitingFollowUpField));
-	const displayedPopupAlert = isProjectBound
-		? currentProject?.alertLevel === "Critical"
-		: popupAlert;
+	const displayedPopupAlert = popupAlert;
 	const nextAlertLevel: AlertLevel =
 		selectedStatus === "Done" || selectedStatus === "Dropped"
 			? task.alertLevel
@@ -277,7 +275,7 @@ function TaskEditorContent({
 		const notesChanged = notes !== task.notes;
 		const projectChanged = nextProjectId !== task.projectId;
 		const areaChanged = !isProjectBound && areaId !== (task.areaId ?? DEFAULT_AREA_ID);
-		const alertChanged = !isProjectBound && nextAlertLevel !== task.alertLevel;
+		const alertChanged = nextAlertLevel !== task.alertLevel;
 		const scheduledChanged = showSchedulingFields && nextScheduled !== task.scheduled;
 		const deadlineChanged = showSchedulingFields && !deadlinesEqual(parsedDeadline, task.hardDeadline);
 		const leadChanged = showSchedulingFields && parsedLead !== task.warningLeadDays;
@@ -352,7 +350,8 @@ function TaskEditorContent({
 					title: trimmedTitle,
 					notes,
 					...(projectChanged ? { projectId: nextProjectId } : {}),
-					...(!isProjectBound ? { areaId, alertLevel: nextAlertLevel } : {}),
+					...(!isProjectBound ? { areaId } : {}),
+					alertLevel: nextAlertLevel,
 					...(showSchedulingFields
 						? {
 								scheduled: nextScheduled,
@@ -586,7 +585,14 @@ function TaskEditorContent({
 									data-testid="task-editor-project"
 									disabled={isFormReadOnly || busy || task.recurrenceRuleId !== null}
 									value={projectId}
-									onChange={(e) => setProjectId(e.target.value)}
+									onChange={(e) => {
+										const nextId = e.target.value;
+										setProjectId(nextId);
+										const nextProj = nextId !== "" ? projects.find((p) => p.id === nextId) : undefined;
+										if (nextProj !== undefined) {
+											setPopupAlert(nextProj.alertLevel === "Critical");
+										}
+									}}
 								>
 									<option value="">{t.common.none}</option>
 									{currentProject !== null && !openProjects.some((p) => p.id === currentProject.id) ? (
@@ -725,7 +731,7 @@ function TaskEditorContent({
 										id="te-alert"
 										testId="task-editor-alert"
 										enabled={displayedPopupAlert}
-										disabled={isFormReadOnly || busy || isProjectBound}
+										disabled={isFormReadOnly || busy}
 										inheritedHint={
 											currentProject !== null
 												? t.taskEditor.derivedFromProject(currentProject.title)

@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import {
-	addCalendarDays,
 	resolveLocalDateTimeInTz,
 	utcToLocalDateTimeInTz,
 	type IanaTimeZone,
@@ -9,23 +8,14 @@ import {
 } from "@gtd/domain";
 import { DEFAULT_BEIJING_TZ } from "../areas.js";
 import { useT } from "../i18n.js";
-import { DatePicker, getBrowserLocalToday, nextMondayFrom } from "./DatePicker.js";
+import { DatePicker, getBrowserLocalToday } from "./DatePicker.js";
 
 function twoDigits(n: number): string {
 	return n < 10 ? `0${n}` : `${n}`;
 }
 
-const QUARTER_HOUR_SLOTS: readonly string[] = (() => {
-	const slots: string[] = [];
-	for (let h = 0; h < 24; h += 1) {
-		for (let m = 0; m < 60; m += 15) {
-			slots.push(`${twoDigits(h)}:${twoDigits(m)}`);
-		}
-	}
-	return slots;
-})();
-
-const QUARTER_HOUR_SET = new Set<string>(QUARTER_HOUR_SLOTS);
+export const HOUR_OPTIONS: readonly string[] = Array.from({ length: 24 }, (_, h) => twoDigits(h));
+export const MINUTE_OPTIONS: readonly string[] = Array.from({ length: 60 }, (_, m) => twoDigits(m));
 
 export interface DateTimePickerProps {
 	readonly id?: string | undefined;
@@ -59,32 +49,32 @@ export function DateTimePicker({
 	);
 
 	const selectedDate: PlainDate | "" = localParts !== null ? localParts.date : "";
-	const selectedTimeHM: string = localParts !== null ? localParts.timeHM : "09:00";
-
-	const timeOptions = useMemo(() => {
-		if (localParts === null || QUARTER_HOUR_SET.has(localParts.timeHM)) {
-			return QUARTER_HOUR_SLOTS;
-		}
-		return [...QUARTER_HOUR_SLOTS, localParts.timeHM].sort();
-	}, [localParts]);
+	const selectedHour = localParts !== null ? localParts.timeHM.slice(0, 2) : "";
+	const selectedMinute = localParts !== null ? localParts.timeHM.slice(3, 5) : "";
 
 	function handleDateChange(nextDate: PlainDate | ""): void {
 		if (nextDate === "") {
 			onChange("");
 			return;
 		}
-		const timePart = selectedDate !== "" ? selectedTimeHM : "09:00";
-		onChange(resolveLocalDateTimeInTz(nextDate, `${timePart}:00`, tz));
+		const hh = selectedHour !== "" ? selectedHour : "09";
+		const mm = selectedMinute !== "" ? selectedMinute : "00";
+		onChange(resolveLocalDateTimeInTz(nextDate, `${hh}:${mm}:00`, tz));
 	}
 
-	function handleTimeChange(nextTimeHM: string): void {
-		const datePart = selectedDate !== "" ? selectedDate : todayDate;
-		onChange(resolveLocalDateTimeInTz(datePart, `${nextTimeHM}:00`, tz));
+	function handleHourChange(nextHour: string): void {
+		if (selectedDate === "" || nextHour === "") return;
+		const mm = selectedMinute !== "" ? selectedMinute : "00";
+		onChange(resolveLocalDateTimeInTz(selectedDate, `${nextHour}:${mm}:00`, tz));
 	}
 
-	function applyQuickChip(date: PlainDate, timeHMS = "09:00:00"): void {
-		onChange(resolveLocalDateTimeInTz(date, timeHMS, tz));
+	function handleMinuteChange(nextMinute: string): void {
+		if (selectedDate === "" || nextMinute === "") return;
+		const hh = selectedHour !== "" ? selectedHour : "09";
+		onChange(resolveLocalDateTimeInTz(selectedDate, `${hh}:${nextMinute}:00`, tz));
 	}
+
+	const timeDisabled = disabled || selectedDate === "";
 
 	return (
 		<div className="datetime-picker" data-testid={testId}>
@@ -100,55 +90,37 @@ export function DateTimePicker({
 					clearable={clearable}
 				/>
 				<select
-					aria-label={ariaLabel ? `${ariaLabel} ${t.dateTimePicker.timeLabel}` : t.dateTimePicker.timeLabel}
+					id={id ? `${id}-hour` : undefined}
+					data-testid={testId ? `${testId}-hour` : undefined}
+					aria-label={ariaLabel ? `${ariaLabel} ${t.dateTimePicker.hourAria}` : t.dateTimePicker.hourAria}
 					className="datetime-time-select"
-					value={selectedTimeHM}
-					disabled={disabled}
-					onChange={(e) => handleTimeChange(e.target.value)}
+					value={selectedHour}
+					disabled={timeDisabled}
+					onChange={(e) => handleHourChange(e.target.value)}
 				>
-					{timeOptions.map((slot) => (
-						<option key={slot} value={slot}>
-							{slot}
+					{selectedDate === "" ? <option value="">--</option> : null}
+					{HOUR_OPTIONS.map((hh) => (
+						<option key={hh} value={hh}>
+							{hh}
 						</option>
 					))}
 				</select>
-			</div>
-
-			<div className="picker-chips">
-				<button
-					type="button"
-					className="chip"
-					disabled={disabled}
-					onClick={() => applyQuickChip(addCalendarDays(todayDate, 1))}
+				<select
+					id={id ? `${id}-minute` : undefined}
+					data-testid={testId ? `${testId}-minute` : undefined}
+					aria-label={ariaLabel ? `${ariaLabel} ${t.dateTimePicker.minuteAria}` : t.dateTimePicker.minuteAria}
+					className="datetime-time-select"
+					value={selectedMinute}
+					disabled={timeDisabled}
+					onChange={(e) => handleMinuteChange(e.target.value)}
 				>
-					{t.dateTimePicker.tomorrowNine}
-				</button>
-				<button
-					type="button"
-					className="chip"
-					disabled={disabled}
-					onClick={() => applyQuickChip(addCalendarDays(todayDate, 3))}
-				>
-					{t.dateTimePicker.inThreeDays}
-				</button>
-				<button
-					type="button"
-					className="chip"
-					disabled={disabled}
-					onClick={() => applyQuickChip(nextMondayFrom(todayDate))}
-				>
-					{t.dateTimePicker.nextMonNine}
-				</button>
-				{clearable ? (
-					<button
-						type="button"
-						className="chip"
-						disabled={disabled}
-						onClick={() => onChange("")}
-					>
-						{t.dateTimePicker.clear}
-					</button>
-				) : null}
+					{selectedDate === "" ? <option value="">--</option> : null}
+					{MINUTE_OPTIONS.map((mm) => (
+						<option key={mm} value={mm}>
+							{mm}
+						</option>
+					))}
+				</select>
 			</div>
 		</div>
 	);

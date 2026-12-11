@@ -161,6 +161,7 @@ export interface TaskCreateFormProps {
 	readonly defaultAlertLevel?: AlertLevel | undefined;
 	readonly lookaheadHorizonDays?: number | undefined;
 	readonly idPrefix?: string | undefined;
+	readonly alwaysExpanded?: boolean | undefined;
 	readonly onCaptureTask: (payload: CaptureTaskPayload) => Promise<void>;
 	readonly onCaptureClarifiedTask?: ((payload: CaptureClarifiedTaskPayload) => Promise<void>) | undefined;
 }
@@ -171,11 +172,12 @@ export function TaskCreateForm({
 	defaultAlertLevel = "Silent",
 	lookaheadHorizonDays = 7,
 	idPrefix = "inline-qc",
+	alwaysExpanded = false,
 	onCaptureTask,
 	onCaptureClarifiedTask,
 }: TaskCreateFormProps) {
 	const { t } = useI18n();
-	const [taskExpanded, setTaskExpanded] = useState(false);
+	const [taskExpanded, setTaskExpanded] = useState(alwaysExpanded);
 	const [inlineTitle, setInlineTitle] = useState("");
 	const [inlineNotes, setInlineNotes] = useState("");
 	const [inlineProjectId, setInlineProjectId] = useState("");
@@ -274,9 +276,7 @@ export function TaskCreateForm({
 			title: trimmedTitle,
 			...(inlineNotes.trim().length > 0 ? { notes: inlineNotes.trim() } : {}),
 			...(isProjBound ? { projectId: selectedInlineProject.id } : { areaId: inlineAreaId }),
-			...(!isProjBound
-				? { alertLevel: inlineHasDate ? (inlinePopupAlert ? "Critical" : "Nudge") : "Silent" }
-				: {}),
+			alertLevel: inlineHasDate ? (inlinePopupAlert ? "Critical" : "Nudge") : "Silent",
 			...(inlineShowScheduling && inlineScheduled !== "" ? { scheduled: inlineScheduled } : {}),
 			...(inlineShowScheduling && dlRes.value !== null ? { hardDeadline: dlRes.value } : {}),
 			...(inlineShowScheduling && inlineDeadline.kind !== "none" && leadRes.value !== null
@@ -345,17 +345,19 @@ export function TaskCreateForm({
 					value={inlineTitle}
 					onChange={(e) => setInlineTitle(e.target.value)}
 				/>
-				<button
-					type="button"
-					className={`btn btn-ghost quick-create-expand-btn ${taskExpanded ? "quick-create-expand-btn-open" : ""}`}
-					data-testid="inline-qc-expand-toggle"
-					aria-expanded={taskExpanded}
-					aria-label={taskExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
-					title={taskExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
-					onClick={() => setTaskExpanded((prev) => !prev)}
-				>
-					{taskExpanded ? "▴" : "▾"}
-				</button>
+				{!alwaysExpanded ? (
+					<button
+						type="button"
+						className={`btn btn-ghost quick-create-expand-btn ${taskExpanded ? "quick-create-expand-btn-open" : ""}`}
+						data-testid="inline-qc-expand-toggle"
+						aria-expanded={taskExpanded}
+						aria-label={taskExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
+						title={taskExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
+						onClick={() => setTaskExpanded((prev) => !prev)}
+					>
+						{taskExpanded ? "▴" : "▾"}
+					</button>
+				) : null}
 				<button
 					type="submit"
 					className="btn btn-primary"
@@ -399,7 +401,14 @@ export function TaskCreateForm({
 							id={`${idPrefix}-project`}
 							data-testid="inline-qc-project"
 							value={inlineProjectId}
-							onChange={(e) => setInlineProjectId(e.target.value)}
+							onChange={(e) => {
+								const nextId = e.target.value;
+								setInlineProjectId(nextId);
+								const nextProj = nextId !== "" ? projectById.get(nextId as ProjectId) : undefined;
+								if (nextProj !== undefined) {
+									setInlinePopupAlert(nextProj.alertLevel === "Critical");
+								}
+							}}
 						>
 							<option value="">{t.common.none}</option>
 							{openProjects.map((p) => (
@@ -531,12 +540,7 @@ export function TaskCreateForm({
 							<PopupAlertDotToggle
 								id={`${idPrefix}-alert`}
 								testId="inline-qc-alert"
-								enabled={
-									selectedInlineProject !== null
-										? selectedInlineProject.alertLevel === "Critical"
-										: inlinePopupAlert
-								}
-								disabled={selectedInlineProject !== null}
+								enabled={inlinePopupAlert}
 								inheritedHint={
 									selectedInlineProject !== null
 										? t.taskEditor.derivedFromProject(selectedInlineProject.title)
@@ -566,16 +570,18 @@ export function TaskCreateForm({
 export interface ProjectCreateFormProps {
 	readonly clock: ClockContext;
 	readonly defaultAlertLevel?: AlertLevel | undefined;
+	readonly alwaysExpanded?: boolean | undefined;
 	readonly onCreateProject: (payload: CreateProjectPayload) => Promise<void>;
 }
 
 export function ProjectCreateForm({
 	clock,
 	defaultAlertLevel = "Silent",
+	alwaysExpanded = false,
 	onCreateProject,
 }: ProjectCreateFormProps) {
 	const { t } = useI18n();
-	const [projExpanded, setProjExpanded] = useState(false);
+	const [projExpanded, setProjExpanded] = useState(alwaysExpanded);
 	const [projTitle, setProjTitle] = useState("");
 	const [projNotes, setProjNotes] = useState("");
 	const [projAreaId, setProjAreaId] = useState<AreaId>(DEFAULT_AREA_ID);
@@ -701,17 +707,19 @@ export function ProjectCreateForm({
 					value={projTitle}
 					onChange={(e) => setProjTitle(e.target.value)}
 				/>
-				<button
-					type="button"
-					className={`btn btn-ghost quick-create-expand-btn ${projExpanded ? "quick-create-expand-btn-open" : ""}`}
-					data-testid="proj-create-expand-toggle"
-					aria-expanded={projExpanded}
-					aria-label={projExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
-					title={projExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
-					onClick={() => setProjExpanded((prev) => !prev)}
-				>
-					{projExpanded ? "▴" : "▾"}
-				</button>
+				{!alwaysExpanded ? (
+					<button
+						type="button"
+						className={`btn btn-ghost quick-create-expand-btn ${projExpanded ? "quick-create-expand-btn-open" : ""}`}
+						data-testid="proj-create-expand-toggle"
+						aria-expanded={projExpanded}
+						aria-label={projExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
+						title={projExpanded ? t.inbox.collapseDetailsAria : t.inbox.expandDetailsAria}
+						onClick={() => setProjExpanded((prev) => !prev)}
+					>
+						{projExpanded ? "▴" : "▾"}
+					</button>
+				) : null}
 				<button
 					type="submit"
 					className="btn btn-primary"

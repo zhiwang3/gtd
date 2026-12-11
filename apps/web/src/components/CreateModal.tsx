@@ -134,6 +134,7 @@ export function CreateModal({
 						defaultAlertLevel={defaultAlertLevel}
 						lookaheadHorizonDays={lookaheadHorizonDays}
 						idPrefix={idPrefix}
+						alwaysExpanded={true}
 						onCaptureTask={onCaptureTask}
 						onCaptureClarifiedTask={onCaptureClarifiedTask}
 					/>
@@ -143,6 +144,7 @@ export function CreateModal({
 					<ProjectCreateForm
 						clock={clock}
 						defaultAlertLevel={defaultAlertLevel}
+						alwaysExpanded={true}
 						onCreateProject={onCreateProject}
 					/>
 				) : null}

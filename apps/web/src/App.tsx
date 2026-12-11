@@ -51,7 +51,7 @@ import {
 	type UpdateRecurrencePayload,
 	type UpdateSettingsPayload,
 } from "./api.js";
-import { FIXED_AREAS, DEFAULT_AREA_ID, DEFAULT_WAITING_ON, ensureFixedAreas, getAreaLabel, isFixedAreaId } from "./areas.js";
+import { DEFAULT_AREA_ID, DEFAULT_WAITING_ON, ensureFixedAreas } from "./areas.js";
 import { CreateModal } from "./components/CreateModal.js";
 import { InboxView, type CaptureClarifiedTaskPayload } from "./components/InboxView.js";
 import { LookaheadView } from "./components/LookaheadView.js";
@@ -59,7 +59,7 @@ import { ProjectEditor } from "./components/ProjectEditor.js";
 import { ProjectsDagView } from "./components/ProjectsDagView.js";
 import { RecurrenceEditor } from "./components/RecurrenceEditor.js";
 import { ReviewView } from "./components/ReviewView.js";
-import { SettingsView } from "./components/SettingsView.js";
+import { SettingsView, type AppTheme } from "./components/SettingsView.js";
 import { TaskEditor } from "./components/TaskEditor.js";
 import { TodayView } from "./components/TodayView.js";
 import { UiBadge } from "./components/UiBadge.js";
@@ -107,10 +107,25 @@ export function App(props: AppProps) {
 	return content;
 }
 
+const THEME_STORAGE_KEY = "gtd.theme";
+
+function readStoredTheme(): AppTheme {
+	try {
+		if (typeof localStorage !== "undefined") {
+			const val = localStorage.getItem(THEME_STORAGE_KEY);
+			if (val === "dark" || val === "light") return val;
+		}
+	} catch {
+		// Ignore restricted storage environments.
+	}
+	return "light";
+}
+
 function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: AppProps) {
 	const api = useMemo(() => apiProp ?? createGtdApiClient(), [apiProp]);
 	const { lang, setLang, t } = useI18n();
 
+	const [theme, setTheme] = useState<AppTheme>(readStoredTheme);
 	const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
 	const [createModalOpen, setCreateModalOpen] = useState(false);
 	const [selectedTaskId, setSelectedTaskId] = useState<TaskId | null>(null);
@@ -143,6 +158,17 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		}
 		return buildFallbackClock();
 	}, [health]);
+
+	useEffect(() => {
+		document.documentElement.dataset.theme = theme;
+		try {
+			if (typeof localStorage !== "undefined") {
+				localStorage.setItem(THEME_STORAGE_KEY, theme);
+			}
+		} catch {
+			// Ignore restricted storage environments.
+		}
+	}, [theme]);
 
 	const loadTabResources = useCallback(
 		async (tab: WorkspaceTab, includeHealthAndAlerts: boolean): Promise<void> => {
@@ -521,11 +547,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		return count;
 	}, [snapshot]);
 
-	const liveAreas = useMemo(
-		() => (snapshot?.areas ?? []).filter((a) => a.deletedAt === null && a.conflictOf === null),
-		[snapshot],
-	);
-
 	const selectedTask = useMemo(() => {
 		if (selectedTaskId === null || snapshot === null) {
 			return null;
@@ -584,12 +605,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		(activeTab !== "today" || todayWindow !== null) &&
 		(activeTab !== "lookahead" || lookaheadWindow !== null) &&
 		(activeTab !== "review" || reviewWindow !== null);
-
-	const activeFocusId = snapshot?.settings.activeAreaId ?? null;
-	const legacyFocusArea =
-		activeFocusId !== null && !isFixedAreaId(activeFocusId)
-			? liveAreas.find((a) => a.id === activeFocusId)
-			: undefined;
 
 	const sidebarTabs = useMemo(
 		() => WORKSPACE_TABS.filter((tab) => tab.id !== "settings"),
@@ -659,30 +674,6 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				</div>
 
 				<div className="sidebar-footer">
-					{snapshot !== null ? (
-						<select
-							aria-label={t.header.focusAriaLabel}
-							className="header-select sidebar-focus-select"
-							value={snapshot.settings.activeAreaId ?? ""}
-							onChange={(e) => {
-								const nextArea = e.target.value ? (e.target.value as AreaId) : null;
-								void runMutation(() => api.updateSettings({ activeAreaId: nextArea }));
-							}}
-						>
-							<option value="">{t.header.focusAllAreas}</option>
-							{FIXED_AREAS.map((area) => (
-								<option key={area.id} value={area.id}>
-									{t.header.focusPrefix(getAreaLabel(area.id, lang, area[lang]))}
-								</option>
-							))}
-							{legacyFocusArea !== undefined ? (
-								<option value={legacyFocusArea.id}>
-									{t.header.focusPrefix(legacyFocusArea.name)}
-								</option>
-							) : null}
-						</select>
-					) : null}
-
 					<div className="sidebar-footer-row">
 						<div className="chip-group sidebar-lang-group" role="group" aria-label={t.header.langSwitchAria}>
 							<button
@@ -969,9 +960,17 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 				) : activeTab === "settings" ? (
 					<SettingsView
 						settings={snapshot.settings}
+						theme={theme}
+						onChangeTheme={setTheme}
 						onUpdateSettings={(payload: UpdateSettingsPayload) =>
 							runMutation(() => api.updateSettings(payload)).then(() => undefined)
 						}
+						onExportData={() => api.exportData()}
+						onImportData={async (jsonl) => {
+							const res = await api.importData(jsonl);
+							await loadTabResources(activeTab, true);
+							return res;
+						}}
 					/>
 				) : (
 					<div className="panel">

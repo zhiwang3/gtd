@@ -1208,5 +1208,25 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		expect(
 			((propRecRes.data["changedRecurrenceRules"] as Array<Record<string, unknown>>)[0]!)["active"],
 		).toBe(true);
+
+		// GET /export-data & POST /import-data lossless backup round-trip
+		const exportRes = await authed("GET", "/export-data");
+		expect(exportRes.status).toBe(200);
+		const exportedJsonl = exportRes.data["jsonl"] as string;
+		expect(typeof exportedJsonl).toBe("string");
+		expect(exportedJsonl).toContain("Restorable");
+
+		expect((await authed("POST", "/tasks", { id: "t-ephemeral", title: "Temp after export" })).status).toBe(201);
+		const invalidImport = await authed("POST", "/import-data", { jsonl: "not valid jsonl" });
+		expect(invalidImport.status).toBe(400);
+
+		const importRes = await authed("POST", "/import-data", { jsonl: exportedJsonl });
+		expect(importRes.status).toBe(200);
+		expect(importRes.data["ok"]).toBe(true);
+
+		const snapAfterImport = await authed("GET", "/snapshot");
+		const tasksAfter = snapAfterImport.data["tasks"] as Array<Record<string, unknown>>;
+		expect(tasksAfter.some((t) => t["id"] === "t-ephemeral")).toBe(false);
+		expect(tasksAfter.some((t) => t["id"] === "t-res-child")).toBe(true);
 	});
 });

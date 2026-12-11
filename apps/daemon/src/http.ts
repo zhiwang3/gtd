@@ -1,5 +1,8 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import type { GtdAppService, TaskMutationOutcome } from "@gtd/app";
 import type { DomainError, DomainErrorCode, Result, UserSettings } from "@gtd/domain";
 import { StorageError } from "@gtd/storage";
@@ -1011,6 +1014,64 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 				parsed.exportedAt !== undefined ? { exportedAt: parsed.exportedAt } : undefined,
 			);
 			return { statusCode: 200, body: result };
+		}
+
+		if (segments.length === 1 && segments[0] === "export-data") {
+			if (method !== "GET") {
+				return { statusCode: 405, body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use GET /export-data." } }, headers: { Allow: "GET" } };
+			}
+			const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gtd-web-export-"));
+			const tmpPath = path.join(tmpDir, "backup.jsonl");
+			try {
+				const result = app.exportJsonl(tmpPath);
+				const jsonl = fs.readFileSync(tmpPath, "utf8");
+				return {
+					statusCode: 200,
+					body: {
+						jsonl,
+						exportedAt: result.exportedAt,
+						lineCount: result.lineCount,
+						rowCounts: result.rowCounts,
+					},
+				};
+			} finally {
+				fs.rmSync(tmpDir, { recursive: true, force: true });
+			}
+		}
+
+		if (segments.length === 1 && segments[0] === "import-data") {
+			if (method !== "POST") {
+				return { statusCode: 405, body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use POST /import-data." } }, headers: { Allow: "POST" } };
+			}
+			const body = await readJsonBody(req, Math.max(maxBodyBytes, 5 * 1024 * 1024), true);
+			const rawJsonl = body.object["jsonl"];
+			if (typeof rawJsonl !== "string" || rawJsonl.trim().length === 0) {
+				throw new HttpBoundaryError(
+					400,
+					"VALIDATION_ERROR",
+					"Request body must contain a non-empty string field \"jsonl\".",
+					"jsonl",
+				);
+			}
+			const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gtd-web-import-"));
+			const tmpPath = path.join(tmpDir, "import.jsonl");
+			try {
+				fs.writeFileSync(tmpPath, rawJsonl, "utf8");
+				const result = app.importJsonl(tmpPath, { replace: true });
+				const snap = app.getSnapshot();
+				onSettingsUpdated?.(snap.settings);
+				return {
+					statusCode: 200,
+					body: {
+						ok: true,
+						exportedAt: result.exportedAt,
+						lineCount: result.lineCount,
+						rowCounts: result.rowCounts,
+					},
+				};
+			} finally {
+				fs.rmSync(tmpDir, { recursive: true, force: true });
+			}
 		}
 
 		if (segments.length === 1 && segments[0] === "shutdown" && onShutdown !== undefined) {

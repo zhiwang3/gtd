@@ -20,7 +20,7 @@ export interface GtdDaemonProxyOptions {
 	readonly dataDir?: string | undefined;
 }
 
-const MAX_PROXY_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_PROXY_BODY_BYTES = 5 * 1024 * 1024;
 const FORWARDED_REQUEST_HEADERS = [
 	"accept",
 	"content-type",

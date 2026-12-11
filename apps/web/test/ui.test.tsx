@@ -233,9 +233,9 @@ describe("DatePicker, DateTimePicker, and DeadlineEditor", () => {
 		expect(onChange).toHaveBeenCalledWith("2026-04-11");
 	});
 
-	it("DateTimePicker resolves selected date and 15-minute slot into IsoUtc in target tz", () => {
+	it("DateTimePicker omits quick-select chips, stays unset by default, and resolves picked date + exact minute into IsoUtc", () => {
 		const onChange = vi.fn();
-		render(
+		const { rerender } = render(
 			<I18nProvider initialLanguage="en">
 				<DateTimePicker
 					value=""
@@ -247,26 +247,72 @@ describe("DatePicker, DateTimePicker, and DeadlineEditor", () => {
 			</I18nProvider>,
 		);
 
-		fireEvent.click(screen.getByRole("button", { name: "Tomorrow 9:00" }));
+		expect(screen.queryByRole("button", { name: "Tomorrow 9:00" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "In 3 days" })).toBeNull();
+		expect(screen.getByTestId("dtp-test-hour")).toBeDisabled();
+		expect(screen.getByTestId("dtp-test-minute")).toBeDisabled();
+
+		fireEvent.click(within(screen.getByTestId("dtp-test")).getByRole("button"));
+		fireEvent.click(screen.getByRole("button", { name: "Tomorrow" }));
 		// 2026-04-11 09:00 Asia/Shanghai (UTC+8) -> 2026-04-11T01:00:00.000Z
 		expect(onChange).toHaveBeenCalledWith("2026-04-11T01:00:00.000Z");
+
+		rerender(
+			<I18nProvider initialLanguage="en">
+				<DateTimePicker
+					value={"2026-04-11T01:00:00.000Z" as Task["createdAt"]}
+					tz={DEFAULT_BEIJING_TZ}
+					referenceDate={TEST_DATE}
+					onChange={onChange}
+					testId="dtp-test"
+				/>
+			</I18nProvider>,
+		);
+		fireEvent.change(screen.getByTestId("dtp-test-minute"), { target: { value: "35" } });
+		expect(onChange).toHaveBeenLastCalledWith("2026-04-11T01:35:00.000Z");
 	});
 
-	it("DeadlineEditor hides TimeZoneSelect and defaults timezone to Asia/Shanghai", () => {
+	it("DeadlineEditor uses unified Date + optional Hour/Minute without kind dropdown or TimeZoneSelect", () => {
 		const onChange = vi.fn();
-		const draft = { ...createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ), kind: "instant" as const };
-		const { container } = render(
+		const emptyDraft = createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ);
+		const { container, rerender } = render(
 			<I18nProvider initialLanguage="zh">
-				<DeadlineEditor idPrefix="dl-test" value={draft} referenceDate={TEST_DATE} onChange={onChange} />
+				<DeadlineEditor idPrefix="dl-test" value={emptyDraft} referenceDate={TEST_DATE} onChange={onChange} />
 			</I18nProvider>,
 		);
 
+		expect(container.querySelector("#dl-test-kind")).toBeNull();
 		expect(container.querySelector("#dl-test-tz")).toBeNull();
 		expect(screen.queryByRole("button", { name: zh.deadline.tzAria })).toBeNull();
 		expect(screen.queryByRole("button", { name: zh.deadline.originTzAria })).toBeNull();
 		expect(container.textContent).not.toContain("Asia/Shanghai");
-		fireEvent.click(screen.getByRole("button", { name: zh.dateTimePicker.tomorrowNine }));
+
+		// Unset by default -> hour is All Day & disabled until date is clicked
+		const hourSelect = container.querySelector("#dl-test-hour") as HTMLSelectElement;
+		expect(hourSelect.disabled).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: zh.deadline.dateAria }));
+		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.tomorrow }));
 		expect(onChange).toHaveBeenCalledWith(
+			expect.objectContaining({
+				kind: "date",
+				date: "2026-04-11",
+				tz: DEFAULT_BEIJING_TZ,
+			}),
+		);
+
+		// Once dated, choosing an hour switches smoothly to exact minute ("instant")
+		rerender(
+			<I18nProvider initialLanguage="zh">
+				<DeadlineEditor
+					idPrefix="dl-test"
+					value={{ kind: "date", date: "2026-04-11" as Task["scheduled"] & string, utc: "", tz: DEFAULT_BEIJING_TZ }}
+					referenceDate={TEST_DATE}
+					onChange={onChange}
+				/>
+			</I18nProvider>,
+		);
+		fireEvent.change(container.querySelector("#dl-test-hour")!, { target: { value: "09" } });
+		expect(onChange).toHaveBeenLastCalledWith(
 			expect.objectContaining({
 				kind: "instant",
 				utc: "2026-04-11T01:00:00.000Z",
@@ -527,7 +573,7 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 
 		// Expanded task creation form places Start Date & Deadline side-by-side without span-2
 		const taskSchedCell = taskFormEl.querySelector("#inline-qc-scheduled")?.closest(".detail-grid > div");
-		const taskDlCell = taskFormEl.querySelector("#inline-qc-dl-kind")?.closest(".detail-grid > div");
+		const taskDlCell = taskFormEl.querySelector("#inline-qc-dl-date")?.closest(".detail-grid > div");
 		expect(taskSchedCell).not.toBeNull();
 		expect(taskDlCell).not.toBeNull();
 		expect(taskDlCell).not.toBe(taskSchedCell);
@@ -546,16 +592,15 @@ describe("New Task (InboxView) simplifications & 3 creation modes", () => {
 		expect(captureCalls[0]).toEqual({ title: "Buy groceries", areaId: "area-life", alertLevel: "Silent" });
 		expect(within(taskFormEl).getByTestId("inline-qc-success")).toHaveTextContent("已新建并放入：回顾 · 活跃池");
 
-		// 2) Open global Create modal via sidebar "+ 新建" -> switch to New Project mode (collapsed by default; expand reveals StatusRadioGroup + Deadline; hides popup dot & warningLeadDays until deadline set)
+		// 2) Open global Create modal via sidebar "+ 新建" -> Task & Project forms are always expanded with zero collapse toggles
 		fireEvent.click(screen.getByTestId("sidebar-create-btn"));
 		const createModal = await screen.findByTestId("create-modal");
+		expect(within(createModal).queryByTestId("inline-qc-expand-toggle")).toBeNull();
+		expect(within(createModal).getByTestId("inline-qc-details")).toBeInTheDocument();
 		fireEvent.click(within(createModal).getByTestId("new-task-mode-project"));
 		const projForm = await within(createModal).findByTestId("create-project-form");
-		expect(within(projForm).queryByTestId("proj-create-details")).toBeNull();
-		const projExpandBtn = within(projForm).getByTestId("proj-create-expand-toggle");
-		expect(projExpandBtn.textContent).toBe("▾");
-		fireEvent.click(projExpandBtn);
-		expect(projExpandBtn.textContent).toBe("▴");
+		expect(within(projForm).queryByTestId("proj-create-expand-toggle")).toBeNull();
+		expect(within(projForm).getByTestId("proj-create-details")).toBeInTheDocument();
 		expect((within(projForm).getByTestId("proj-create-area-area-other") as HTMLInputElement).checked).toBe(true);
 		expect((within(projForm).getByTestId("proj-create-status-Active") as HTMLInputElement).checked).toBe(true);
 		expect(within(projForm).queryByTestId("proj-create-alert")).toBeNull();
@@ -878,9 +923,12 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			},
 		]);
 
-		// waitingFollowUp Reschedule Follow-Up (via ⋯ menu) opens inline DateTimePicker + Confirm
+		// waitingFollowUp Reschedule Follow-Up (via ⋯ menu) starts unset -> user picks Tomorrow -> Confirm
 		fireEvent.click(within(fuRow).getByTestId("overdue-more-overdue-fu"));
 		fireEvent.click(within(fuRow).getByTestId("overdue-reschedule-fu-overdue-fu"));
+		const fuInlineForm = within(overdueSection).getByTestId("overdue-inline-form-overdue-fu");
+		fireEvent.click(fuInlineForm.querySelector("#overdue-item-fu-overdue-fu")!);
+		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.tomorrow }));
 		fireEvent.click(within(overdueSection).getByTestId("overdue-inline-confirm-overdue-fu"));
 		await waitFor(() => expect(batchOverdueCalls).toHaveLength(2));
 		expect(batchOverdueCalls[1]?.[0]).toEqual({
@@ -889,10 +937,13 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			action: { kind: "reschedule", followUpAt: "2026-04-11T01:00:00.000Z" },
 		});
 
-		// hardDeadline Reschedule Deadline (via ⋯ menu) opens inline DeadlineEditor (default date + Beijing tz) + Confirm
+		// hardDeadline Reschedule Deadline (via ⋯ menu) starts unset -> user picks Tomorrow -> Confirm
 		const dlRow = within(overdueSection).getByTestId("overdue-item-overdue-dl");
 		fireEvent.click(within(dlRow).getByTestId("overdue-more-overdue-dl"));
 		fireEvent.click(within(dlRow).getByTestId("overdue-reschedule-dl-overdue-dl"));
+		const dlInlineForm = within(overdueSection).getByTestId("overdue-inline-form-overdue-dl");
+		fireEvent.click(dlInlineForm.querySelector("#overdue-item-dl-overdue-dl-date")!);
+		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.tomorrow }));
 		fireEvent.click(within(overdueSection).getByTestId("overdue-inline-confirm-overdue-dl"));
 		await waitFor(() => expect(batchOverdueCalls).toHaveLength(3));
 		expect(batchOverdueCalls[2]?.[0]).toEqual({
@@ -904,10 +955,13 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			},
 		});
 
-		// scheduled Reschedule Scheduled Date (via ⋯ menu) opens inline DatePicker (default tomorrow) + Confirm
+		// scheduled Reschedule Scheduled Date (via ⋯ menu) starts unset -> user picks Tomorrow -> Confirm
 		const schedOverdueRow = within(overdueSection).getByTestId("overdue-item-overdue-sched");
 		fireEvent.click(within(schedOverdueRow).getByTestId("overdue-more-overdue-sched"));
 		fireEvent.click(within(schedOverdueRow).getByTestId("overdue-reschedule-overdue-sched"));
+		const schedInlineForm = within(overdueSection).getByTestId("overdue-inline-form-overdue-sched");
+		fireEvent.click(schedInlineForm.querySelector("#overdue-item-sched-overdue-sched")!);
+		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.tomorrow }));
 		fireEvent.click(within(overdueSection).getByTestId("overdue-inline-confirm-overdue-sched"));
 		await waitFor(() => expect(batchOverdueCalls).toHaveLength(4));
 		expect(batchOverdueCalls[3]?.[0]).toEqual({
@@ -1076,9 +1130,13 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 		await screen.findByTestId("today-item-f-life");
 		expect(screen.getByTestId("scheduled-candidate-f-life-due")).toBeInTheDocument();
 
-		// Switching header Focus immediately filters Today Committed & Due Today
-		const focusSelect = screen.getByLabelText(zh.header.focusAriaLabel) as HTMLSelectElement;
-		fireEvent.change(focusSelect, { target: { value: "area-work" } });
+		// Sidebar Area Focus <select> is removed; setting Focus inside Settings filters Today Committed & Due Today
+		expect(screen.queryByLabelText(zh.header.focusAriaLabel)).toBeNull();
+		fireEvent.click(screen.getByTestId("tab-settings"));
+		fireEvent.click(await screen.findByTestId("settings-area-area-work"));
+		fireEvent.submit(screen.getByTestId("settings-form"));
+		await waitFor(() => expect(screen.getByText(zh.settings.savedMessage)).toBeInTheDocument());
+		fireEvent.click(screen.getByTestId("tab-today"));
 		await waitFor(() => {
 			expect(screen.queryByTestId("today-item-f-life")).toBeNull();
 			expect(screen.queryByTestId("scheduled-candidate-f-life-due")).toBeNull();
@@ -1096,8 +1154,12 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			{ id: "f-work", payload: { committedForDate: null, expectedVersion: 3 } },
 		]);
 
-		// Clearing Focus restores all items
-		fireEvent.change(focusSelect, { target: { value: "" } });
+		// Clearing Focus in Settings restores all items
+		fireEvent.click(screen.getByTestId("tab-settings"));
+		fireEvent.click(await screen.findByTestId("settings-area-all"));
+		fireEvent.submit(screen.getByTestId("settings-form"));
+		await waitFor(() => expect(screen.getByText(zh.settings.savedMessage)).toBeInTheDocument());
+		fireEvent.click(screen.getByTestId("tab-today"));
 		await waitFor(() => {
 			expect(screen.getByTestId("today-item-f-life")).toBeInTheDocument();
 		});
@@ -1260,10 +1322,12 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(within(editor).getByLabelText(zh.deadline.label)).toBeInTheDocument();
 		expect(within(editor).queryByLabelText(zh.taskEditor.warningLeadLabel)).toBeNull();
 
-		// Selecting deadline kind="date" reveals Warning Lead Days
-		fireEvent.change(within(editor).getByLabelText(zh.deadline.label), { target: { value: "date" } });
+		// Picking a deadline date reveals Warning Lead Days; clearing hides it
+		fireEvent.click(within(editor).getByRole("button", { name: zh.deadline.dateAria }));
+		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.today }));
 		expect(within(editor).getByLabelText(zh.taskEditor.warningLeadLabel)).toBeInTheDocument();
-		fireEvent.change(within(editor).getByLabelText(zh.deadline.label), { target: { value: "none" } });
+		fireEvent.click(within(editor).getByRole("button", { name: zh.deadline.dateAria }));
+		fireEvent.click(screen.getByRole("button", { name: zh.common.clear }));
 		expect(within(editor).queryByLabelText(zh.taskEditor.warningLeadLabel)).toBeNull();
 
 		// Switching status to Waiting shows Follow-up At and hides Start Date, Hard Deadline, Warning Lead Days
@@ -1279,13 +1343,13 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(within(editor).queryByLabelText(zh.taskEditor.scheduledLabel)).toBeNull();
 		expect(within(editor).queryByLabelText(zh.deadline.label)).toBeNull();
 
-		// Switch back to Active and edit title -> single updateTask (area & popup alert dot inherited/disabled)
+		// Switch back to Active and edit title -> area inherited & disabled, while popup alert toggle is enabled for independent override (Decision 2B)
 		fireEvent.click(within(editor).getByTestId("task-editor-status-Active"));
 		const workRadio = within(editor).getByTestId("te-area-area-work") as HTMLInputElement;
 		expect(workRadio.checked).toBe(true);
 		expect(workRadio.disabled).toBe(true);
 		const alertSwitch = within(editor).getByTestId("task-editor-alert") as HTMLButtonElement;
-		expect(alertSwitch.disabled).toBe(true);
+		expect(alertSwitch.disabled).toBe(false);
 		expect(alertSwitch).toHaveAttribute("aria-checked", "false");
 		expect(editor).toHaveTextContent(zh.taskEditor.derivedFromProject("Alpha Project"));
 
@@ -1301,16 +1365,17 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			payload: expect.objectContaining({
 				expectedVersion: 7,
 				title: "Edited from Today",
+				alertLevel: "Nudge",
 			}),
 		});
 		expect(updateCalls[0]?.payload.areaId).toBeUndefined();
-		expect(updateCalls[0]?.payload.alertLevel).toBeUndefined();
 
-		// Reopen TaskEditor and transition to Waiting with follow-up -> auto-closes on Save
+		// Reopen TaskEditor and transition to Waiting with follow-up (picked via DatePicker, zero quick chips) -> auto-closes on Save
 		fireEvent.click(await screen.findByTestId("today-item-task-edit-1"));
 		const editor2 = await screen.findByTestId("task-editor-modal");
 		fireEvent.click(within(editor2).getByTestId("task-editor-status-Waiting"));
-		fireEvent.click(within(editor2).getByRole("button", { name: zh.dateTimePicker.tomorrowNine }));
+		fireEvent.click(within(editor2).getByRole("button", { name: zh.taskEditor.followUpAtLabel }));
+		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.tomorrow }));
 		fireEvent.submit(within(editor2).getByTestId("task-editor-form"));
 		await waitFor(() => expect(transitionCalls).toHaveLength(1));
 		expect(transitionCalls[0]).toEqual({
@@ -1333,7 +1398,7 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 		expect(within(editor3).getByRole("button", { name: zh.common.cancel })).toBeInTheDocument();
 		fireEvent.click(within(editor3).getByTestId("task-editor-confirm-delete"));
 		await waitFor(() => expect(deleteCalls).toHaveLength(1));
-		expect(deleteCalls[0]).toEqual({ id: "task-edit-1", expectedVersion: 9 });
+		expect(deleteCalls[0]).toEqual({ id: "task-edit-1", expectedVersion: 10 });
 		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).not.toBeInTheDocument());
 
 		// Switch to Lookahead and open Done task -> read-only until status switched to Active, then single atomic Save!
@@ -1359,8 +1424,8 @@ describe("TaskEditor, ProjectEditor, and terminal read-only guards across views"
 			id: "task-done-1",
 			payload: { targetStatus: "Active", expectedVersion: 4 },
 		});
-		await waitFor(() => expect(updateCalls).toHaveLength(2));
-		expect(updateCalls[1]).toEqual({
+		await waitFor(() => expect(updateCalls).toHaveLength(3));
+		expect(updateCalls[2]).toEqual({
 			id: "task-done-1",
 			payload: expect.objectContaining({
 				expectedVersion: 5,
@@ -3127,7 +3192,7 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 		expect(updateTaskCalls[1]?.payload.alertLevel).toBe("Silent");
 		await waitFor(() => expect(screen.queryByTestId("task-editor-modal")).toBeNull());
 
-		// Dated bound task shows disabled inherited dot in TaskEditor
+		// Dated bound task defaults to inherited alertLevel ("true") and allows independent override (Decision 2B)
 		fireEvent.click(screen.getByTestId("browse-subtab-projects"));
 		const projCard = await screen.findByTestId("project-card-r7-proj-popup");
 		expect(within(projCard).getByTestId("alert-color-bar-popup")).toBeInTheDocument();
@@ -3135,8 +3200,10 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 		fireEvent.click(await screen.findByTestId("project-task-r7-bound"));
 		const teBound = await screen.findByTestId("task-editor-modal");
 		const boundDot = within(teBound).getByTestId("task-editor-alert") as HTMLButtonElement;
-		expect(boundDot.disabled).toBe(true);
+		expect(boundDot.disabled).toBe(false);
 		expect(boundDot).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(boundDot);
+		expect(boundDot).toHaveAttribute("aria-checked", "false");
 		fireEvent.keyDown(window, { key: "Escape" });
 
 		// ProjectEditor toggles dot OFF -> saves Nudge & auto-closes; reopening and clearing deadline hides dot -> saves Silent
@@ -3153,14 +3220,15 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 
 		fireEvent.click(await screen.findByTestId("open-project-editor-r7-proj-popup"));
 		const pe2 = await screen.findByTestId("project-editor-modal");
-		fireEvent.change(within(pe2).getByLabelText(zh.deadline.label), { target: { value: "none" } });
+		fireEvent.click(within(pe2).getByRole("button", { name: zh.deadline.dateAria }));
+		fireEvent.click(screen.getByRole("button", { name: zh.common.clear }));
 		expect(within(pe2).queryByTestId("project-editor-alert")).toBeNull();
 		fireEvent.submit(within(pe2).getByTestId("project-editor-form"));
 		await waitFor(() => expect(updateProjCalls).toHaveLength(2));
 		expect(updateProjCalls[1]?.payload.alertLevel).toBe("Silent");
 		await waitFor(() => expect(screen.queryByTestId("project-editor-modal")).toBeNull());
 
-		// Create tab: picking Start Date reveals inline-qc-alert; picking Deadline on Project reveals proj-create-alert
+		// Create tab: picking Start Date reveals inline-qc-alert; CreateModal Project tab is always expanded & picking Deadline reveals proj-create-alert
 		fireEvent.keyDown(document.body, { key: "1" });
 		const taskForm = await screen.findByTestId("inline-quick-create-form");
 		fireEvent.click(within(taskForm).getByTestId("inline-qc-expand-toggle"));
@@ -3179,9 +3247,10 @@ describe("Round 7: Alert Color Bar & Dot Toggle, Review Two-Click Expand/Edit, a
 		const createModal3 = await screen.findByTestId("create-modal");
 		fireEvent.click(within(createModal3).getByTestId("new-task-mode-project"));
 		const projForm = await within(createModal3).findByTestId("create-project-form");
-		fireEvent.click(within(projForm).getByTestId("proj-create-expand-toggle"));
+		expect(within(projForm).queryByTestId("proj-create-expand-toggle")).toBeNull();
 		expect(within(projForm).queryByTestId("proj-create-alert")).toBeNull();
-		fireEvent.change(within(projForm).getByLabelText(zh.deadline.label), { target: { value: "date" } });
+		fireEvent.click(within(projForm).getByRole("button", { name: zh.deadline.dateAria }));
+		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.today }));
 		const projDot = await within(projForm).findByTestId("proj-create-alert");
 		expect(projDot).toHaveAttribute("aria-checked", "false");
 		fireEvent.click(within(projForm).getByRole("button", { name: zh.deadline.dateAria }));
@@ -3940,9 +4009,12 @@ describe("Create Flow Overhaul v1.2: Progressive Disclosure, Isomorphic Routing,
 		expect((within(taskForm).getByTestId("inline-qc-area-area-work") as HTMLInputElement).disabled).toBe(true);
 		fireEvent.click(within(taskForm).getByRole("button", { name: zh.inbox.scheduled }));
 		fireEvent.click(screen.getByRole("button", { name: zh.datePicker.tomorrow }));
+		// Child task inherits project popup alert default ("true") but allows independent override (Decision 2B)
 		const boundDot = await within(taskForm).findByTestId("inline-qc-alert");
-		expect(boundDot).toBeDisabled();
+		expect(boundDot).not.toBeDisabled();
 		expect(boundDot).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(boundDot);
+		expect(boundDot).toHaveAttribute("aria-checked", "false");
 		fireEvent.change(within(taskForm).getByTestId("inline-qc-title"), { target: { value: "Tomorrow Project Task" } });
 		fireEvent.submit(taskForm);
 		await waitFor(() => expect(captureCalls).toHaveLength(2));
@@ -3951,6 +4023,7 @@ describe("Create Flow Overhaul v1.2: Progressive Disclosure, Isomorphic Routing,
 				title: "Tomorrow Project Task",
 				projectId: "proj-bound",
 				scheduled: "2026-04-11",
+				alertLevel: "Nudge",
 			}),
 		);
 		expect(captureCalls[1]?.areaId).toBeUndefined();
@@ -4122,5 +4195,96 @@ describe("Variant C + Left Sidebar: Sidebar + CreateModal, RowOverflowMenu, and 
 
 		rerender(<ItemSubtitle testId="sub-1" dateText={null} notes="   " />);
 		expect(screen.queryByTestId("sub-1")).toBeNull();
+	});
+
+	it("toggles Dark Mode in Settings (with localStorage persistence) and supports JSONL Export & Import", async () => {
+		localStorage.removeItem("gtd.theme");
+		const exportCalls: number[] = [];
+		const importCalls: string[] = [];
+		const sampleJsonl = [
+			JSON.stringify({ kind: "header", formatVersion: 1, schemaVersion: 2, exportedAt: TEST_NOW_UTC }),
+			JSON.stringify({ kind: "row", table: "projects", data: { id: "p-1" } }),
+			JSON.stringify({ kind: "row", table: "tasks", data: { id: "t-1" } }),
+			JSON.stringify({ kind: "row", table: "tasks", data: { id: "t-2" } }),
+			JSON.stringify({ kind: "row", table: "recurrence_rules", data: { id: "r-1" } }),
+		].join("\n");
+
+		const api = createStubApi({
+			getSnapshot: async () => ({
+				...createEmptySnapshot(TEST_SETTINGS),
+				areas: [...FIXED_AREA_ENTITIES],
+			}),
+			exportData: async () => {
+				exportCalls.push(1);
+				return {
+					jsonl: sampleJsonl,
+					exportedAt: TEST_NOW_UTC,
+					lineCount: 5,
+					rowCounts: {
+						areas: 4,
+						projects: 1,
+						recurrence_rules: 1,
+						tasks: 2,
+						task_tags: 0,
+						task_dependencies: 0,
+						domain_events: 0,
+						alert_states: 0,
+						alert_deliveries: 0,
+						user_settings: 1,
+					},
+				};
+			},
+			importData: async (jsonl) => {
+				importCalls.push(jsonl);
+				return {
+					ok: true,
+					exportedAt: TEST_NOW_UTC,
+					lineCount: 5,
+					rowCounts: {
+						areas: 4,
+						projects: 1,
+						recurrence_rules: 1,
+						tasks: 2,
+						task_tags: 0,
+						task_dependencies: 0,
+						domain_events: 0,
+						alert_states: 0,
+						alert_deliveries: 0,
+						user_settings: 1,
+					},
+				};
+			},
+		});
+
+		render(<App api={api} initialTab="settings" pollAlertsMs={0} />);
+		await screen.findByTestId("settings-view");
+		expect(document.documentElement.dataset.theme).toBe("light");
+
+		// Switch to Dark Mode
+		fireEvent.click(screen.getByTestId("theme-btn-dark"));
+		expect(document.documentElement.dataset.theme).toBe("dark");
+		expect(localStorage.getItem("gtd.theme")).toBe("dark");
+
+		// Export JSONL
+		fireEvent.click(screen.getByTestId("settings-export-btn"));
+		await waitFor(() => expect(exportCalls).toHaveLength(1));
+		expect(screen.getByTestId("settings-backup-status")).toHaveTextContent("2 条任务");
+
+		// Select invalid JSONL -> shows validation error
+		const fileInput = screen.getByTestId("settings-import-input") as HTMLInputElement;
+		const badFile = new File(["not jsonl"], "bad.jsonl", { type: "application/json" });
+		fireEvent.change(fileInput, { target: { files: [badFile] } });
+		expect(await screen.findByTestId("settings-backup-error")).toHaveTextContent(zh.settings.importInvalid);
+
+		// Select valid JSONL -> shows preview -> confirm triggers importData
+		const goodFile = new File([sampleJsonl], "backup.jsonl", { type: "application/json" });
+		fireEvent.change(fileInput, { target: { files: [goodFile] } });
+		expect(await screen.findByTestId("settings-import-preview")).toHaveTextContent("2 条任务");
+		fireEvent.click(screen.getByTestId("settings-import-confirm-btn"));
+		await waitFor(() => expect(importCalls).toHaveLength(1));
+		expect(importCalls[0]).toBe(sampleJsonl);
+		expect(screen.getByTestId("settings-backup-status")).toHaveTextContent("导入成功");
+
+		localStorage.removeItem("gtd.theme");
 	});
 });
