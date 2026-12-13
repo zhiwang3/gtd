@@ -1,36 +1,31 @@
 # Create and triage
 
-Create (`tab-inbox`) is the unified creation hub for capturing Inbox/Active/Waiting/Someday tasks, creating Projects, creating Recurrence Rules, and filtering or triaging existing Inbox items alongside equivalent CLI commands.
+Captures quick tasks and triages the Inbox inside `tab-inbox` (`收集箱` / `Inbox`), creates Tasks, Projects, and Recurring Tasks from the global `+ New` modal (`sidebar-create-btn` → `create-modal`), and maintains full parity with CLI `add`/`inbox` commands against the same isolated SQLite database.
 
 ## Sub-features
 
-- `create-quick-task` captures a task via `[data-testid="inline-quick-create-form"]` and renders it in `[data-testid="inbox-tasks-section"]`.
-- `create-project` switches to `[data-testid="new-task-mode-project"]` and creates a project with status and optional deadline.
-- `create-recurrence` switches to `[data-testid="new-task-mode-recurrence"]` and creates a `StrictCalendar` recurring rule.
-- `create-cli` creates an Inbox task via `gtd add` and verifies persistence via `gtd inbox`.
+- `inbox-quick-capture`: Inline `TaskCreateForm` at the top of `tab-inbox` starts collapsed (`inline-qc-title` + `inline-qc-expand-toggle` + `inline-qc-submit`); submitting collapsed captures directly into `Inbox` (`Silent`, default `area-other`), while expanding reveals notes, project inheritance, area, status (`Inbox`/`Active`/`Waiting`/`Someday`), dates, and popup-alert toggle.
+- `inbox-triage-list`: Searchable Inbox list (`inbox-tasks-section`) where each row (`inbox-item-<id>`) offers left `CompleteCircleButton` (`inbox-complete-<id>`), click-to-open `TaskEditor`, inline Promote-to-Active button, `PriorityStarButton`, and `RowOverflowMenu` (`inbox-more-<id>`: Add to Today, Set Inactive, Abandon, Delete).
+- `global-create-modal`: Sidebar `[data-testid="sidebar-create-btn"]` (`+ 新建` / `+ New`) opens `[data-testid="create-modal"]` with 3 mode tabs (`new-task-mode-quick`, `new-task-mode-project`, `new-task-mode-recurrence`), always-expanded forms, auto-close on submit, and `Escape` dismissal.
+- `cli-add-inbox-parity`: CLI `add "<title>"` writes through the running daemon and is immediately visible in `gtd inbox` and the Web UI Inbox list.
 
 ## How to get to it (user POV)
 
-- Click the Create navigation tab (`[data-testid="tab-inbox"]` / `新建`).
-- Switch between `[data-testid="new-task-mode-quick"]`, `[data-testid="new-task-mode-project"]`, and `[data-testid="new-task-mode-recurrence"]`.
-- Run `gtd add "<title>"` in a terminal connected to the same `GTD_DATA_DIR`.
+- Click `[data-testid="tab-inbox"]` (`收集箱` / `Inbox`) in the left sidebar or press hotkey `1` outside text inputs.
+- Click `[data-testid="sidebar-create-btn"]` (`+ 新建` / `+ New`) from any view to open `[data-testid="create-modal"]`.
+- From terminal CLI, run `gtd add "<title>"` and `gtd inbox` against the isolated `GTD_DATA_DIR`.
 
 ## Driving it with verify-gtd-harness
 
-Preconditions:
+Preconditions: Isolated stack launched with `--seed` and `doctor` returning `HEALTHY`.
 
-- Isolated instance launched with `--seed` and passing `doctor --run-id <runId>`.
-- No existing task titled `Verify skill proof task` or `CLI proof task`.
-
-- **Open Create tab.** Click `[data-testid="tab-inbox"]` and wait for `[data-testid="inline-quick-create-form"]`. `[data-testid="inline-qc-title"]` and `[data-testid="inline-qc-submit"]` are visible.
-- **Create task in browser.** Run `browser` with `fill` on `[data-testid="inline-qc-title"]` (`"Verify skill proof task"`) and `click` on `[data-testid="inline-qc-submit"]`. `[data-testid="inbox-tasks-section"]` contains `"Verify skill proof task"` and the title input clears.
-- **Confirm persistence across reload.** Run `reload` then `assertText` on `[data-testid="inbox-tasks-section"]` containing `"Verify skill proof task"`. The newly created task survives reload cleanly.
-- **Verify Project & Recurrence modes.** Click `[data-testid="new-task-mode-project"]` (`[data-testid="create-project-form"]` becomes visible) and `[data-testid="new-task-mode-recurrence"]` (`[data-testid="create-recurrence-form"]` becomes visible). Switch back to `[data-testid="new-task-mode-quick"]`.
-- **Create via CLI & read back.** Run `cli --run-id <runId> --save create-add.json -- add "CLI proof task"` followed by `cli --run-id <runId> --save create-inbox.json -- inbox`. Exit codes are `0` and `stdout` of `gtd inbox` includes `"CLI proof task"`.
-- **Capture proof.** Include `screenshot` (`file: "create-and-triage.png"`) and `ariaSnapshot` (`selector: "[data-testid='inbox-view']"`, `file: "create-and-triage.aria.txt"`) in the `browser` actions after the final assertion.
+- **Capture task in Inbox and verify reload persistence**: Run `browser` clicking `[data-testid="tab-inbox"]`, waiting for `[data-testid="inline-quick-create-form"]`, filling `[data-testid="inline-qc-title"]` with `"Verify skill proof task"`, clicking `[data-testid="inline-qc-submit"]`, asserting `[data-testid="inbox-tasks-section"]` contains `"Verify skill proof task"`, running `reload`, clicking `[data-testid="tab-inbox"]` again, and re-asserting `"Verify skill proof task"` is still present.
+- **Verify global Create modal modes**: In the same browser pass, click `[data-testid="sidebar-create-btn"]`, wait for `[data-testid="create-modal"]`, click `[data-testid="new-task-mode-project"]` and assert `[data-testid="create-project-form"]` is visible, click `[data-testid="new-task-mode-recurrence"]` and assert `[data-testid="create-recurrence-form"]` is visible, press `Escape`, and assert `[data-testid="create-modal"]` is hidden.
+- **Verify CLI parity**: Run `cli --run-id <runId> --save create-add.json -- add "CLI proof task"` followed by `cli --run-id <runId> --save create-inbox.json -- inbox` and assert `"CLI proof task"` appears in stdout.
+- **Capture proof**: Save `create-and-triage.png` and `create-and-triage.aria.txt` for `[data-testid="inbox-view"]`, confirming `consoleErrors: []` and `pageErrors: []`.
 
 ## Gotchas
 
-- `QuickCaptureModal` (`c` hotkey) was intentionally removed; all UI creation happens inside `tab-inbox`.
-- Creating a task with `status: Active` and no dates moves it to Review Active Pool (`review-active-pool-section`), not `inbox-tasks-section`. Leave the default Inbox flow when checking `inbox-tasks-section`.
-- Start Date & Deadline inputs in `[data-testid="inline-quick-create-form"]` and Status & Deadline in `[data-testid="create-project-form"]` should align horizontally at `1440x900`.
+- `App` always resets `activeTab` to `"today"` after a full browser `reload`; always click `[data-testid="tab-inbox"]` after `reload` before asserting `[data-testid="inbox-tasks-section"]`.
+- `tab-inbox` only renders `TaskCreateForm`; `[data-testid="new-task-mode-project"]` and `[data-testid="new-task-mode-recurrence"]` only exist inside `[data-testid="create-modal"]` after clicking `[data-testid="sidebar-create-btn"]`.
+- The legacy `c` and `Ctrl+K` QuickCapture shortcuts are removed by design; never rely on keyboard `c` to open a capture modal.

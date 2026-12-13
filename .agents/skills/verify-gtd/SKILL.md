@@ -40,6 +40,7 @@ node .agents/skills/verify-gtd/scripts/verify-gtd-harness.mjs launch --run-id <r
   2. Daemon `GET /windows/today` returns `200` (DB schema + migrations complete),
   3. Vite server is listening on an ephemeral localhost port and `GET /api/health` through the proxy matches the spawned daemon PID.
 - **Teardown**: Always run `cleanup --run-id <runId>` when finished (including on failure).
+- **Windows session note**: When running from Windows PowerShell subshells that terminate child processes on exit, chain `launch`, `doctor`, `browser`/`cli`, and `cleanup` in a single PowerShell command so the isolated daemon and Vite server remain alive across steps.
 
 ## Doctor
 
@@ -76,7 +77,7 @@ Supported ops in `--actions`:
 - `ariaSnapshot` (`selector`, `file` relative to `--evidence-dir`)
 
 Key navigation handles (`apps/web/src/App.tsx`):
-- Tabs: `[data-testid="tab-inbox"]` (Create / 新建), `[data-testid="tab-today"]` (Today / 今日), `[data-testid="tab-lookahead"]` (Lookahead / 前瞻), `[data-testid="tab-projects"]` (Browse / 浏览), `[data-testid="tab-review"]` (Review / 回顾), `[data-testid="tab-settings"]` (Settings / 设置).
+- Left sidebar (`[data-testid="app-sidebar"]`): `[data-testid="sidebar-create-btn"]` (`+ 新建` / `+ New`, opens `[data-testid="create-modal"]`), `[data-testid="tab-inbox"]` (Inbox / 收集箱), `[data-testid="tab-today"]` (Today / 今日), `[data-testid="tab-lookahead"]` (Lookahead / 前瞻), `[data-testid="tab-review"]` (Review / 回顾), `[data-testid="tab-projects"]` (All / 全部), `[data-testid="tab-settings"]` (`⚙` Settings / 设置).
 - Language toggle: `[data-testid="header-lang-zh"]`, `[data-testid="header-lang-en"]`.
 
 ### 2. Drive CLI
@@ -140,4 +141,4 @@ node .agents/skills/verify-gtd/scripts/verify-gtd-harness.mjs cleanup --run-id <
 ## Helpers
 
 - [`scripts/verify-gtd-harness.mjs`](./scripts/verify-gtd-harness.mjs): Lifecycle (`launch`, `doctor`, `cleanup`), headless Chrome runner (`browser`), and isolated CLI wrapper (`cli`).
-- [`features/README.md`](./features/README.md): Index and baseline contract for the 5 core user-facing verification maps.
+- [`features/README.md`](./features/README.md): Index and baseline contract for the 6 core user-facing verification maps.

@@ -33,8 +33,9 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Create and triage](./create-and-triage.md) covers creating quick tasks, projects, and recurring rules in the Create tab (`tab-inbox`) plus CLI `add`/`inbox` parity.
-- [Today and overdue](./today-and-overdue.md) covers Committed, Due, Overdue triage, active alert acknowledgement, WIP overload warning banner, and absence of `.wip-meter`.
-- [Lookahead and buffers](./lookahead-and-buffers.md) covers scheduled tasks, waiting follow-ups, project deadline buffers, and ZH/EN `Upcoming Start Dates` localization.
-- [MECE Review](./mece-review.md) covers the 4-partition Review pools, 5-per-page pagination, 2-click project expansion, and absence of removed navigation buttons.
-- [Browse and trash restore](./browse-and-trash-restore.md) covers Browse subtabs (`projects`, `tasks`, `recurrences`, `closed`, `trash`), soft-delete confirmation, and in-place Trash restore.
+- [Create and triage](./create-and-triage.md) covers Inbox quick task capture and triage (`tab-inbox`), the global `+ New` creation modal (`sidebar-create-btn` → `create-modal` for Tasks, Projects, and Recurring Tasks), and CLI `add`/`inbox` parity.
+- [Today and overdue](./today-and-overdue.md) covers the Today top quick-add bar, Committed, Due Today, per-item Overdue triage (with overflow-menu inline reschedule), global active alert acknowledgement, and absence of WIP banners/meters or in-view area chips.
+- [Lookahead and buffers](./lookahead-and-buffers.md) covers all 5 Lookahead sections (Project Buffers, Upcoming Warnings, Upcoming Deadlines, Upcoming Start Dates, Upcoming Follow-Ups), 2-click project buffer expansion, per-item actions, and ZH/EN localization.
+- [MECE Review](./mece-review.md) covers the 4-partition Review pools, persisted multi-sort (`review-sort-select`), 5-per-page pagination, 2-click project expansion, overflow row actions, and absence of removed top stat cards and navigation buttons.
+- [Browse and trash restore](./browse-and-trash-restore.md) covers the `All / 全部` (`tab-projects`) 5-subtab catalog (`projects`, `tasks`, `recurrences`, `closed`, `trash`), starred-only filter, persisted sort, soft-delete confirmation, in-place Trash restore, and permanent delete.
+- [Settings and backup](./settings-and-backup.md) covers `tab-settings` (`⚙`), ZH/EN language toggle, Light/Dark theme persistence, global Focus Area & threshold settings, and JSONL backup export/import.

@@ -1,31 +1,31 @@
 # Lookahead and buffers
 
-Lookahead (`tab-lookahead`) previews upcoming future commitments within `lookaheadHorizonDays` (strictly excluding Today and Overdue), covering Upcoming Start Dates, deadlines, waiting follow-ups, and project buffers.
+Shows upcoming tasks and project deadline buffers inside the configured lookahead horizon (`tab-lookahead`), always rendering all 5 horizon panels with 2-click project buffer expansion, per-item actions, and ZH/EN localization.
 
 ## Sub-features
 
-- `lookahead-partitions` renders `[data-testid="lookahead-scheduled-section"]`, `[data-testid="lookahead-followups-section"]`, and `[data-testid="lookahead-buffers-section"]` when seeded items exist.
-- `lookahead-en-heading` switches to English (`[data-testid="header-lang-en"]`) and verifies `[data-testid="lookahead-scheduled-section"]` reads `Upcoming Start Dates (<n>)`.
-- `lookahead-buffers-clean` confirms project deadline buffers display deadline dates without the legacy baseline time or remaining-days legend.
+- `lookahead-five-panels`: Always renders `[data-testid="lookahead-buffers-section"]`, `[data-testid="lookahead-warnings-section"]`, `[data-testid="lookahead-deadlines-section"]`, `[data-testid="lookahead-scheduled-section"]`, and `[data-testid="lookahead-followups-section"]` (falling back to empty-state copy via `PaginatedList` when empty).
+- `project-buffers-expand-and-edit`: Buffer cards (`project-buffer-<projectId>`) display `<Title>`, status badge (`缓冲健康`/`缓冲已消耗`/`已逾期` or `Healthy Buffer`/`Buffer Consumed`/`Overdue`), `CompleteCircleButton` (`lookahead-complete-project-<projectId>`), and `ItemSubtitle` (`buffer-subtitle-<projectId>` showing `截止日期： <date>` / `Deadline: <date>` without baseline timestamps or remaining-days legends). 1st click expands open child tasks (`lookahead-project-children-<projectId>`); 2nd click (or clicking `buffer-title-<projectId>`) opens `ProjectEditor`.
+- `lookahead-task-actions`: All 4 task panels share `CompleteCircleButton` (`lookahead-done-<id>`), inline **Add to Today** (`lookahead-add-today-<id>`, auto-activating Waiting tasks), `PriorityStarButton`, and `RowOverflowMenu` (`lookahead-more-<id>`: Set Inactive, Abandon, Delete).
+- `lookahead-localization`: Switching `[data-testid="header-lang-en"]` updates the scheduled heading to `Upcoming Start Dates (<n>)` and buffer subtitles to `Deadline: <date>`.
 
 ## How to get to it (user POV)
 
-- Click `[data-testid="tab-lookahead"]`.
-- Toggle language via `[data-testid="header-lang-zh"]` or `[data-testid="header-lang-en"]`.
-- Run `gtd lookahead` in CLI.
+- Click `[data-testid="tab-lookahead"]` (`前瞻` / `Lookahead`) in the left sidebar or press hotkey `3` outside text inputs.
+- Switch language via `[data-testid="header-lang-en"]` / `[data-testid="header-lang-zh"]` in the sidebar footer.
+- From terminal CLI, run `gtd lookahead` against the isolated `GTD_DATA_DIR`.
 
 ## Driving it with verify-gtd-harness
 
-Preconditions:
+Preconditions: Isolated stack launched with `--seed` and `doctor` returning `HEALTHY`.
 
-- Isolated instance launched with `--seed` (includes upcoming start dates, future follow-ups, and a project buffer within 14 days) and passing `doctor`.
-
-- **Open Lookahead in Chinese.** Click `[data-testid="tab-lookahead"]` and `assertVisible` `[data-testid="lookahead-view"]`. `[data-testid="lookahead-scheduled-section"]` and `[data-testid="lookahead-buffers-section"]` are visible.
-- **Verify English heading (`Upcoming Start Dates`).** Click `[data-testid="header-lang-en"]` and `assertText` on `[data-testid="lookahead-scheduled-section"]` containing `"Upcoming Start Dates ("`.
-- **Switch back to Chinese & check CLI.** Click `[data-testid="header-lang-zh"]` and run `cli --run-id <runId> --save lookahead-cli.json -- lookahead`. Exit code is `0` with matching upcoming items.
-- **Capture proof.** Save `screenshot` (`lookahead.png`) and `ariaSnapshot` (`selector: "[data-testid='lookahead-view']"`, `file: "lookahead.aria.txt"`).
+- **Verify all 5 panels & buffer expansion**: Run `browser` clicking `[data-testid="tab-lookahead"]`, asserting `[data-testid="lookahead-view"]` and all 5 section testids are visible, clicking `[data-testid^="project-buffer-"]`, and asserting `[data-testid^="lookahead-project-children-"]` becomes visible.
+- **Verify EN localization & restore ZH**: Click `[data-testid="header-lang-en"]`, assert `[data-testid="lookahead-scheduled-section"]` contains `"Upcoming Start Dates ("` and `[data-testid="lookahead-buffers-section"]` contains `"Deadline:"`, then switch back via `[data-testid="header-lang-zh"]`.
+- **Verify CLI readback**: Run `cli --run-id <runId> --save lookahead-cli.json -- lookahead` and confirm exit code `0`.
+- **Capture proof**: Save `lookahead.png` and `lookahead.aria.txt` for `[data-testid="lookahead-view"]`, confirming `consoleErrors: []` and `pageErrors: []`.
 
 ## Gotchas
 
-- Lookahead strictly excludes tasks dated today or overdue; if a date matches `todayLocal`, verify it in `tab-today` instead.
-- Project buffer cards intentionally hide benchmark timestamps and remaining-days legends (`Buffer <Title> 截止日期：...` in ZH, `Deadline: ...` in EN).
+- Buffer cards do not have a `"Buffer "` text prefix—match on the project title and `Deadline:` / `截止日期：`.
+- Lookahead strictly excludes tasks dated today or overdue; only future dates within `lookaheadHorizonDays` appear here.
+- Remember to reset language back to `header-lang-zh` if subsequent steps in the same browser session assert Chinese labels.

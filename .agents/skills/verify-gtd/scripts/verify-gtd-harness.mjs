@@ -439,12 +439,12 @@ async function cmdBrowser(flags) {
 			} else if (step.op === "reload") {
 				await page.reload({ waitUntil: "networkidle" });
 			} else if (step.op === "screenshot") {
-				const outPath = path.join(state.evidenceDir, String(step.file ?? `step-${idx}.png`));
+				const outPath = path.resolve(state.evidenceDir, String(step.file ?? `step-${idx}.png`));
 				fs.mkdirSync(path.dirname(outPath), { recursive: true });
 				await page.screenshot({ path: outPath, fullPage: true });
 				entry.artifact = outPath;
 			} else if (step.op === "ariaSnapshot") {
-				const outPath = path.join(state.evidenceDir, String(step.file ?? `step-${idx}.aria.txt`));
+				const outPath = path.resolve(state.evidenceDir, String(step.file ?? `step-${idx}.aria.txt`));
 				fs.mkdirSync(path.dirname(outPath), { recursive: true });
 				const snap = await page.locator(step.selector ?? "body").first().ariaSnapshot();
 				fs.writeFileSync(outPath, snap, "utf8");
@@ -466,7 +466,7 @@ async function cmdBrowser(flags) {
 		};
 
 		if (flags.out) {
-			const outPath = path.join(state.evidenceDir, String(flags.out));
+			const outPath = path.resolve(state.evidenceDir, String(flags.out));
 			fs.mkdirSync(path.dirname(outPath), { recursive: true });
 			fs.writeFileSync(outPath, JSON.stringify(result, null, 2), "utf8");
 			result.savedTranscript = outPath;
@@ -504,7 +504,7 @@ async function cmdCli(flags, passthrough) {
 		stderr: res.stderr ?? "",
 	};
 	if (flags.save) {
-		const outPath = path.join(state.evidenceDir, String(flags.save));
+		const outPath = path.resolve(state.evidenceDir, String(flags.save));
 		fs.mkdirSync(path.dirname(outPath), { recursive: true });
 		fs.writeFileSync(outPath, JSON.stringify(payload, null, 2), "utf8");
 		payload.savedEvidence = outPath;
