@@ -181,13 +181,6 @@
 		"inThreeDays": "In 3 days",
 		"nextMonNine": "Next Mon 9:00"
 	},
-	"timeZone": {
-		"placeholder": "Select time zone",
-		"searchPlaceholder": "Search time zone (e.g. America/New_York)...",
-		"searchAriaLabel": "Search time zone",
-		"noMatch": "No matching time zone",
-		"selectAriaLabel": "Select time zone"
-	},
 	"deadline": {
 		"label": "Deadline",
 		"kindNone": "None",
@@ -196,10 +189,7 @@
 		"allDay": "All day",
 		"hourAria": "Deadline hour",
 		"minuteAria": "Deadline minute",
-		"timePlaceholder": "Pick time",
 		"timeAria": "Deadline time",
-		"hourLabel": "Hour",
-		"minuteLabel": "Minute",
 		"dateAria": "Deadline date",
 		"dateTimeAria": "Deadline date and time",
 		"tzAria": "Deadline time zone",
@@ -306,11 +296,8 @@
 	},
 	"today": {
 		"title": "Today",
-		"softWip": "Soft WIP",
 		"areaFilterAria": "Filter by Area",
 		"tagFilterAria": "Filter by Tag",
-		"allAreas": "All Areas",
-		"allTags": "All Tags",
 		"committedEmpty": "No committed tasks for Today.",
 		"scheduledEmpty": "No items due today.",
 		"dueKinds": {
@@ -325,11 +312,9 @@
 			"hardDeadline": "Deadline Overdue",
 			"waitingFollowUp": "Follow-Up Overdue"
 		},
-		"ageLabel": "Age",
 		"dueLabel": "Deadline",
 		"committedLabel": "Committed",
 		"scheduledLabel": "Start Date",
-		"waitingOnLabel": "Waiting on",
 		"followUpLabel": "Follow-up",
 		"pastScheduled": "Past Start Date",
 		"statusLabel": "Status",
@@ -338,29 +323,12 @@
 		"overdueRescheduleScheduled": "Reschedule",
 		"overdueRescheduleDeadline": "Reschedule",
 		"overdueRescheduleFollowUp": "Reschedule",
-		"overdueDropConfirmPrompt": "Choose recurrence series action:",
-		"waitingOnAria": "Waiting on",
-		"waitingOnPlaceholder": "Waiting on...",
-		"seriesActionAria": "Recurrence series action",
-		"applyOverdue": "Apply Overdue Triage",
-		"applying": "Applying...",
-		"actionLabel": "Action",
-		"overdueActions": {
-			"reschedule": "Reschedule / Add to Today",
-			"wait": "Set Waiting"
-		},
-		"rescheduleModeLabel": "Reschedule Target",
-		"rescheduleToToday": "Add to Today",
-		"rescheduleToScheduled": "Move to Start Date",
 		"rescheduleScheduledDate": "New Start Date",
 		"deferUntil": "Defer Until",
-		"waitingOnRequired": "Waiting On *",
 		"followUpAt": "Follow-up At",
 		"seriesAction": "Recurring Series Action",
-		"selectOverdueError": "Select at least one overdue item.",
 		"scheduledDateError": "Reschedule to start date requires a valid date.",
 		"followUpDateError": "Please select a valid follow-up date and time.",
-		"waitError": "Waiting requires non-empty Waiting On.",
 		"recurringBadge": "Recurring",
 		"quickAddPlaceholder": "Task name...",
 		"quickAddSubmit": "Add to Today",
@@ -389,13 +357,6 @@
 	},
 	"review": {
 		"title": "Periodic Review",
-		"inboxCountBtn": "Inbox:",
-		"stats": {
-			"exceptions": "Exceptions",
-			"activePool": "Active Pool",
-			"waitingPool": "Waiting Pool",
-			"inactivePool": "Inactive Pool"
-		},
 		"sections": {
 			"exceptionsSubtitle": "Version conflicts requiring resolution and stalled projects.",
 			"activePoolSubtitle": "Active tasks and projects outside Today and Lookahead; untouched items show an aging badge.",
@@ -538,16 +499,6 @@
 		"abandonedBadge": "Abandoned"
 	},
 	"settings": {
-		"areasHeading": "Areas (Responsibility Domains)",
-		"areaName": "Area name",
-		"areaPlaceholder": "Work, Health, Finance...",
-		"areaDesc": "Description",
-		"createAreaBtn": "Create Area",
-		"areaNameError": "Area name cannot be empty.",
-		"areasEmpty": "No Areas yet.",
-		"activeFocus": "Active Focus",
-		"setFocus": "Set Focus",
-		"clearFocus": "Clear Focus",
 		"languageHeading": "Interface Language",
 		"languageLabel": "Interface Language",
 		"languageHint": "",

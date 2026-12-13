@@ -347,7 +347,7 @@ export function TodayView({
 
 	return (
 		<section className="stack-lg" data-testid="today-view">
-			{/* Top Quick-Add Bar + Filter Strip + WIP Warning */}
+			{/* Top Quick-Add Bar */}
 			<div className="panel">
 				<form
 					onSubmit={(e) => void handleQuickAddSubmit(e)}
@@ -394,12 +394,6 @@ export function TodayView({
 				<UiHint id="today.localDate" as="p" className="muted-text">
 					{t.today.localDateLine(formatLocalDate(today.localDate, lang))}
 				</UiHint>
-
-				{today.wipExceeded ? (
-					<div className="alert-inline alert-warn" role="alert" data-testid="wip-warning-banner">
-						<strong>{t.today.wipWarning(today.wipCount, today.wipCap)}</strong>
-					</div>
-				) : null}
 
 				{actionError !== null ? (
 					<div className="alert-inline alert-danger" role="alert">

@@ -251,13 +251,6 @@ export interface Translations {
 		readonly nextMonNine: string;
 		readonly clear: string;
 	};
-	readonly timeZone: {
-		readonly placeholder: string;
-		readonly searchPlaceholder: string;
-		readonly searchAriaLabel: string;
-		readonly noMatch: string;
-		readonly selectAriaLabel: string;
-	};
 	readonly deadline: {
 		readonly label: string;
 		readonly kindNone: string;
@@ -266,10 +259,7 @@ export interface Translations {
 		readonly allDay: string;
 		readonly hourAria: string;
 		readonly minuteAria: string;
-		readonly timePlaceholder: string;
 		readonly timeAria: string;
-		readonly hourLabel: string;
-		readonly minuteLabel: string;
 		readonly dateAria: string;
 		readonly dateTimeAria: string;
 		readonly tzAria: string;
@@ -399,13 +389,8 @@ export interface Translations {
 	readonly today: {
 		readonly title: string;
 		readonly localDateLine: (dateStr: string) => string;
-		readonly softWip: string;
-		readonly wipWarning: (count: number, cap: number) => string;
 		readonly areaFilterAria: string;
 		readonly tagFilterAria: string;
-		readonly allAreas: string;
-		readonly activeFocus: (name: string) => string;
-		readonly allTags: string;
 		readonly committedHeading: (count: number) => string;
 		readonly committedEmpty: string;
 		readonly scheduledHeading: (count: number) => string;
@@ -423,11 +408,9 @@ export interface Translations {
 			readonly hardDeadline: string;
 			readonly waitingFollowUp: string;
 		};
-		readonly ageLabel: string;
 		readonly dueLabel: string;
 		readonly committedLabel: string;
 		readonly scheduledLabel: string;
-		readonly waitingOnLabel: string;
 		readonly followUpLabel: string;
 		readonly advanceCommitment: (dateStr: string) => string;
 		readonly pastScheduled: string;
@@ -442,35 +425,12 @@ export interface Translations {
 		readonly overdueRescheduleScheduled: string;
 		readonly overdueRescheduleDeadline: string;
 		readonly overdueRescheduleFollowUp: string;
-		readonly overdueDropConfirmPrompt: string;
-		readonly waitingOnAria: string;
-		readonly waitingOnPlaceholder: string;
-		readonly seriesActionAria: string;
-		readonly selectAll: (count: number) => string;
-		readonly selectOverdueAria: (title: string) => string;
-		readonly selectedCount: (count: number) => string;
-		readonly applyOverdue: string;
-		readonly applying: string;
-		readonly actionLabel: string;
-		readonly overdueActions: {
-			readonly reschedule: string;
-			readonly wait: string;
-			readonly someday: string;
-			readonly done: string;
-			readonly drop: string;
-		};
-		readonly rescheduleModeLabel: string;
-		readonly rescheduleToToday: string;
-		readonly rescheduleToScheduled: string;
 		readonly rescheduleScheduledDate: string;
 		readonly deferUntil: string;
-		readonly waitingOnRequired: string;
 		readonly followUpAt: string;
 		readonly seriesAction: string;
-		readonly selectOverdueError: string;
 		readonly scheduledDateError: string;
 		readonly followUpDateError: string;
-		readonly waitError: string;
 		readonly recurringBadge: string;
 		readonly quickAddPlaceholder: string;
 		readonly quickAddSubmit: string;
@@ -512,13 +472,6 @@ export interface Translations {
 	readonly review: {
 		readonly title: string;
 		readonly reviewDateLine: (dateStr: string) => string;
-		readonly inboxCountBtn: string;
-		readonly stats: {
-			readonly exceptions: string;
-			readonly activePool: string;
-			readonly waitingPool: string;
-			readonly inactivePool: string;
-		};
 		readonly sections: {
 			readonly exceptionsHeading: (count: number) => string;
 			readonly exceptionsSubtitle: string;
@@ -714,18 +667,6 @@ export interface Translations {
 		readonly abandonedBadge: string;
 	};
 	readonly settings: {
-		readonly areasHeading: string;
-		readonly areaName: string;
-		readonly areaPlaceholder: string;
-		readonly areaDesc: string;
-		readonly createAreaBtn: string;
-		readonly creating: string;
-		readonly areaNameError: string;
-		readonly areasEmpty: string;
-		readonly activeFocus: string;
-		readonly setFocus: string;
-		readonly clearFocus: string;
-		readonly deleteBtn: string;
 		readonly languageHeading: string;
 		readonly languageLabel: string;
 		readonly languageHint: string;
@@ -943,7 +884,6 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 			...json.dateTimePicker,
 			clear: sa.clear,
 		},
-		timeZone: json.timeZone,
 		deadline: json.deadline,
 		pagination: {
 			...json.pagination,
@@ -997,23 +937,9 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 			wait: sa.wait,
 			done: sa.complete,
 			drop: sa.abandon,
-			overdueActions: {
-				...json.today.overdueActions,
-				someday: sa.setInactive,
-				done: sa.complete,
-				drop: sa.abandon,
-			},
 			localDateLine: isZh
 				? (dateStr) => `本地日期 ${dateStr}`
 				: (dateStr) => `Local date ${dateStr}`,
-			wipWarning: isZh
-				? (count, cap) =>
-						`今日任务数已超出软上限 (${count} / ${cap})。请专注完成或移出部分任务，避免过载。`
-				: (count, cap) =>
-						`Soft WIP cap exceeded (${count} / ${cap}). Pull carefully — finish or reschedule commitments rather than overloading Today.`,
-			activeFocus: isZh
-				? (name) => `当前聚焦 (${name})`
-				: (name) => `Active Focus (${name})`,
 			committedHeading: isZh
 				? (count) => `今日任务 (${count})`
 				: (count) => `Today Tasks (${count})`,
@@ -1027,11 +953,6 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 				? (dateStr) => `提前承诺 (${dateStr})`
 				: (dateStr) => `Advance Commitment (${dateStr})`,
 			daysOverdue: isZh ? (days) => `逾期 ${days} 天` : (days) => `${days}d overdue`,
-			selectAll: isZh ? (count) => `全选 (${count})` : (count) => `Select all (${count})`,
-			selectOverdueAria: isZh
-				? (title) => `选择逾期任务 ${title}`
-				: (title) => `Select overdue ${title}`,
-			selectedCount: isZh ? (count) => `已选 ${count} 项` : (count) => `${count} selected`,
 		},
 		lookahead: {
 			...json.lookahead,
@@ -1191,8 +1112,6 @@ export function buildUiMessages(json: LocaleJson, lang: Language): UiMessages {
 		},
 		settings: {
 			...json.settings,
-			creating: sa.creating,
-			deleteBtn: sa.delete,
 			saving: sa.saving,
 			exportSuccess: isZh
 				? (tasks, projects, rules) =>

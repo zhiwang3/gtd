@@ -1046,7 +1046,8 @@ describe("TodayView Round 3: hidden InProgress, Due Today categories, and tailor
 			getTodayWindow: async () => exceeded,
 		});
 		render(<App api={apiWarn} initialTab="today" pollAlertsMs={0} />);
-		expect(await screen.findByTestId("wip-warning-banner")).toHaveTextContent("6 / 5");
+		await screen.findByTestId("today-committed-section");
+		expect(screen.queryByTestId("wip-warning-banner")).toBeNull();
 		expect(screen.queryByTestId("wip-meter")).toBeNull();
 	});
 

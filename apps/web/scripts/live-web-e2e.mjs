@@ -543,9 +543,7 @@ try {
 		await cand.locator('[data-testid^="today-toggle-"]').click();
 		await cand.waitFor({ state: "detached" });
 	}
-	const wipBanner = await page.waitForSelector('[data-testid="wip-warning-banner"]');
-	const wipBannerText = await wipBanner.textContent();
-	assert.ok(wipBannerText && wipBannerText.includes("3 / 2"), `Expected WIP 3 / 2 in banner, got: ${wipBannerText}`);
+	assert.equal(await page.locator('[data-testid="wip-warning-banner"]').count(), 0);
 	const todayMainInitial = await page.locator("main").textContent();
 	assert.ok(todayMainInitial && !/就绪|Ready|计划|今日承诺/.test(todayMainInitial), `Today must hide Ready/计划/今日承诺, got: ${todayMainInitial}`);
 
@@ -1256,7 +1254,7 @@ try {
 	await page.keyboard.press("2");
 	await page.waitForSelector('main[data-ready="today"]');
 	await page.waitForSelector('text="Live Alpha (Merged)"');
-	await page.waitForSelector('[data-testid="wip-warning-banner"]');
+	assert.equal(await page.locator('[data-testid="wip-warning-banner"]').count(), 0);
 
 	await page.keyboard.press("3");
 	await page.waitForSelector('main[data-ready="lookahead"]');
@@ -1507,7 +1505,6 @@ try {
 				daemonPort: portInfo.port,
 				daemonTz,
 				todayLocal,
-				wipBannerText: wipBannerText.trim(),
 				bufferVerifiedZh: bufferTextZh.trim(),
 				bufferVerifiedEn: bufferTextEn.trim(),
 				ackedAt: ackedRow.ackedAt,
