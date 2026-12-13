@@ -4,7 +4,12 @@ import {
 	wouldCreateDependencyCycle,
 } from "./availability.js";
 import { computeNextOccurrence } from "./recurrence.js";
-import { diffCalendarDays, getDeadlineAnchorLocalDate } from "./time.js";
+import {
+	diffCalendarDays,
+	getDeadlineAnchorLocalDate,
+	resolveLocalDateTimeInTz,
+	utcToLocalDateTimeInTz,
+} from "./time.js";
 import {
 	CONTROL_CHARS_RE,
 	err,
@@ -52,7 +57,7 @@ const ALLOWED_TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[
 	Inbox: ["Active", "Waiting", "Someday", "Dropped"],
 	Active: ["InProgress", "Waiting", "Someday", "Done", "Skipped", "Dropped"],
 	InProgress: ["Active", "Waiting", "Done", "Skipped", "Dropped"],
-	Waiting: ["Active", "InProgress", "Done", "Skipped", "Dropped"],
+	Waiting: ["Active", "InProgress", "Someday", "Done", "Skipped", "Dropped"],
 	Someday: ["Active", "Dropped"],
 	Done: ["Active"],
 	Skipped: ["Active"],
@@ -1349,11 +1354,7 @@ export function applyTaskCommand(
 					}
 					case "someday": {
 						const curTask = currentSnapshot.tasks.find((t) => t.id === item.taskId);
-						if (
-							curTask !== undefined &&
-							(curTask.lifecycle.status === "InProgress" ||
-								curTask.lifecycle.status === "Waiting")
-						) {
+						if (curTask !== undefined && curTask.lifecycle.status === "InProgress") {
 							const pauseRes = applyTaskCommand(
 								currentSnapshot,
 								{ kind: "TransitionTask", taskId: item.taskId, targetStatus: "Active" },
@@ -1877,6 +1878,7 @@ export function applyTaskCommand(
 				lifecycle: restoredLifecycle,
 				committedForDate: cmd.restoreToInbox === true ? null : existing.committedForDate,
 				deletedAt: null,
+				deletedByProjectId: null,
 				alertEpoch: restoredOpen ? existing.alertEpoch + 1 : existing.alertEpoch,
 				waitingProjectHoldPaused:
 					restoredLifecycle.status === "Waiting" &&
@@ -1904,6 +1906,54 @@ export function applyTaskCommand(
 				changedRecurrenceRules: [],
 				addedDependencies: [],
 				removedDependencies: [],
+				settingsChanged: false,
+			});
+		}
+
+		case "HardDeleteTask": {
+			const idx = findTaskIndex(snapshot.tasks, cmd.taskId);
+			if (idx === -1) {
+				return err({ code: "NOT_FOUND", message: `Task ${cmd.taskId} not found.` });
+			}
+			const existing = snapshot.tasks[idx];
+			if (existing === undefined || existing.conflictOf !== null) {
+				return err({ code: "NOT_FOUND", message: `Task ${cmd.taskId} not found or is conflict.` });
+			}
+			if (existing.deletedAt === null) {
+				return err({
+					code: "ILLEGAL_TRANSITION",
+					message: "Only soft-deleted tasks in Trash can be permanently deleted.",
+				});
+			}
+
+			const nextTasks = snapshot.tasks.filter(
+				(t) => t.id !== existing.id && t.conflictOf !== existing.id,
+			);
+			const removedDependencies = snapshot.dependencies.filter(
+				(d) => d.upstreamTaskId === existing.id || d.downstreamTaskId === existing.id,
+			);
+			const nextDeps = snapshot.dependencies.filter(
+				(d) => d.upstreamTaskId !== existing.id && d.downstreamTaskId !== existing.id,
+			);
+
+			return ok({
+				snapshot: { ...snapshot, tasks: nextTasks, dependencies: nextDeps },
+				events: [
+					{
+						entityType: "task",
+						entityId: existing.id,
+						eventType: "TaskHardDeleted",
+						payload: {},
+						occurredAt: clock.nowUtc,
+					},
+				],
+				changedTasks: [],
+				changedProjects: [],
+				changedAreas: [],
+				changedRecurrenceRules: [],
+				addedDependencies: [],
+				removedDependencies,
+				hardDeletedTaskIds: [existing.id],
 				settingsChanged: false,
 			});
 		}
@@ -2730,71 +2780,106 @@ export function applyProjectCommand(
 				return ok(emptyBundle(snapshot));
 			}
 
-			let workingSnapshot = snapshot;
 			const events: DomainEventDraft[] = [];
 			const changedTasks: Task[] = [];
 			const changedRules: RecurrenceRule[] = [];
+			const nextTasks = snapshot.tasks.slice();
+			const nextRules = snapshot.recurrenceRules.slice();
+			const nextProjects = snapshot.projects.slice();
 
-			const hasOpenChildren = snapshot.tasks.some(
-				(t) =>
-					t.projectId === existing.id &&
-					t.deletedAt === null &&
-					t.conflictOf === null &&
-					isOpenLifecycleStatus(t.lifecycle.status),
-			);
-			const hasActiveRules = snapshot.recurrenceRules.some(
-				(r) =>
-					r.projectId === existing.id &&
-					r.deletedAt === null &&
-					r.conflictOf === null &&
-					r.active,
-			);
-
-			if (
-				(hasOpenChildren || hasActiveRules) &&
-				existing.status !== "Completed" &&
-				existing.status !== "Dropped"
-			) {
-				const closeRes = applyProjectCommand(
-					snapshot,
-					{
-						kind: "TransitionProject",
-						projectId: existing.id,
-						targetStatus: "Dropped",
-						childDisposition: cmd.childDisposition,
-						recurrenceDisposition: cmd.recurrenceDisposition,
-					},
-					clock,
-				);
-				if (!closeRes.ok) {
-					return closeRes;
+			for (let i = 0; i < nextRules.length; i += 1) {
+				const rule = nextRules[i];
+				if (
+					rule !== undefined &&
+					rule.projectId === existing.id &&
+					rule.deletedAt === null &&
+					rule.conflictOf === null
+				) {
+					const deletedRule: RecurrenceRule = {
+						...rule,
+						deletedAt: clock.nowUtc,
+						deletedByProjectId: existing.id,
+						version: rule.version + 1,
+						updatedAt: clock.nowUtc,
+					};
+					nextRules[i] = deletedRule;
+					changedRules.push(deletedRule);
+					events.push({
+						entityType: "recurrence_rule",
+						entityId: deletedRule.id,
+						eventType: "RecurrenceRuleSoftDeleted",
+						payload: { cascadeByProjectId: existing.id },
+						occurredAt: clock.nowUtc,
+					});
 				}
-				workingSnapshot = closeRes.value.snapshot;
-				events.push(...closeRes.value.events);
-				changedTasks.push(...closeRes.value.changedTasks);
-				changedRules.push(...closeRes.value.changedRecurrenceRules);
 			}
 
-			const pIdx = workingSnapshot.projects.findIndex((p) => p.id === existing.id);
-			const currentProj = workingSnapshot.projects[pIdx] ?? existing;
+			const deletedTaskIds: TaskId[] = [];
+			for (let i = 0; i < nextTasks.length; i += 1) {
+				const task = nextTasks[i];
+				if (
+					task !== undefined &&
+					task.projectId === existing.id &&
+					task.deletedAt === null &&
+					task.conflictOf === null
+				) {
+					const deletedTask: Task = {
+						...task,
+						deletedAt: clock.nowUtc,
+						deletedByProjectId: existing.id,
+						version: task.version + 1,
+						updatedAt: clock.nowUtc,
+					};
+					nextTasks[i] = deletedTask;
+					recordChangedTask(changedTasks, deletedTask);
+					deletedTaskIds.push(deletedTask.id);
+					events.push({
+						entityType: "task",
+						entityId: deletedTask.id,
+						eventType: "TaskSoftDeleted",
+						payload: { cascadeByProjectId: existing.id },
+						occurredAt: clock.nowUtc,
+					});
+				}
+			}
+
+			for (const taskId of deletedTaskIds) {
+				demoteInProgressDownstreams(
+					nextTasks,
+					snapshot.dependencies,
+					taskId,
+					clock,
+					changedTasks,
+					events,
+					"upstream_soft_deleted",
+				);
+			}
+
 			const deletedProj: Project = {
-				...currentProj,
+				...existing,
 				deletedAt: clock.nowUtc,
-				version: currentProj.version + 1,
+				version: existing.version + 1,
 				updatedAt: clock.nowUtc,
 			};
-			const nextProjects = workingSnapshot.projects.slice();
-			nextProjects[pIdx] = deletedProj;
+			nextProjects[idx] = deletedProj;
 			events.push({
 				entityType: "project",
 				entityId: deletedProj.id,
 				eventType: "ProjectSoftDeleted",
-				payload: {},
+				payload: {
+					cascadeTasks: deletedTaskIds.length,
+					cascadeRules: changedRules.length,
+				},
 				occurredAt: clock.nowUtc,
 			});
 
 			return ok({
-				snapshot: { ...workingSnapshot, projects: nextProjects },
+				snapshot: {
+					...snapshot,
+					projects: nextProjects,
+					recurrenceRules: nextRules,
+					tasks: nextTasks,
+				},
 				events,
 				changedTasks,
 				changedProjects: [deletedProj],
@@ -2834,23 +2919,258 @@ export function applyProjectCommand(
 			const nextProjects = snapshot.projects.slice();
 			nextProjects[idx] = restored;
 
+			const nextRules = snapshot.recurrenceRules.slice();
+			const nextTasks = snapshot.tasks.slice();
+			const changedRules: RecurrenceRule[] = [];
+			const changedTasks: Task[] = [];
+			const events: DomainEventDraft[] = [
+				{
+					entityType: "project",
+					entityId: restored.id,
+					eventType: "ProjectRestored",
+					payload: {},
+					occurredAt: clock.nowUtc,
+				},
+			];
+
+			for (let i = 0; i < nextRules.length; i += 1) {
+				const rule = nextRules[i];
+				if (
+					rule !== undefined &&
+					rule.conflictOf === null &&
+					rule.deletedAt !== null &&
+					rule.projectId === restored.id &&
+					rule.deletedByProjectId === restored.id
+				) {
+					const restoredRule: RecurrenceRule = {
+						...rule,
+						areaId: null,
+						deletedAt: null,
+						deletedByProjectId: null,
+						version: rule.version + 1,
+						updatedAt: clock.nowUtc,
+					};
+					nextRules[i] = restoredRule;
+					changedRules.push(restoredRule);
+					events.push({
+						entityType: "recurrence_rule",
+						entityId: restoredRule.id,
+						eventType: "RecurrenceRuleRestored",
+						payload: { cascadeByProjectId: restored.id },
+						occurredAt: clock.nowUtc,
+					});
+				}
+			}
+
+			// First pass: restore non-InProgress and check INV-07 against already-live tasks.
+			const restoredTaskIndices: number[] = [];
+			for (let i = 0; i < nextTasks.length; i += 1) {
+				const task = nextTasks[i];
+				if (
+					task !== undefined &&
+					task.conflictOf === null &&
+					task.deletedAt !== null &&
+					task.projectId === restored.id &&
+					task.deletedByProjectId === restored.id
+				) {
+					let nextLifecycle = task.lifecycle;
+					if (
+						task.recurrenceRuleId !== null &&
+						isOpenLifecycleStatus(nextLifecycle.status) &&
+						findOtherOpenRecurringTaskIndex(nextTasks, task.recurrenceRuleId, task.id) !== -1
+					) {
+						nextLifecycle = {
+							status: "Dropped",
+							droppedAt: clock.nowUtc,
+							dropReason: "superseded",
+						};
+					}
+					const nextOpen = isOpenLifecycleStatus(nextLifecycle.status);
+					const restoredTask: Task = {
+						...task,
+						areaId: null,
+						lifecycle: nextLifecycle,
+						waitingProjectHoldPaused: false,
+						deletedAt: null,
+						deletedByProjectId: null,
+						alertEpoch: nextOpen ? task.alertEpoch + 1 : task.alertEpoch,
+						version: task.version + 1,
+						updatedAt: clock.nowUtc,
+					};
+					nextTasks[i] = restoredTask;
+					restoredTaskIndices.push(i);
+				}
+			}
+
+			// Second pass: validate InProgress readiness and external downstreams against full restored snapshot.
+			const restoredSnapshot: DomainSnapshot = {
+				...snapshot,
+				projects: nextProjects,
+				recurrenceRules: nextRules,
+				tasks: nextTasks,
+			};
+			for (const taskIdx of restoredTaskIndices) {
+				let task = nextTasks[taskIdx]!;
+				if (task.lifecycle.status === "InProgress") {
+					const upstreams = collectUpstreams(restoredSnapshot, task.id);
+					const avail = evaluateActiveAvailability(task, restored, upstreams, clock.localDate);
+					if (avail !== "Ready") {
+						task = {
+							...task,
+							lifecycle: { status: "Active" },
+						};
+						nextTasks[taskIdx] = task;
+						events.push({
+							entityType: "task",
+							entityId: task.id,
+							eventType: "TaskDemotedToActive",
+							payload: { reason: "restored_project_not_ready" },
+							occurredAt: clock.nowUtc,
+						});
+					}
+				}
+				recordChangedTask(changedTasks, task);
+				events.push({
+					entityType: "task",
+					entityId: task.id,
+					eventType: "TaskRestored",
+					payload: { cascadeByProjectId: restored.id },
+					occurredAt: clock.nowUtc,
+				});
+				if (isOpenLifecycleStatus(task.lifecycle.status)) {
+					demoteInProgressDownstreams(
+						nextTasks,
+						snapshot.dependencies,
+						task.id,
+						clock,
+						changedTasks,
+						events,
+						"open_upstream_restored",
+					);
+				}
+			}
+
 			return ok({
-				snapshot: { ...snapshot, projects: nextProjects },
+				snapshot: {
+					...snapshot,
+					projects: nextProjects,
+					recurrenceRules: nextRules,
+					tasks: nextTasks,
+				},
+				events,
+				changedTasks,
+				changedProjects: [restored],
+				changedAreas: [],
+				changedRecurrenceRules: changedRules,
+				addedDependencies: [],
+				removedDependencies: [],
+				settingsChanged: false,
+			});
+		}
+
+		case "HardDeleteProject": {
+			const idx = snapshot.projects.findIndex((p) => p.id === cmd.projectId);
+			const existing = idx !== -1 ? snapshot.projects[idx] : undefined;
+			if (existing === undefined || existing.conflictOf !== null) {
+				return err({ code: "NOT_FOUND", message: `Project ${cmd.projectId} not found.` });
+			}
+			if (existing.deletedAt === null) {
+				return err({
+					code: "ILLEGAL_TRANSITION",
+					message: "Only soft-deleted projects in Trash can be permanently deleted.",
+				});
+			}
+
+			const nextProjects = snapshot.projects.filter(
+				(p) => p.id !== existing.id && p.conflictOf !== existing.id,
+			);
+			const changedRules: RecurrenceRule[] = [];
+			const nextRules: RecurrenceRule[] = [];
+			const purgedRuleIds = new Set<RecurrenceRuleId>();
+			for (const r of snapshot.recurrenceRules) {
+				if (r.projectId === existing.id) {
+					if (r.deletedAt !== null) {
+						purgedRuleIds.add(r.id);
+						continue;
+					}
+					const detachedRule: RecurrenceRule = {
+						...r,
+						projectId: null,
+						areaId: r.areaId ?? existing.areaId,
+						version: r.version + 1,
+						updatedAt: clock.nowUtc,
+					};
+					nextRules.push(detachedRule);
+					changedRules.push(detachedRule);
+					continue;
+				}
+				nextRules.push(r);
+			}
+
+			const changedTasks: Task[] = [];
+			const nextTasks: Task[] = [];
+			const purgedTaskIds = new Set<TaskId>();
+			for (const t of snapshot.tasks) {
+				const purgeForRule = t.recurrenceRuleId !== null && purgedRuleIds.has(t.recurrenceRuleId);
+				if ((t.projectId === existing.id && t.deletedAt !== null) || (purgeForRule && (t.deletedAt !== null || t.lifecycle.status === "Skipped"))) {
+					purgedTaskIds.add(t.id);
+					continue;
+				}
+				if (t.projectId === existing.id || purgeForRule) {
+					const detachedTask: Task = {
+						...t,
+						projectId: t.projectId === existing.id ? null : t.projectId,
+						areaId:
+							t.projectId === existing.id
+								? (t.areaId ?? existing.areaId)
+								: t.areaId,
+						recurrenceRuleId: purgeForRule ? null : t.recurrenceRuleId,
+						occurrenceIndex: purgeForRule ? null : t.occurrenceIndex,
+						waitingProjectHoldPaused:
+							t.projectId === existing.id ? false : t.waitingProjectHoldPaused,
+						deletedByProjectId:
+							t.deletedByProjectId === existing.id ? null : t.deletedByProjectId,
+						version: t.version + 1,
+						updatedAt: clock.nowUtc,
+					};
+					nextTasks.push(detachedTask);
+					changedTasks.push(detachedTask);
+					continue;
+				}
+				nextTasks.push(t);
+			}
+
+			const removedDependencies = snapshot.dependencies.filter(
+				(d) => purgedTaskIds.has(d.upstreamTaskId) || purgedTaskIds.has(d.downstreamTaskId),
+			);
+			const nextDeps = snapshot.dependencies.filter(
+				(d) => !purgedTaskIds.has(d.upstreamTaskId) && !purgedTaskIds.has(d.downstreamTaskId),
+			);
+
+			return ok({
+				snapshot: {
+					...snapshot,
+					projects: nextProjects,
+					recurrenceRules: nextRules,
+					tasks: nextTasks,
+					dependencies: nextDeps,
+				},
 				events: [
 					{
 						entityType: "project",
-						entityId: restored.id,
-						eventType: "ProjectRestored",
+						entityId: existing.id,
+						eventType: "ProjectHardDeleted",
 						payload: {},
 						occurredAt: clock.nowUtc,
 					},
 				],
-				changedTasks: [],
-				changedProjects: [restored],
+				changedTasks,
+				changedProjects: [],
 				changedAreas: [],
-				changedRecurrenceRules: [],
+				changedRecurrenceRules: changedRules,
 				addedDependencies: [],
-				removedDependencies: [],
+				removedDependencies,
+				hardDeletedProjectIds: [existing.id],
 				settingsChanged: false,
 			});
 		}
@@ -3330,10 +3650,10 @@ export function applyRecurrenceCommand(
 			}
 
 			const nextAlertLevel =
-				cmd.projectId !== undefined && nextProjectId !== null && attachedProject !== null
-					? attachedProject.alertLevel
-					: cmd.alertLevel !== undefined
-						? cmd.alertLevel
+				cmd.alertLevel !== undefined
+					? cmd.alertLevel
+					: cmd.projectId !== undefined && nextProjectId !== null && attachedProject !== null
+						? attachedProject.alertLevel
 						: existing.alertLevel;
 
 			const updated: RecurrenceRule = {
@@ -3355,18 +3675,148 @@ export function applyRecurrenceCommand(
 			};
 			const nextRules = snapshot.recurrenceRules.slice();
 			nextRules[idx] = updated;
-			return ok({
-				snapshot: { ...snapshot, recurrenceRules: nextRules },
-				events: [
-					{
-						entityType: "recurrence_rule",
-						entityId: updated.id,
-						eventType: "RecurrenceRuleUpdated",
-						payload: { active: updated.active },
+
+			const nextTasks = snapshot.tasks.slice();
+			const changedTasks: Task[] = [];
+			const events: DomainEventDraft[] = [
+				{
+					entityType: "recurrence_rule",
+					entityId: updated.id,
+					eventType: "RecurrenceRuleUpdated",
+					payload: { active: updated.active },
+					occurredAt: clock.nowUtc,
+				},
+			];
+
+			const shouldSyncTaskFields =
+				cmd.title !== undefined ||
+				cmd.notes !== undefined ||
+				cmd.anchorField !== undefined ||
+				cmd.anchorDate !== undefined ||
+				cmd.projectId !== undefined ||
+				cmd.areaId !== undefined ||
+				cmd.priority !== undefined ||
+				cmd.alertLevel !== undefined;
+
+			if (shouldSyncTaskFields) {
+				const syncAnchor = cmd.anchorField !== undefined || cmd.anchorDate !== undefined;
+				for (let ti = 0; ti < nextTasks.length; ti += 1) {
+					const t = nextTasks[ti];
+					if (
+						t === undefined ||
+						t.recurrenceRuleId !== existing.id ||
+						t.deletedAt !== null ||
+						t.conflictOf !== null ||
+						!isOpenLifecycleStatus(t.lifecycle.status)
+					) {
+						continue;
+					}
+
+					let nextScheduled = t.scheduled;
+					let nextHardDeadline = t.hardDeadline;
+					let nextDeferUntil = t.deferUntil;
+					if (syncAnchor) {
+						if (updated.anchorField === "scheduled") {
+							nextScheduled = updated.anchorDate;
+							if (existing.anchorField === "hardDeadline") nextHardDeadline = null;
+							if (existing.anchorField === "deferUntil") nextDeferUntil = null;
+						} else if (updated.anchorField === "hardDeadline") {
+							if (t.hardDeadline !== null && t.hardDeadline.kind === "instant") {
+								const localParts = utcToLocalDateTimeInTz(
+									t.hardDeadline.utc,
+									t.hardDeadline.originTz,
+								);
+								nextHardDeadline = {
+									kind: "instant",
+									utc: resolveLocalDateTimeInTz(
+										updated.anchorDate,
+										localParts.timeHMS,
+										t.hardDeadline.originTz,
+									),
+									originTz: t.hardDeadline.originTz,
+								};
+							} else if (updated.deadlineSpec?.kind === "instant") {
+								nextHardDeadline = {
+									kind: "instant",
+									utc: resolveLocalDateTimeInTz(
+										updated.anchorDate,
+										updated.deadlineSpec.localTimeHMS,
+										updated.deadlineSpec.originTz,
+									),
+									originTz: updated.deadlineSpec.originTz,
+								};
+							} else {
+								const tz =
+									(t.hardDeadline?.kind === "date" ? t.hardDeadline.tz : updated.anchorTz) ??
+									clock.tz;
+								nextHardDeadline = { kind: "date", date: updated.anchorDate, tz };
+							}
+							if (existing.anchorField === "scheduled") nextScheduled = null;
+							if (existing.anchorField === "deferUntil") nextDeferUntil = null;
+						} else if (updated.anchorField === "deferUntil") {
+							nextDeferUntil = updated.anchorDate;
+							if (existing.anchorField === "scheduled") nextScheduled = null;
+							if (existing.anchorField === "hardDeadline") nextHardDeadline = null;
+						}
+					}
+
+					const anchorDatesChanged =
+						nextScheduled !== t.scheduled ||
+						!deadlinesEqual(t.hardDeadline, nextHardDeadline) ||
+						nextDeferUntil !== t.deferUntil;
+
+					let nextTaskLifecycle = t.lifecycle;
+					let nextWaitingPaused = t.waitingProjectHoldPaused;
+					if (
+						nextTaskLifecycle.status === "InProgress" &&
+						updated.projectId !== null &&
+						attachedProject?.status === "OnHold"
+					) {
+						nextTaskLifecycle = { status: "Active" };
+						events.push({
+							entityType: "task",
+							entityId: t.id,
+							eventType: "TaskDemotedToActive",
+							payload: { reason: "recurrence_moved_to_onhold_project" },
+							occurredAt: clock.nowUtc,
+						});
+					} else if (nextTaskLifecycle.status === "Waiting") {
+						nextWaitingPaused = updated.projectId !== null && attachedProject?.status === "OnHold";
+					}
+
+					const syncedTask: Task = {
+						...t,
+						title: updated.title,
+						notes: updated.notes,
+						projectId: updated.projectId,
+						areaId: updated.projectId !== null ? null : updated.areaId,
+						priority: updated.priority,
+						alertLevel: updated.alertLevel,
+						scheduled: nextScheduled,
+						hardDeadline: nextHardDeadline,
+						deferUntil: nextDeferUntil,
+						alertEpoch: anchorDatesChanged ? t.alertEpoch + 1 : t.alertEpoch,
+						lifecycle: nextTaskLifecycle,
+						waitingProjectHoldPaused: nextWaitingPaused,
+						version: t.version + 1,
+						updatedAt: clock.nowUtc,
+					};
+					nextTasks[ti] = syncedTask;
+					recordChangedTask(changedTasks, syncedTask);
+					events.push({
+						entityType: "task",
+						entityId: syncedTask.id,
+						eventType: "TaskUpdated",
+						payload: { syncedFromRecurrenceRuleId: updated.id },
 						occurredAt: clock.nowUtc,
-					},
-				],
-				changedTasks: [],
+					});
+				}
+			}
+
+			return ok({
+				snapshot: { ...snapshot, recurrenceRules: nextRules, tasks: nextTasks },
+				events,
+				changedTasks,
 				changedProjects: [],
 				changedAreas: [],
 				changedRecurrenceRules: [updated],
@@ -3457,6 +3907,7 @@ export function applyRecurrenceCommand(
 				alertLevel: effectiveProject?.alertLevel ?? existing.alertLevel,
 				active: true,
 				deletedAt: null,
+				deletedByProjectId: null,
 				version: existing.version + 1,
 				updatedAt: clock.nowUtc,
 			};
@@ -3480,6 +3931,83 @@ export function applyRecurrenceCommand(
 				changedRecurrenceRules: [restored],
 				addedDependencies: [],
 				removedDependencies: [],
+				settingsChanged: false,
+			});
+		}
+
+		case "HardDeleteRecurrenceRule": {
+			const idx = snapshot.recurrenceRules.findIndex((r) => r.id === cmd.ruleId);
+			const existing = idx !== -1 ? snapshot.recurrenceRules[idx] : undefined;
+			if (existing === undefined || existing.conflictOf !== null) {
+				return err({
+					code: "NOT_FOUND",
+					field: "ruleId",
+					message: `RecurrenceRule ${cmd.ruleId} not found.`,
+				});
+			}
+			if (existing.deletedAt === null) {
+				return err({
+					code: "ILLEGAL_TRANSITION",
+					message: "Only soft-deleted recurrence rules in Trash can be permanently deleted.",
+				});
+			}
+
+			const nextRules = snapshot.recurrenceRules.filter(
+				(r) => r.id !== existing.id && r.conflictOf !== existing.id,
+			);
+			const changedTasks: Task[] = [];
+			const nextTasks: Task[] = [];
+			const purgedTaskIds = new Set<TaskId>();
+			for (const t of snapshot.tasks) {
+				if (t.recurrenceRuleId === existing.id) {
+					if (t.deletedAt !== null || t.lifecycle.status === "Skipped") {
+						purgedTaskIds.add(t.id);
+						continue;
+					}
+					const detachedTask: Task = {
+						...t,
+						recurrenceRuleId: null,
+						occurrenceIndex: null,
+						version: t.version + 1,
+						updatedAt: clock.nowUtc,
+					};
+					nextTasks.push(detachedTask);
+					changedTasks.push(detachedTask);
+					continue;
+				}
+				nextTasks.push(t);
+			}
+
+			const removedDependencies = snapshot.dependencies.filter(
+				(d) => purgedTaskIds.has(d.upstreamTaskId) || purgedTaskIds.has(d.downstreamTaskId),
+			);
+			const nextDeps = snapshot.dependencies.filter(
+				(d) => !purgedTaskIds.has(d.upstreamTaskId) && !purgedTaskIds.has(d.downstreamTaskId),
+			);
+
+			return ok({
+				snapshot: {
+					...snapshot,
+					recurrenceRules: nextRules,
+					tasks: nextTasks,
+					dependencies: nextDeps,
+				},
+				events: [
+					{
+						entityType: "recurrence_rule",
+						entityId: existing.id,
+						eventType: "RecurrenceRuleHardDeleted",
+						payload: {},
+						occurredAt: clock.nowUtc,
+					},
+				],
+				changedTasks,
+				changedProjects: [],
+				changedAreas: [],
+				changedRecurrenceRules: [],
+				addedDependencies: [],
+				removedDependencies,
+				hardDeletedRecurrenceRuleIds: [existing.id],
 				settingsChanged: false,
 			});
 		}

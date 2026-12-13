@@ -461,7 +461,7 @@
 		"sortDeadline": "Deadline / Alert",
 		"sortName": "Name",
 		"standaloneTasksEmpty": "No open standalone tasks.",
-		"closedEmpty": "No closed projects, tasks, or inactive recurring tasks.",
+		"closedEmpty": "No closed projects or tasks.",
 		"typeTask": "Task",
 		"typeProject": "Project",
 		"typeRecurrence": "Recurring Task",
@@ -531,7 +531,11 @@
 		"recallFailed": "Failed to recall task.",
 		"recallSuccessorHint": "An open successor exists for this recurrence series. Click 'Recall & Supersede Successor' to replace it and recall this task.",
 		"restoreProjectFailed": "Failed to restore project.",
-		"restoreRuleFailed": "Failed to restore recurrence rule."
+		"restoreRuleFailed": "Failed to restore recurrence rule.",
+		"hardDeleteBtn": "Delete Permanently",
+		"confirmHardDeleteBtn": "Confirm Delete",
+		"hardDeleteFailed": "Failed to permanently delete item.",
+		"abandonedBadge": "Abandoned"
 	},
 	"settings": {
 		"areasHeading": "Areas (Responsibility Domains)",

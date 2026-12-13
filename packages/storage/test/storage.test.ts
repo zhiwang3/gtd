@@ -130,13 +130,13 @@ describe("@gtd/storage PR-03 persistence", () => {
 				`PRAGMA user_version = ${SCHEMA_VERSION};`,
 			]);
 			expect(meta!.initialUserVersion).toBe(0);
-			expect(meta!.finalUserVersion).toBe(2);
+			expect(meta!.finalUserVersion).toBe(SCHEMA_VERSION);
 			expect(meta!.migrated).toBe(true);
 
 			expect(pragmas.busyTimeout).toBe(5000);
 			expect(pragmas.journalMode.toLowerCase()).toBe("wal");
 			expect(pragmas.foreignKeys).toBe(1);
-			expect(pragmas.userVersion).toBe(2);
+			expect(pragmas.userVersion).toBe(SCHEMA_VERSION);
 
 			const tables = db
 				.prepare(
@@ -156,8 +156,8 @@ describe("@gtd/storage PR-03 persistence", () => {
 		const db2 = openDatabase(dbPath);
 		try {
 			const meta2 = getDatabaseInitMetadata(db2);
-			expect(meta2!.initialUserVersion).toBe(2);
-			expect(meta2!.finalUserVersion).toBe(2);
+			expect(meta2!.initialUserVersion).toBe(SCHEMA_VERSION);
+			expect(meta2!.finalUserVersion).toBe(SCHEMA_VERSION);
 			expect(meta2!.migrated).toBe(false);
 		} finally {
 			db2.close();
@@ -257,12 +257,12 @@ describe("@gtd/storage PR-03 persistence", () => {
 			rawV1.close();
 		}
 
-		// Opening triggers V1 -> V2 migration
+		// Opening triggers V1 -> V3 migration
 		const migratedDb = openDatabase(v1DbPath);
 		try {
 			const meta = getDatabaseInitMetadata(migratedDb);
 			expect(meta!.initialUserVersion).toBe(1);
-			expect(meta!.finalUserVersion).toBe(2);
+			expect(meta!.finalUserVersion).toBe(SCHEMA_VERSION);
 			expect(meta!.migrated).toBe(true);
 
 			const snap = loadDomainSnapshot(migratedDb);
@@ -767,5 +767,130 @@ try {
 		} finally {
 			verifyDb.close();
 		}
+	});
+
+	it("omits ephemeral rows in refined JSONL export, avoids safety backup clutter, validates domain invariants on import, and hard-deletes FK graphs cleanly", () => {
+		const dir = makeTempDir();
+		const srcPath = path.join(dir, "refined-src.db");
+		const jsonlPath = path.join(dir, "refined.jsonl");
+		const dstPath = path.join(dir, "refined-dst.db");
+
+		const srcDb = openDatabase(srcPath);
+		try {
+			let snap = loadDomainSnapshot(srcDb);
+			const areaId = must(parseAreaId("a-ref"));
+			const projId = must(parseProjectId("p-ref"));
+			const ruleId = must(parseRecurrenceRuleId("r-ref"));
+			const occId = must(parseTaskId("t-ref-occ-1"));
+			const trashProjId = must(parseProjectId("p-hard"));
+			const trashChildId = must(parseTaskId("t-hard-child"));
+
+			for (const b of [
+				must(applyAreaCommand(snap, { kind: "CreateArea", id: areaId, name: "Work" }, T0)),
+			]) {
+				persistMutationBundle(srcDb, b);
+				snap = b.snapshot;
+			}
+			const bProj = must(applyProjectCommand(snap, { kind: "CreateProject", id: projId, title: "Keep Proj", areaId }, T0));
+			persistMutationBundle(srcDb, bProj);
+			snap = bProj.snapshot;
+
+			const bRule = must(
+				applyRecurrenceCommand(
+					snap,
+					{
+						kind: "CreateRecurrenceSeries",
+						ruleId,
+						firstTaskId: occId,
+						title: "Daily Series",
+						mode: "StrictCalendar",
+						anchorField: "scheduled",
+						anchorDate: must(parsePlainDate("2026-03-11")),
+						every: 1,
+						unit: "day",
+						projectId: projId,
+					},
+					T0,
+				),
+			);
+			persistMutationBundle(srcDb, bRule);
+			snap = bRule.snapshot;
+
+			upsertAlertState(srcDb, {
+				taskId: occId,
+				triggerKind: "ScheduledDue",
+				alertEpoch: 0,
+				anchorKey: "scheduled:2026-03-11",
+				ackedAt: null,
+				snoozedUntil: T1.nowUtc,
+				snoozeCount: 1,
+			});
+			upsertAlertDelivery(srcDb, {
+				taskId: occId,
+				triggerKind: "ScheduledDue",
+				alertEpoch: 0,
+				anchorKey: "scheduled:2026-03-11",
+				snoozeCount: 1,
+				escalationStep: 0,
+				deliveryStatus: "sent",
+				attemptCount: 1,
+				sentAt: T0.nowUtc,
+			});
+
+			// Soft-delete and hard-delete another project + child inside SQLite FK graph
+			const bTrashProj = must(applyProjectCommand(snap, { kind: "CreateProject", id: trashProjId, title: "Hard Delete Proj" }, T0));
+			persistMutationBundle(srcDb, bTrashProj);
+			snap = bTrashProj.snapshot;
+			const bChild = must(applyTaskCommand(snap, { kind: "CaptureTask", id: trashChildId, title: "Hard Child", projectId: trashProjId }, T0));
+			persistMutationBundle(srcDb, bChild);
+			snap = bChild.snapshot;
+			const bSoftProj = must(
+				applyProjectCommand(
+					snap,
+					{ kind: "SoftDeleteProject", projectId: trashProjId, childDisposition: "drop_remaining", recurrenceDisposition: "end_series" },
+					T1,
+				),
+			);
+			persistMutationBundle(srcDb, bSoftProj);
+			snap = bSoftProj.snapshot;
+			const bHardProj = must(applyProjectCommand(snap, { kind: "HardDeleteProject", projectId: trashProjId }, T1));
+			persistMutationBundle(srcDb, bHardProj);
+			snap = bHardProj.snapshot;
+
+			// Also verify FK-safe hard delete of recurrence rule with open occurrence
+			const bSoftRule = must(applyRecurrenceCommand(snap, { kind: "SoftDeleteRecurrenceRule", ruleId }, T1));
+			persistMutationBundle(srcDb, bSoftRule);
+			const bHardRule = must(applyRecurrenceCommand(bSoftRule.snapshot, { kind: "HardDeleteRecurrenceRule", ruleId }, T1));
+			persistMutationBundle(srcDb, bHardRule);
+
+			const refreshed = loadDomainSnapshot(srcDb);
+			expect(refreshed.projects.some((p) => p.id === trashProjId)).toBe(false);
+			expect(refreshed.tasks.some((t) => t.id === trashChildId)).toBe(false);
+			expect(refreshed.recurrenceRules.some((r) => r.id === ruleId)).toBe(false);
+
+			exportDatabaseToJsonl(srcDb, jsonlPath, { exportedAt: T1.nowUtc, includeEphemeral: false });
+		} finally {
+			srcDb.close();
+		}
+
+		const lines = fs
+			.readFileSync(jsonlPath, "utf8")
+			.trim()
+			.split(/\r?\n/)
+			.map((l) => JSON.parse(l) as { kind: string; table?: string; data?: Record<string, unknown> });
+		expect(lines.some((l) => l.table === "domain_events" || l.table === "alert_states" || l.table === "alert_deliveries")).toBe(false);
+
+		const dstInit = openDatabase(dstPath);
+		dstInit.close();
+		importJsonlToDatabaseFile(jsonlPath, dstPath, { replace: true, createSafetyBackup: false });
+		expect(fs.readdirSync(dir).some((f) => f.includes(".backup."))).toBe(false);
+
+		// Invariant check rejects task violating INV-01 (both project_id and area_id set)
+		const badInvJsonl = path.join(dir, "bad-invariant.jsonl");
+		const corrupted = lines.map((l) =>
+			l.table === "tasks" ? { ...l, data: { ...l.data, project_id: "p-ref", area_id: "a-ref" } } : l,
+		);
+		fs.writeFileSync(badInvJsonl, `${corrupted.map((l) => JSON.stringify(l)).join("\n")}\n`, "utf8");
+		expect(() => importJsonlToDatabaseFile(badInvJsonl, path.join(dir, "bad-inv.db"))).toThrowError(StorageError);
 	});
 });

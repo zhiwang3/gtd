@@ -2,100 +2,127 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Local-first **GTD Commitment & Attention-Gating System** (`TypeScript` + `node:sqlite` + `React` + `Vite`).
+In this tutorial, you set up **agennt_gtd** on your machine and complete a full GTD cycle from capturing a task to exporting a portable backup.
 
-Built around a deterministic domain core (`packages/domain`), ACID WAL SQLite storage (`packages/storage`), an always-on HTTP daemon with an escalation alert engine (`apps/daemon`), a thin terminal CLI (`apps/cli`), and a bilingual (`中文` / `English`) keyboard-friendly Web UI (`apps/web`).
+## Prerequisites
 
-## Requirements
+Install these tools before you start:
 
-- **Node.js `>= 22.0.0`** (uses built-in `node:sqlite`)
-- **Google Chrome** (optional, required only for headless Chrome E2E & performance benchmarks)
+- Node.js 22.0.0 or newer (provides the built-in `node:sqlite` module)
+- Git
+- Google Chrome (optional, needed only for headless browser tests)
 
-## Quick Start
+## Install and build the workspace
 
-1. Install dependencies and compile all workspace packages:
+1. Clone the repository and open the project folder.
 
-```powershell
+```bash
+git clone https://github.com/zhiwang3/gtd.git
+cd gtd
+```
+
+2. Install dependencies and compile all workspace packages.
+
+```bash
 npm install
 npm run typecheck
 ```
 
-2. (Optional) Seed realistic Chinese demo data across Inbox, Today, Lookahead, Review, Closed, and Trash:
+Both commands exit with status `0` when all six workspace packages finish compiling into their `dist` folders.
 
-```powershell
-node apps/web/scripts/seed-demo-data.mjs
-```
+## Start the local app
 
-3. Start the local daemon + Vite Web UI together:
+1. Start the local daemon and the Vite Web UI together.
 
-```powershell
+```bash
 node apps/web/scripts/start-local-app.mjs
 ```
 
-The script outputs a JSON object with `webUrl` (e.g. `http://127.0.0.1:5173`), `daemonUrl`, and `dataDir`. Open `webUrl` in your browser. Press `Ctrl+C` to cleanly stop Vite and any daemon spawned by the script.
+The script stays running and prints a JSON block with `webUrl`, `daemonUrl`, and `dataDir`.
 
-> **Dev UI Calibrator (optional):** Hidden by default. To enable the local-only copy/visibility calibrator overlay, start with `$env:VITE_ENABLE_UI_CALIBRATOR = "true"` before running `start-local-app.mjs`. Production builds (`vite build`) never include it.
+2. Run the seed script in a second terminal when you want populated views to explore.
 
-## Workspace Layout
-
-- `packages/domain` — Pure deterministic state machine, MECE attention windows (`Today`, `Lookahead`, `Review`), recurrence advancement, and alert policy.
-- `packages/storage` — `node:sqlite` WAL repository, Schema V1 → V2 migrations, conflict-safe tombstones, and lossless JSONL export/import.
-- `packages/app` — Application service coordinating transactions, conflict recording, and multi-process serialization.
-- `apps/daemon` — Localhost HTTP/JSON server (`daemon.port` bearer auth + CSRF/DNS-rebinding guards) and `AlertEngine` (`Silent`, `Nudge`, `Critical`).
-- `apps/cli` — Thin terminal client (`gtd`) routing through `daemon.lock` / `daemon.port` or direct SQLite when offline.
-- `apps/web` — React + Vite Web UI (`Create`, `Today`, `Lookahead`, `Browse`, `Review`, `Settings`) with Vite `/api` auth proxy.
-
-## CLI Usage
-
-After `npm run typecheck`, run CLI commands via `apps/cli/dist/bin.js`:
-
-```powershell
-node apps/cli/dist/bin.js add "Review quarterly tax checklist"
-node apps/cli/dist/bin.js inbox
-node apps/cli/dist/bin.js today
-node apps/cli/dist/bin.js lookahead
-node apps/cli/dist/bin.js review
-node apps/cli/dist/bin.js done <task-id>
-node apps/cli/dist/bin.js wait <task-id> --on "Alex" --follow-up 2026-12-10
-node apps/cli/dist/bin.js drop <task-id> --reason cancelled
-node apps/cli/dist/bin.js ack <task-id>
-node apps/cli/dist/bin.js conflicts
+```bash
+node apps/web/scripts/seed-demo-data.mjs
 ```
 
-## Data Directory & Backup
+> Do not run the seed script against a directory that holds your personal database. Set `GTD_DATA_DIR` to a temporary folder first when testing with sample data.
 
-Default SQLite database locations:
-- **Windows:** `%LOCALAPPDATA%\gtd\gtd.db`
-- **Linux / macOS:** `$XDG_DATA_HOME/gtd/gtd.db` or `~/.gtd/gtd.db`
-- **Override:** set `GTD_DATA_DIR=<dir>` or pass `--db <path>` to CLI/seed scripts.
+3. Open the `webUrl` printed in the first terminal in your browser.
 
-Lossless JSONL export and import:
+You see the **New** button in the left sidebar above five main views: **Inbox**, **Today**, **Lookahead**, **Review**, and **All**.
 
-```powershell
-node apps/cli/dist/bin.js export --out backup.jsonl
-node apps/cli/dist/bin.js import --in backup.jsonl --replace
+## Complete your first today task
+
+1. Select **New** in the left sidebar.
+
+2. Type a task title, such as `Prepare quarterly checklist`, and select **Create** or press `Enter`.
+
+The modal closes after creation, and the new task appears in the workspace.
+
+3. Open **Inbox** or **Review** and select **Add to Today** on that task, or open the task card to set today as its date.
+
+4. Switch to **Today** and select the empty circle on the left side of the task card.
+
+The task marks as completed and leaves the active **Today** list.
+
+## Create a project and finish a child task
+
+1. Select **New** again and switch to the **Project** tab.
+
+2. Enter a project name, such as `Publish handbook`, and select **Create**.
+
+The modal closes, and the project enters the active project list.
+
+3. Switch to **All** and select the `Publish handbook` card.
+
+4. Enter a child task title in the quick input under the project header and press `Enter`.
+
+5. Select the empty circle on the left side of the new child task.
+
+The circle turns solid to show completion while staying visible inside the project detail panel. Completed child tasks remain inside the project panel instead of cluttering outer finished lists.
+
+## Export a clean JSONL backup
+
+You can export a portable UTF-8 JSONL snapshot from the Web UI or from the terminal.
+
+### Export from the Web UI
+
+1. Select the **Settings** gear icon in the bottom-left corner of the sidebar.
+
+2. Select **Export JSONL Backup**.
+
+Your browser downloads a `.jsonl` backup containing areas, projects, recurrence rules, tasks, and user settings.
+
+### Export from the terminal
+
+1. Run the backup script in a new terminal with an output path.
+
+```bash
+node scripts/backup-gtd-jsonl.mjs --out gtd-backup.jsonl
 ```
 
-> `import --replace` refuses to overwrite a live database while the daemon is running; stop the daemon first.
+The script prints exported byte size, line count, and row counts per table to stdout. It excludes ephemeral event logs and alert delivery rows from the backup file. You can schedule this command with your operating system scheduler to overwrite a fixed backup path daily.
 
-## Verification & Benchmarks
+## Verify tests and stop the app
 
-```powershell
-npm run typecheck
+1. Run the workspace test suite.
+
+```bash
 npm test
-npm run build --workspace=@gtd/web
-node apps/web/scripts/live-web-e2e.mjs
-node apps/web/scripts/perf-web-bench.mjs
 ```
 
-Additional deep harnesses:
-- `node packages/domain/scripts/live-bfs.mjs` (state-space invariant explorer)
-- `node apps/daemon/scripts/live-daemon-alert.mjs` & `perf-daemon-bench.mjs`
-- `node apps/cli/scripts/live-cli-e2e.mjs` & `perf-cli-bench.mjs`
-- Project-local agent verification skill: [verify-gtd](.agents/skills/verify-gtd/SKILL.md)
+All workspace test files pass once the domain core, SQLite storage, HTTP daemon, and Web UI pass validation.
 
-## Documentation
+2. Return to the terminal running `start-local-app.mjs` and press `Ctrl+C`.
 
-- [Product Brief (v1.0)](docs/en/brief.md)
-- [Architecture](docs/en/architecture.md)
-- [Implementation Plan](docs/en/implementation-plan.md)
+The script stops the Vite server and any daemon process started during this session.
+
+## Next steps
+
+Continue with the architecture docs and verification guides:
+
+- Read the [Product Brief](docs/en/brief.md) to learn about task state rules and attention windows.
+- Read the [Architecture Guide](docs/en/architecture.md) to review layer boundaries and single-writer SQLite locking.
+- Read the [Implementation Plan](docs/en/implementation-plan.md) for development milestones.
+- Read the [Verification Skill](.agents/skills/verify-gtd/SKILL.md) to run live Chrome end-to-end tests and the 1,000-task render benchmark.

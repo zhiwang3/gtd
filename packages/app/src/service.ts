@@ -226,6 +226,11 @@ export interface RestoreTaskInput {
 	readonly restoreToInbox?: boolean | undefined;
 }
 
+export interface HardDeleteTaskInput {
+	readonly taskId: string;
+	readonly expectedVersion?: number | undefined;
+}
+
 export interface TaskMergePatchInput extends TaskFieldsInput {
 	readonly lifecycle?: TaskLifecycle | undefined;
 }
@@ -283,6 +288,11 @@ export interface SoftDeleteProjectInput {
 }
 
 export interface RestoreProjectInput {
+	readonly projectId: string;
+	readonly expectedVersion?: number | undefined;
+}
+
+export interface HardDeleteProjectInput {
 	readonly projectId: string;
 	readonly expectedVersion?: number | undefined;
 }
@@ -354,6 +364,11 @@ export interface SoftDeleteRecurrenceRuleInput {
 }
 
 export interface RestoreRecurrenceRuleInput {
+	readonly ruleId: string;
+	readonly expectedVersion?: number | undefined;
+}
+
+export interface HardDeleteRecurrenceRuleInput {
 	readonly ruleId: string;
 	readonly expectedVersion?: number | undefined;
 }
@@ -441,6 +456,12 @@ export interface RecurrenceSeriesOutcome {
 
 export interface RecurrenceRuleOutcome {
 	readonly rule: RecurrenceRule;
+	readonly snapshot: DomainSnapshot;
+	readonly bundle: MutationBundle;
+}
+
+export interface HardDeleteOutcome {
+	readonly deletedId: string;
 	readonly snapshot: DomainSnapshot;
 	readonly bundle: MutationBundle;
 }
@@ -1715,6 +1736,54 @@ export class GtdAppService {
 		});
 	}
 
+	hardDeleteTask(input: HardDeleteTaskInput): Result<HardDeleteOutcome, AppError> {
+		const taskIdRes = parseTaskId(input.taskId, "taskId");
+		if (!taskIdRes.ok) {
+			return taskIdRes;
+		}
+		const expRes = validateExpectedVersion(input.expectedVersion);
+		if (!expRes.ok) {
+			return expRes;
+		}
+
+		return withImmediateTransaction(this.db, () => {
+			const snapshot = loadDomainSnapshot(this.db);
+			const clock = this.clockProvider();
+			const existing = snapshot.tasks.find((t) => t.id === taskIdRes.value);
+			if (existing !== undefined && expRes.value !== undefined && existing.version !== expRes.value) {
+				return err({
+					code: "CONFLICT",
+					field: "expectedVersion",
+					message: `Task ${existing.id} version mismatch: expected ${expRes.value}, actual ${existing.version}.`,
+					details: {
+						entityType: "task",
+						entityId: existing.id,
+						expectedVersion: expRes.value,
+						actualVersion: existing.version,
+					},
+				});
+			}
+
+			const res = applyTaskCommand(
+				snapshot,
+				{
+					kind: "HardDeleteTask",
+					taskId: taskIdRes.value,
+				},
+				clock,
+			);
+			if (!res.ok) {
+				return res;
+			}
+			persistMutationBundle(this.db, res.value, this.idGenerator);
+			return ok({
+				deletedId: taskIdRes.value,
+				snapshot: res.value.snapshot,
+				bundle: res.value,
+			});
+		});
+	}
+
 	resolveTaskConflict(
 		input: ResolveTaskConflictInput,
 	): Result<ResolveConflictOutcome, DomainError> {
@@ -2126,6 +2195,48 @@ export class GtdAppService {
 		});
 	}
 
+	hardDeleteProject(input: HardDeleteProjectInput): Result<HardDeleteOutcome, AppError> {
+		const projectIdRes = parseProjectId(input.projectId, "projectId");
+		if (!projectIdRes.ok) {
+			return projectIdRes;
+		}
+		const expRes = validateExpectedVersion(input.expectedVersion);
+		if (!expRes.ok) {
+			return expRes;
+		}
+
+		return withImmediateTransaction(this.db, () => {
+			const snapshot = loadDomainSnapshot(this.db);
+			const clock = this.clockProvider();
+			const versionErr = checkExpectedEntityVersion(
+				"project",
+				snapshot.projects.find((p) => p.id === projectIdRes.value),
+				expRes.value,
+			);
+			if (versionErr !== null) {
+				return err(versionErr);
+			}
+
+			const res = applyProjectCommand(
+				snapshot,
+				{
+					kind: "HardDeleteProject",
+					projectId: projectIdRes.value,
+				},
+				clock,
+			);
+			if (!res.ok) {
+				return res;
+			}
+			persistMutationBundle(this.db, res.value, this.idGenerator);
+			return ok({
+				deletedId: projectIdRes.value,
+				snapshot: res.value.snapshot,
+				bundle: res.value,
+			});
+		});
+	}
+
 	createArea(input: CreateAreaInput): Result<AreaOutcome, DomainError> {
 		const idRes =
 			input.id !== undefined ? parseAreaId(input.id, "id") : parseAreaId(this.idGenerator(), "id");
@@ -2524,6 +2635,50 @@ export class GtdAppService {
 			const rule = res.value.snapshot.recurrenceRules.find((r) => r.id === ruleIdRes.value)!;
 			return ok({
 				rule,
+				snapshot: res.value.snapshot,
+				bundle: res.value,
+			});
+		});
+	}
+
+	hardDeleteRecurrenceRule(
+		input: HardDeleteRecurrenceRuleInput,
+	): Result<HardDeleteOutcome, AppError> {
+		const ruleIdRes = parseRecurrenceRuleId(input.ruleId, "ruleId");
+		if (!ruleIdRes.ok) {
+			return ruleIdRes;
+		}
+		const expRes = validateExpectedVersion(input.expectedVersion);
+		if (!expRes.ok) {
+			return expRes;
+		}
+
+		return withImmediateTransaction(this.db, () => {
+			const snapshot = loadDomainSnapshot(this.db);
+			const clock = this.clockProvider();
+			const versionErr = checkExpectedEntityVersion(
+				"recurrence_rule",
+				snapshot.recurrenceRules.find((r) => r.id === ruleIdRes.value),
+				expRes.value,
+			);
+			if (versionErr !== null) {
+				return err(versionErr);
+			}
+
+			const res = applyRecurrenceCommand(
+				snapshot,
+				{
+					kind: "HardDeleteRecurrenceRule",
+					ruleId: ruleIdRes.value,
+				},
+				clock,
+			);
+			if (!res.ok) {
+				return res;
+			}
+			persistMutationBundle(this.db, res.value, this.idGenerator);
+			return ok({
+				deletedId: ruleIdRes.value,
 				snapshot: res.value.snapshot,
 				bundle: res.value,
 			});

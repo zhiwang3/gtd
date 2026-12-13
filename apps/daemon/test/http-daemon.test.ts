@@ -968,6 +968,7 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		expect((patchProj.data["project"] as Record<string, unknown>)["warningLeadDays"]).toBe(1);
 		expect((patchProj.data["changedTasks"] as Array<Record<string, unknown>>).map((t) => t["id"])).toEqual([
 			"t-http-inh",
+			"r-http-stand-1",
 		]);
 		expect(
 			(patchProj.data["changedRecurrenceRules"] as Array<Record<string, unknown>>).map((r) => r["id"]),
@@ -1117,17 +1118,17 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		).toBe(409);
 
 		// Valid POST /projects/:id/restore -> 200
-		const projRestoreRes = await authed("POST", "/projects/p-res/restore", { expectedVersion: 3 });
+		const projRestoreRes = await authed("POST", "/projects/p-res/restore", { expectedVersion: 2 });
 		expect(projRestoreRes.status).toBe(200);
 		const restoredProj = projRestoreRes.data["project"] as Record<string, unknown>;
 		expect(restoredProj["status"]).toBe("Active");
 		expect(restoredProj["deletedAt"]).toBeNull();
 		expect(restoredProj["droppedAt"]).toBeNull();
 		expect(restoredProj["completedAt"]).toBeNull();
-		expect(restoredProj["version"]).toBe(4);
+		expect(restoredProj["version"]).toBe(3);
 		expect(
 			(projRestoreRes.data["events"] as Array<Record<string, unknown>>).map((e) => e["eventType"]),
-		).toEqual(["ProjectRestored"]);
+		).toEqual(["ProjectRestored", "TaskRestored", "TaskRestored"]);
 
 		// Valid POST /recurrence/:id/restore -> 200 (also tests empty body without JSON payload)
 		const recRestoreRes = await fetch(`${daemon.baseUrl}/recurrence/r-res/restore`, {
@@ -1228,5 +1229,108 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		const tasksAfter = snapAfterImport.data["tasks"] as Array<Record<string, unknown>>;
 		expect(tasksAfter.some((t) => t["id"] === "t-ephemeral")).toBe(false);
 		expect(tasksAfter.some((t) => t["id"] === "t-res-child")).toBe(true);
+	});
+
+	it("supports PATCH /recurrence/:id synced changedTasks, DELETE /*/permanent routes, and clean export/import", async () => {
+		const dir = makeTempDir();
+		const nowIso = "2026-05-10T09:00:00.000Z";
+		const clockProvider = (): ClockContext =>
+			createClockContext(must(parseIsoUtc(nowIso)), UTC);
+
+		const daemon = await startDaemon({
+			dataDir: dir,
+			port: 0,
+			alertTickIntervalMs: 60_000,
+			env: { GTD_TZ: "UTC" },
+			clockProvider,
+			runInitialTick: false,
+		});
+		runningDaemons.push(daemon);
+		const auth = daemon.authToken;
+		const authed = (method: string, route: string, body?: unknown) =>
+			reqJson(daemon.baseUrl, method, route, body, auth);
+
+		// Setup target project, recurrence rule + occurrence, and standalone task
+		expect((await authed("POST", "/projects", { id: "p-sync-target", title: "Target Project", alertLevel: "Critical" })).status).toBe(201);
+		expect(
+			(
+				await authed("POST", "/recurrence", {
+					ruleId: "r-http-sync",
+					firstTaskId: "r-http-sync-1",
+					title: "Original Sync",
+					notes: "Note v1",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: "2026-05-12",
+					every: 1,
+					unit: "week",
+				})
+			).status,
+		).toBe(201);
+		expect((await authed("POST", "/tasks", { id: "t-perm-1", title: "Trash Candidate" })).status).toBe(201);
+
+		// PATCH /recurrence/:id returns synced changedTasks when projectId/title/anchorDate updated
+		const patchRes = await authed("PATCH", "/recurrence/r-http-sync", {
+			expectedVersion: 1,
+			title: "Updated Sync",
+			notes: "Note v2",
+			projectId: "p-sync-target",
+			priority: "P1",
+			anchorField: "hardDeadline",
+			anchorDate: "2026-05-14",
+			alertLevel: "Critical",
+		});
+		expect(patchRes.status).toBe(200);
+		const changedTasks = patchRes.data["changedTasks"] as Array<Record<string, unknown>>;
+		expect(changedTasks).toHaveLength(1);
+		expect(changedTasks[0]!["id"]).toBe("r-http-sync-1");
+		expect(changedTasks[0]!["title"]).toBe("Updated Sync");
+		expect(changedTasks[0]!["projectId"]).toBe("p-sync-target");
+		expect(changedTasks[0]!["priority"]).toBe("P1");
+
+		// DELETE /*/permanent rejects live (non-trashed) items with 422
+		expect((await authed("DELETE", "/tasks/t-perm-1/permanent")).status).toBe(422);
+		expect((await authed("DELETE", "/projects/p-sync-target/permanent")).status).toBe(422);
+		expect((await authed("DELETE", "/recurrence/r-http-sync/permanent")).status).toBe(422);
+
+		// Soft-delete standalone task, recurrence, and project
+		expect((await authed("DELETE", "/tasks/t-perm-1", { expectedVersion: 1 })).status).toBe(200);
+		expect((await authed("DELETE", "/recurrence/r-http-sync", { expectedVersion: 2 })).status).toBe(200);
+		expect(
+			(
+				await authed("DELETE", "/projects/p-sync-target", {
+					expectedVersion: 1,
+					childDisposition: "drop_remaining",
+					recurrenceDisposition: "end_series",
+				})
+			).status,
+		).toBe(200);
+
+		// Stale expectedVersion returns 409 CONFLICT
+		expect((await authed("DELETE", "/tasks/t-perm-1/permanent", { expectedVersion: 1 })).status).toBe(409);
+		expect((await authed("DELETE", "/recurrence/r-http-sync/permanent", { expectedVersion: 1 })).status).toBe(409);
+		expect((await authed("DELETE", "/projects/p-sync-target/permanent", { expectedVersion: 1 })).status).toBe(409);
+
+		// Valid permanent deletes return 200 and remove rows from /snapshot
+		expect((await authed("DELETE", "/tasks/t-perm-1/permanent", { expectedVersion: 2 })).status).toBe(200);
+		expect((await authed("DELETE", "/recurrence/r-http-sync/permanent", { expectedVersion: 3 })).status).toBe(200);
+		expect((await authed("DELETE", "/projects/p-sync-target/permanent", { expectedVersion: 2 })).status).toBe(200);
+
+		const snapRes = await authed("GET", "/snapshot");
+		expect((snapRes.data["tasks"] as Array<Record<string, unknown>>).some((t) => t["id"] === "t-perm-1")).toBe(false);
+		expect((snapRes.data["recurrenceRules"] as Array<Record<string, unknown>>).some((r) => r["id"] === "r-http-sync")).toBe(false);
+		expect((snapRes.data["projects"] as Array<Record<string, unknown>>).some((p) => p["id"] === "p-sync-target")).toBe(false);
+
+		// Refined export omits ephemeral tables & import leaves no .backup.*.jsonl clutter
+		expect((await authed("POST", "/tasks", { id: "t-clean-1", title: "Clean Backup Task" })).status).toBe(201);
+		const cleanExport = await authed("GET", "/export-data");
+		expect(cleanExport.status).toBe(200);
+		const rowCounts = cleanExport.data["rowCounts"] as Record<string, number>;
+		expect(rowCounts["domain_events"]).toBe(0);
+		expect(rowCounts["alert_states"]).toBe(0);
+		expect(rowCounts["alert_deliveries"]).toBe(0);
+		const cleanImport = await authed("POST", "/import-data", { jsonl: cleanExport.data["jsonl"] });
+		expect(cleanImport.status).toBe(200);
+		expect(fs.readdirSync(dir).some((f) => f.includes(".backup."))).toBe(false);
 	});
 });

@@ -24,7 +24,9 @@ import {
 import {
 	compareBySortMode,
 	computeAgeDays,
+	loadReviewSort,
 	projectSortDeadlineMs,
+	saveReviewSort,
 	taskSortDeadlineMs,
 	type ReviewSortBy,
 } from "../sort.js";
@@ -48,6 +50,7 @@ export interface ReviewViewProps {
 	readonly inProgressAgingDays?: number | undefined;
 	readonly onTransitionTask: (taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>;
 	readonly onCompleteTask?: ((task: Task) => Promise<void>) | undefined;
+	readonly onCompleteProject?: ((project: Project) => Promise<void>) | undefined;
 	readonly onAddToToday: (task: Task) => Promise<void>;
 	readonly onMoveToInactive: (task: Task) => Promise<void>;
 	readonly onSoftDeleteTask?: ((task: Task) => Promise<void>) | undefined;
@@ -89,6 +92,7 @@ export function ReviewView({
 	inProgressAgingDays = 7,
 	onTransitionTask,
 	onCompleteTask,
+	onCompleteProject,
 	onAddToToday,
 	onMoveToInactive,
 	onSoftDeleteTask,
@@ -103,7 +107,7 @@ export function ReviewView({
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 	const [inactiveExpanded, setInactiveExpanded] = useState(false);
 	const [expandedProjectId, setExpandedProjectId] = useState<ProjectId | null>(null);
-	const [sortBy, setSortBy] = useState<ReviewSortBy>("aging");
+	const [sortBy, setSortBy] = useState<ReviewSortBy>(() => loadReviewSort());
 	const locale = lang === "zh" ? "zh-Hans-CN" : "en";
 
 	const taskById = useMemo(() => new Map(tasks.map((tItem) => [tItem.id, tItem])), [tasks]);
@@ -392,7 +396,7 @@ export function ReviewView({
 			<div
 				className="review-project-children"
 				data-testid={`review-project-children-${projectId}`}
-				onClick={(e) => e.stopPropagation()}
+				onClick={children.length > 0 ? (e) => e.stopPropagation() : undefined}
 			>
 				{children.length === 0 ? (
 					<span className="muted-text">{t.review.projectNoChildren}</span>
@@ -496,7 +500,11 @@ export function ReviewView({
 						aria-label={t.review.sortLabel}
 						className="browse-sort-select"
 						value={sortBy}
-						onChange={(e) => setSortBy(e.target.value as ReviewSortBy)}
+						onChange={(e) => {
+							const next = e.target.value as ReviewSortBy;
+							setSortBy(next);
+							saveReviewSort(next);
+						}}
 					>
 						<option value="aging">{t.review.sortAging}</option>
 						<option value="deadline">{t.review.sortDeadline}</option>
@@ -849,44 +857,56 @@ export function ReviewView({
 											onClick={() => handleReviewProjectClick(proj.id)}
 											onKeyDown={makeCardKeyHandler(() => handleReviewProjectClick(proj.id))}
 										>
-											<div className="task-title-line">
-												<AlertColorBar
-													alertLevel={proj.alertLevel}
-													hasDate={projectHasDate(proj)}
-												/>
-												<span className="task-title">{proj.title}</span>
-												<UiBadge
-													category="warning"
-													i18nKey="review.stalledBadge"
-													className="badge badge-danger"
-												>
-													{t.review.stalledBadge}
-												</UiBadge>
-												{proj.areaId !== null ? (
-													<UiBadge category="area" className="badge badge-neutral">
-														{getAreaLabel(proj.areaId, lang, area?.name)}
-													</UiBadge>
-												) : null}
-												{isExpanded ? (
-													<UiHint
-														id="review.clickAgainToEdit"
-														i18nKey="review.clickAgainToEdit"
-														as="span"
-														className="badge badge-info"
-														testId={`review-project-edit-hint-${proj.id}`}
-													>
-														{t.review.clickAgainToEdit}
-													</UiHint>
-												) : null}
+											<div className="task-row">
+												<div className="task-main">
+													<AlertColorBar
+														alertLevel={proj.alertLevel}
+														hasDate={projectHasDate(proj)}
+													/>
+													{onCompleteProject !== undefined ? (
+														<CompleteCircleButton
+															testId={`review-complete-project-${proj.id}`}
+															onComplete={() => onCompleteProject(proj)}
+														/>
+													) : null}
+													<div className="task-title-block">
+														<div className="task-title-line">
+															<span className="task-title">{proj.title}</span>
+															<UiBadge
+																category="warning"
+																i18nKey="review.stalledBadge"
+																className="badge badge-danger"
+															>
+																{t.review.stalledBadge}
+															</UiBadge>
+															{proj.areaId !== null ? (
+																<UiBadge category="area" className="badge badge-neutral">
+																	{getAreaLabel(proj.areaId, lang, area?.name)}
+																</UiBadge>
+															) : null}
+															{isExpanded ? (
+																<UiHint
+																	id="review.clickAgainToEdit"
+																	i18nKey="review.clickAgainToEdit"
+																	as="span"
+																	className="badge badge-info"
+																	testId={`review-project-edit-hint-${proj.id}`}
+																>
+																	{t.review.clickAgainToEdit}
+																</UiHint>
+															) : null}
+														</div>
+														<ItemSubtitle
+															dateText={
+																proj.hardDeadline !== null
+																	? `${t.today.dueLabel}: ${formatDeadline(proj.hardDeadline, clock, lang)}`
+																	: null
+															}
+															notes={proj.notes}
+														/>
+													</div>
+												</div>
 											</div>
-											<ItemSubtitle
-												dateText={
-													proj.hardDeadline !== null
-														? `${t.today.dueLabel}: ${formatDeadline(proj.hardDeadline, clock, lang)}`
-														: null
-												}
-												notes={proj.notes}
-											/>
 											{renderExpandedProjectChildren(proj.id)}
 										</div>
 									);
@@ -1076,49 +1096,61 @@ export function ReviewView({
 									onClick={() => handleReviewProjectClick(project.id)}
 									onKeyDown={makeCardKeyHandler(() => handleReviewProjectClick(project.id))}
 								>
-									<div className="task-title-line">
-										<AlertColorBar
-											alertLevel={project.alertLevel}
-											hasDate={projectHasDate(project)}
-										/>
-										<span className="task-title">{project.title}</span>
-										{entry.isAging ? (
-											<UiBadge
-												category="aging"
-												className="badge badge-warn"
-												testId={`aging-project-badge-${project.id}`}
-											>
-												{t.review.agingBadge(entry.ageDays)}
-											</UiBadge>
-										) : null}
-										{project.areaId !== null ? (
-											<UiBadge category="area" className="badge badge-neutral">
-												{getAreaLabel(project.areaId, lang, area?.name)}
-											</UiBadge>
-										) : null}
-										{isExpanded ? (
-											<UiHint
-												id="review.clickAgainToEdit"
-												i18nKey="review.clickAgainToEdit"
-												as="span"
-												className="badge badge-info"
-												testId={`review-project-edit-hint-${project.id}`}
-											>
-												{t.review.clickAgainToEdit}
-											</UiHint>
-										) : null}
+									<div className="task-row">
+										<div className="task-main">
+											<AlertColorBar
+												alertLevel={project.alertLevel}
+												hasDate={projectHasDate(project)}
+											/>
+											{onCompleteProject !== undefined ? (
+												<CompleteCircleButton
+													testId={`review-complete-project-${project.id}`}
+													onComplete={() => onCompleteProject(project)}
+												/>
+											) : null}
+											<div className="task-title-block">
+												<div className="task-title-line">
+													<span className="task-title">{project.title}</span>
+													{entry.isAging ? (
+														<UiBadge
+															category="aging"
+															className="badge badge-warn"
+															testId={`aging-project-badge-${project.id}`}
+														>
+															{t.review.agingBadge(entry.ageDays)}
+														</UiBadge>
+													) : null}
+													{project.areaId !== null ? (
+														<UiBadge category="area" className="badge badge-neutral">
+															{getAreaLabel(project.areaId, lang, area?.name)}
+														</UiBadge>
+													) : null}
+													{isExpanded ? (
+														<UiHint
+															id="review.clickAgainToEdit"
+															i18nKey="review.clickAgainToEdit"
+															as="span"
+															className="badge badge-info"
+															testId={`review-project-edit-hint-${project.id}`}
+														>
+															{t.review.clickAgainToEdit}
+														</UiHint>
+													) : null}
+												</div>
+												<ItemSubtitle
+													dateText={[
+														`${t.review.latestActivity}: ${formatUtcLocalized(entry.latestActivityAt, DEFAULT_BEIJING_TZ, lang)}`,
+														project.hardDeadline !== null
+															? `${t.today.dueLabel}: ${formatDeadline(project.hardDeadline, clock, lang)}`
+															: null,
+													]
+														.filter(Boolean)
+														.join(" · ")}
+													notes={project.notes}
+												/>
+											</div>
+										</div>
 									</div>
-									<ItemSubtitle
-										dateText={[
-											`${t.review.latestActivity}: ${formatUtcLocalized(entry.latestActivityAt, DEFAULT_BEIJING_TZ, lang)}`,
-											project.hardDeadline !== null
-												? `${t.today.dueLabel}: ${formatDeadline(project.hardDeadline, clock, lang)}`
-												: null,
-										]
-											.filter(Boolean)
-											.join(" · ")}
-										notes={project.notes}
-									/>
 									{renderExpandedProjectChildren(project.id, true)}
 								</div>
 							);
@@ -1313,48 +1345,60 @@ export function ReviewView({
 									onClick={() => handleReviewProjectClick(entry.project.id)}
 									onKeyDown={makeCardKeyHandler(() => handleReviewProjectClick(entry.project.id))}
 								>
-									<div className="task-title-line">
-										<AlertColorBar
-											alertLevel={entry.project.alertLevel}
-											hasDate={projectHasDate(entry.project)}
-										/>
-										<span className="task-title">{entry.project.title}</span>
-										<UiBadge category="status" className="badge badge-neutral">
-											{t.review.waitingOnlyBadge(entry.waitingTasks.length)}
-										</UiBadge>
-										{entry.isAging ? (
-											<UiBadge
-												category="aging"
-												className="badge badge-warn"
-												testId={`aging-waiting-project-badge-${entry.project.id}`}
-											>
-												{t.review.agingBadge(entry.ageDays)}
-											</UiBadge>
-										) : null}
-										{entry.project.areaId !== null ? (
-											<UiBadge category="area" className="badge badge-neutral">
-												{getAreaLabel(entry.project.areaId, lang, area?.name)}
-											</UiBadge>
-										) : null}
-										{isExpanded ? (
-											<UiHint
-												id="review.clickAgainToEdit"
-												i18nKey="review.clickAgainToEdit"
-												as="span"
-												className="badge badge-info"
-												testId={`review-project-edit-hint-${entry.project.id}`}
-											>
-												{t.review.clickAgainToEdit}
-											</UiHint>
-										) : null}
-									</div>
-									<div className="task-meta-line">
-										<span>
-											{t.review.earliestFollowUp}:{" "}
-											{entry.earliestFollowUpAt !== null
-												? formatUtcLocalized(entry.earliestFollowUpAt, DEFAULT_BEIJING_TZ, lang)
-												: t.review.noneSet}
-										</span>
+									<div className="task-row">
+										<div className="task-main">
+											<AlertColorBar
+												alertLevel={entry.project.alertLevel}
+												hasDate={projectHasDate(entry.project)}
+											/>
+											{onCompleteProject !== undefined ? (
+												<CompleteCircleButton
+													testId={`review-complete-project-${entry.project.id}`}
+													onComplete={() => onCompleteProject(entry.project)}
+												/>
+											) : null}
+											<div className="task-title-block">
+												<div className="task-title-line">
+													<span className="task-title">{entry.project.title}</span>
+													<UiBadge category="status" className="badge badge-neutral">
+														{t.review.waitingOnlyBadge(entry.waitingTasks.length)}
+													</UiBadge>
+													{entry.isAging ? (
+														<UiBadge
+															category="aging"
+															className="badge badge-warn"
+															testId={`aging-waiting-project-badge-${entry.project.id}`}
+														>
+															{t.review.agingBadge(entry.ageDays)}
+														</UiBadge>
+													) : null}
+													{entry.project.areaId !== null ? (
+														<UiBadge category="area" className="badge badge-neutral">
+															{getAreaLabel(entry.project.areaId, lang, area?.name)}
+														</UiBadge>
+													) : null}
+													{isExpanded ? (
+														<UiHint
+															id="review.clickAgainToEdit"
+															i18nKey="review.clickAgainToEdit"
+															as="span"
+															className="badge badge-info"
+															testId={`review-project-edit-hint-${entry.project.id}`}
+														>
+															{t.review.clickAgainToEdit}
+														</UiHint>
+													) : null}
+												</div>
+												<div className="task-meta-line">
+													<span>
+														{t.review.earliestFollowUp}:{" "}
+														{entry.earliestFollowUpAt !== null
+															? formatUtcLocalized(entry.earliestFollowUpAt, DEFAULT_BEIJING_TZ, lang)
+															: t.review.noneSet}
+													</span>
+												</div>
+											</div>
+										</div>
 									</div>
 									{renderExpandedProjectChildren(entry.project.id)}
 								</div>
@@ -1549,44 +1593,56 @@ export function ReviewView({
 											onClick={() => handleReviewProjectClick(proj.id)}
 											onKeyDown={makeCardKeyHandler(() => handleReviewProjectClick(proj.id))}
 										>
-											<div className="task-title-line">
-												<AlertColorBar
-													alertLevel={proj.alertLevel}
-													hasDate={projectHasDate(proj)}
-												/>
-												<span className="task-title">{proj.title}</span>
-												<UiBadge
-													category="status"
-													i18nKey={`projectStatus.${proj.status}`}
-													className={`badge badge-proj-${proj.status.toLowerCase()}`}
-												>
-													{t.projectStatus[proj.status]}
-												</UiBadge>
-												{proj.areaId !== null ? (
-													<UiBadge category="area" className="badge badge-neutral">
-														{getAreaLabel(proj.areaId, lang, area?.name)}
-													</UiBadge>
-												) : null}
-												{isExpanded ? (
-													<UiHint
-														id="review.clickAgainToEdit"
-														i18nKey="review.clickAgainToEdit"
-														as="span"
-														className="badge badge-info"
-														testId={`review-project-edit-hint-${proj.id}`}
-													>
-														{t.review.clickAgainToEdit}
-													</UiHint>
-												) : null}
+											<div className="task-row">
+												<div className="task-main">
+													<AlertColorBar
+														alertLevel={proj.alertLevel}
+														hasDate={projectHasDate(proj)}
+													/>
+													{onCompleteProject !== undefined ? (
+														<CompleteCircleButton
+															testId={`review-complete-project-${proj.id}`}
+															onComplete={() => onCompleteProject(proj)}
+														/>
+													) : null}
+													<div className="task-title-block">
+														<div className="task-title-line">
+															<span className="task-title">{proj.title}</span>
+															<UiBadge
+																category="status"
+																i18nKey={`projectStatus.${proj.status}`}
+																className={`badge badge-proj-${proj.status.toLowerCase()}`}
+															>
+																{t.projectStatus[proj.status]}
+															</UiBadge>
+															{proj.areaId !== null ? (
+																<UiBadge category="area" className="badge badge-neutral">
+																	{getAreaLabel(proj.areaId, lang, area?.name)}
+																</UiBadge>
+															) : null}
+															{isExpanded ? (
+																<UiHint
+																	id="review.clickAgainToEdit"
+																	i18nKey="review.clickAgainToEdit"
+																	as="span"
+																	className="badge badge-info"
+																	testId={`review-project-edit-hint-${proj.id}`}
+																>
+																	{t.review.clickAgainToEdit}
+																</UiHint>
+															) : null}
+														</div>
+														<ItemSubtitle
+															dateText={
+																proj.hardDeadline !== null
+																	? `${t.today.dueLabel}: ${formatDeadline(proj.hardDeadline, clock, lang)}`
+																	: null
+															}
+															notes={proj.notes}
+														/>
+													</div>
+												</div>
 											</div>
-											<ItemSubtitle
-												dateText={
-													proj.hardDeadline !== null
-														? `${t.today.dueLabel}: ${formatDeadline(proj.hardDeadline, clock, lang)}`
-														: null
-												}
-												notes={proj.notes}
-											/>
 											{renderExpandedProjectChildren(proj.id)}
 										</div>
 									);

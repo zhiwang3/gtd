@@ -697,14 +697,20 @@ try {
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
 	await createModal.locator("#rec-every").fill("1");
 	await createModal.locator('[data-testid="create-recurrence-form"] button[type="submit"]').click();
-	await createModal.locator('[data-testid="rec-create-success"]', { hasText: "已新建并放入：全部 · 周期任务" }).waitFor({ state: "visible" });
+	await createModal.waitFor({ state: "detached" });
 
+	await page.click('[data-testid="sidebar-create-btn"]');
+	await createModal.waitFor({ state: "visible" });
+	await createModal.locator('[data-testid="new-task-mode-recurrence"]').click();
+	await createModal.locator('[data-testid="create-recurrence-form"]').waitFor({ state: "visible" });
 	await createModal.locator("#rec-title").fill("Disposable Rule");
 	await pickCalendarDate(page, "#rec-anchor-date", todayLocal);
 	await createModal.locator('[data-testid="create-recurrence-form"] button[type="submit"]').click();
-	await createModal.locator('[data-testid="rec-create-success"]', { hasText: "已新建并放入：全部 · 周期任务" }).waitFor({ state: "visible" });
+	await createModal.waitFor({ state: "detached" });
 
-	// 6b) Create Projects in Create Modal -> Project tab (always expanded without collapse toggle)
+	// 6b) Create Projects in Create Modal -> Project tab (always expanded without collapse toggle, auto-closes on create)
+	await page.click('[data-testid="sidebar-create-btn"]');
+	await createModal.waitFor({ state: "visible" });
 	await createModal.locator('[data-testid="new-task-mode-project"]').click();
 	await createModal.locator('[data-testid="create-project-form"]').waitFor({ state: "visible" });
 	assert.equal(await createModal.locator('[data-testid="proj-create-expand-toggle"]').count(), 0);
@@ -720,12 +726,14 @@ try {
 	assert.equal(await createModal.locator('[data-testid="proj-create-alert"]').getAttribute("aria-checked"), "false");
 	await createModal.locator("#proj-lead").fill("3");
 	await createModal.locator('[data-testid="create-project-form"] button[type="submit"]').click();
-	await createModal.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：前瞻 · 项目缓冲" }).waitFor({ state: "visible" });
+	await createModal.waitFor({ state: "detached" });
 
+	await page.click('[data-testid="sidebar-create-btn"]');
+	await createModal.waitFor({ state: "visible" });
+	await createModal.locator('[data-testid="new-task-mode-project"]').click();
+	await createModal.locator('[data-testid="create-project-form"]').waitFor({ state: "visible" });
 	await createModal.locator("#proj-title").fill("Disposable Project");
 	await createModal.locator('[data-testid="create-project-form"] button[type="submit"]').click();
-	await createModal.locator('[data-testid="proj-create-success"]', { hasText: "已新建并放入：全部 · 项目" }).waitFor({ state: "visible" });
-	await page.keyboard.press("Escape");
 	await createModal.waitFor({ state: "detached" });
 
 	// 6c) Switch to Browse ('5') -> verify Round 8 no h2, no redundant subtab h3, "周期任务" subtab, Search & Sort, RecurrenceEditor, Projects, Closed, Trash
@@ -802,10 +810,10 @@ try {
 		"Daily Filter Check toggled inactive",
 	);
 
-	// Verify inactive rule also appears in Closed sub-tab (no redundant h3)
+	// Inactive (paused) recurrence rules stay out of Closed sub-tab
 	await page.click('[data-testid="browse-subtab-closed"]');
 	assert.equal(await page.locator('[data-testid="browse-closed-panel"] h3').count(), 0);
-	await page.locator('[data-testid="browse-closed-panel"] [data-testid^="closed-rule-"]', { hasText: "Daily Filter Check" }).waitFor({ state: "visible" });
+	assert.equal(await page.locator('[data-testid="browse-closed-panel"] [data-testid^="closed-rule-"]').count(), 0);
 
 	await page.click('[data-testid="browse-subtab-recurrences"]');
 	await recRuleCard.click();
@@ -1126,7 +1134,7 @@ try {
 	assert.equal(await projectEditor.count(), 0);
 	await stalledProjCard.locator('[data-testid^="review-project-edit-hint-"]').waitFor({ state: "visible" });
 	await stalledProjCard.locator('[data-testid^="review-project-children-"]').waitFor({ state: "visible" });
-	await stalledProjCard.click();
+	await stalledProjCard.locator(".task-row").click();
 	await projectEditor.waitFor({ state: "visible" });
 	assert.equal(await projectEditor.locator('[data-testid="project-editor-entity-badge"]').textContent(), "项目");
 	assert.equal(await projectEditor.locator('[data-testid="project-editor-alert"]').getAttribute("aria-checked"), "false");
@@ -1176,9 +1184,8 @@ try {
 	await page.click('[data-testid="inline-qc-expand-toggle"]');
 	await page.fill("#inline-qc-title", "Critical Wire Deadline");
 	await pickCalendarDate(page, "#inline-qc-dl-date", yesterdayLocal);
-	await page.click("#inline-qc-dl-time");
-	await page.click('.time-picker-popover button[data-hour="09"]');
-	await page.click('.time-picker-popover button[data-minute="00"]');
+	await page.selectOption('[data-testid="inline-qc-dl-time-hour"]', "09");
+	await page.selectOption('[data-testid="inline-qc-dl-time-minute"]', "00");
 	const critInlineDot = page.locator('[data-testid="inline-qc-alert"]');
 	await critInlineDot.waitFor({ state: "visible" });
 	await critInlineDot.click();
@@ -1366,6 +1373,96 @@ try {
 	assert.equal(consoleErrors.length, 0, `Console errors detected: ${consoleErrors.join(" | ")} (HTTP: ${http4xx5xx.join(" | ")})`);
 	assert.equal(pageErrors.length, 0, `Page errors detected: ${pageErrors.join(" | ")}`);
 	assert.equal(http4xx5xx.length, 0, `Unexpected HTTP >= 400 responses: ${http4xx5xx.join(" | ")}`);
+
+	// 11b. Verify 23-item polish E2E: solid child complete circle, Waiting -> Someday, Finished Abandoned badge, Trash Hard Delete, and persisted sort across reload
+	await page.click('[data-testid="header-lang-zh"]');
+	await page.locator('[data-testid="tab-projects"]', { hasText: "全部" }).waitFor({ state: "visible" });
+	await page.click('[data-testid="sidebar-create-btn"]');
+	await createModal.waitFor({ state: "visible" });
+	await createModal.locator('[data-testid="new-task-mode-project"]').click();
+	await createModal.locator("#proj-title").fill("E2E Polish Project");
+	await createModal.locator('[data-testid="create-project-form"] button[type="submit"]').click();
+	await createModal.waitFor({ state: "detached" });
+
+	await page.keyboard.press("5");
+	await page.waitForSelector('main[data-ready="projects"]');
+	const e2eProjCard = page.locator('[data-testid^="project-card-"]', { hasText: "E2E Polish Project" });
+	await e2eProjCard.waitFor({ state: "visible" });
+	await e2eProjCard.click();
+	const detailPanelE2e = page.locator('[data-testid="project-detail-panel"]');
+	await detailPanelE2e.locator('[data-testid="project-new-task-input"]').fill("E2E Solid Circle Child");
+	await detailPanelE2e.locator('[data-testid="project-new-task-form"]').dispatchEvent("submit");
+	const childRowE2e = detailPanelE2e.locator('[data-testid^="project-task-"]', { hasText: "E2E Solid Circle Child" });
+	await childRowE2e.waitFor({ state: "visible" });
+	await childRowE2e.locator('button.check-circle').click();
+	await childRowE2e.locator('button.check-circle-completed').waitFor({ state: "visible" });
+
+	// Create Waiting task -> transition directly to Someday via TaskEditor -> drop another task to check Abandoned badge -> soft-delete + hard-delete in Trash
+	const waitCreated = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		id: "e2e-wait-someday",
+		title: "E2E Wait Direct Someday",
+	});
+	assert.equal(waitCreated.status, 201);
+	const waitTriage = await daemonHttpJson(portInfo, "POST", "/tasks/e2e-wait-someday/triage", {
+		expectedVersion: 1,
+		targetStatus: "Waiting",
+		waitingOn: "Bob",
+	});
+	assert.equal(waitTriage.status, 200);
+	const dropCreated = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		id: "e2e-drop-badge",
+		title: "E2E Drop Badge Task",
+	});
+	assert.equal(dropCreated.status, 201);
+	const dropTrans = await daemonHttpJson(portInfo, "POST", "/tasks/e2e-drop-badge/transition", {
+		expectedVersion: 1,
+		targetStatus: "Dropped",
+		dropReason: "cancelled",
+	});
+	assert.equal(dropTrans.status, 200);
+	const permDelCreated = await daemonHttpJson(portInfo, "POST", "/tasks", {
+		id: "e2e-perm-del",
+		title: "E2E Hard Delete Me",
+	});
+	assert.equal(permDelCreated.status, 201);
+	const permDelRes = await daemonHttpJson(portInfo, "DELETE", "/tasks/e2e-perm-del", { expectedVersion: 1 });
+	assert.equal(permDelRes.status, 200);
+
+	await page.reload();
+	await page.waitForSelector('main[data-ready]');
+	await page.keyboard.press("5");
+	await page.waitForSelector('main[data-ready="projects"]');
+
+	// Check Finished tab isolates E2E Solid Circle Child and shows Abandoned badge on E2E Drop Badge Task
+	await page.click('[data-testid="browse-subtab-closed"]');
+	const closedPanelE2e = page.locator('[data-testid="browse-closed-panel"]');
+	await closedPanelE2e.locator('[data-testid="closed-abandoned-badge-e2e-drop-badge"]', { hasText: "放弃" }).waitFor({ state: "visible" });
+	assert.equal(await closedPanelE2e.locator('[data-testid^="closed-task-"]', { hasText: "E2E Solid Circle Child" }).count(), 0);
+
+	// Check Trash Hard Delete permanently removes e2e-perm-del
+	await page.click('[data-testid="browse-subtab-trash"]');
+	const hardRow = page.locator('[data-testid="trash-task-e2e-perm-del"]');
+	await hardRow.waitFor({ state: "visible" });
+	await hardRow.locator('button', { hasText: "彻底删除" }).click();
+	await hardRow.locator('button', { hasText: "确认彻底删除" }).click();
+	await hardRow.waitFor({ state: "detached" });
+
+	// Test Waiting -> Someday via TaskEditor and persisted Browse sort across reload
+	await page.click('[data-testid="browse-subtab-tasks"]');
+	await page.locator('[data-testid="browse-task-e2e-wait-someday"]').click();
+	const teWait = page.locator('[data-testid="task-editor-modal"]');
+	await teWait.waitFor({ state: "visible" });
+	await teWait.locator('[data-testid="task-editor-status-Someday"]').click();
+	await teWait.locator('[data-testid="task-editor-save"]').click();
+	await teWait.waitFor({ state: "detached" });
+
+	await page.click('[data-testid="browse-subtab-projects"]');
+	await page.selectOption('[data-testid="browse-sort-select"]', "name");
+	await page.reload();
+	await page.waitForSelector('main[data-ready]');
+	await page.keyboard.press("5");
+	await page.waitForSelector('main[data-ready="projects"]');
+	assert.equal(await page.locator('[data-testid="browse-sort-select"]').inputValue(), "name");
 
 	// 12. Smoke-test seed-demo-data.mjs against an isolated temp DB (and verify daemon.lock guard)
 	const seedSmokeDb = path.join(tempDir, "seed-smoke", "smoke.db");

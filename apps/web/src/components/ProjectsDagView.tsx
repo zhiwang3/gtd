@@ -22,8 +22,10 @@ import {
 } from "../i18n.js";
 import {
 	compareBySortMode,
+	loadBrowseSort,
 	projectSortDeadlineMs,
 	ruleSortDeadlineMs,
+	saveBrowseSort,
 	taskSortDeadlineMs,
 	type BrowseSortBy,
 } from "../sort.js";
@@ -42,8 +44,7 @@ type BrowseSubTab = "projects" | "tasks" | "recurrences" | "closed" | "trash";
 
 type ClosedItem =
 	| { readonly kind: "task"; readonly item: Task }
-	| { readonly kind: "project"; readonly item: Project }
-	| { readonly kind: "rule"; readonly item: RecurrenceRule };
+	| { readonly kind: "project"; readonly item: Project };
 
 export interface ProjectsDagViewProps {
 	readonly projects: readonly Project[];
@@ -53,6 +54,7 @@ export interface ProjectsDagViewProps {
 	readonly clock: ClockContext;
 	readonly onCreateProjectTask: (projectId: ProjectId, title: string) => Promise<void>;
 	readonly onCompleteTask?: ((task: Task) => Promise<void>) | undefined;
+	readonly onCompleteProject?: ((project: Project) => Promise<void>) | undefined;
 	readonly onAddToToday?: ((task: Task) => Promise<void>) | undefined;
 	readonly onMoveToInactive?: ((task: Task) => Promise<void>) | undefined;
 	readonly onTransitionTask?: ((taskId: TaskId, payload: TransitionTaskPayload) => Promise<void>) | undefined;
@@ -60,6 +62,9 @@ export interface ProjectsDagViewProps {
 	readonly onRestoreTask?: ((taskId: TaskId, payload: RestoreTaskPayload) => Promise<void>) | undefined;
 	readonly onRestoreProject?: ((projectId: ProjectId, expectedVersion?: number) => Promise<void>) | undefined;
 	readonly onRestoreRecurrence?: ((ruleId: RecurrenceRuleId, expectedVersion?: number) => Promise<void>) | undefined;
+	readonly onHardDeleteTask?: ((taskId: TaskId, expectedVersion?: number) => Promise<void>) | undefined;
+	readonly onHardDeleteProject?: ((projectId: ProjectId, expectedVersion?: number) => Promise<void>) | undefined;
+	readonly onHardDeleteRecurrence?: ((ruleId: RecurrenceRuleId, expectedVersion?: number) => Promise<void>) | undefined;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onToggleRecurrencePriority?: ((rule: RecurrenceRule) => Promise<void>) | undefined;
 	readonly onOpenTask: (taskId: TaskId) => void;
@@ -75,6 +80,7 @@ export function ProjectsDagView({
 	clock,
 	onCreateProjectTask,
 	onCompleteTask,
+	onCompleteProject,
 	onAddToToday,
 	onMoveToInactive,
 	onTransitionTask,
@@ -82,6 +88,9 @@ export function ProjectsDagView({
 	onRestoreTask,
 	onRestoreProject,
 	onRestoreRecurrence,
+	onHardDeleteTask,
+	onHardDeleteProject,
+	onHardDeleteRecurrence,
 	onTogglePriority,
 	onToggleRecurrencePriority,
 	onOpenTask,
@@ -93,7 +102,7 @@ export function ProjectsDagView({
 	const [subTab, setSubTab] = useState<BrowseSubTab>("projects");
 	const [search, setSearch] = useState("");
 	const [starredOnly, setStarredOnly] = useState(false);
-	const [sortBy, setSortBy] = useState<BrowseSortBy>("createdAt");
+	const [sortBy, setSortBy] = useState<BrowseSortBy>(() => loadBrowseSort());
 
 	// Selected project in Projects master-detail + inline task creation
 	const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
@@ -105,6 +114,7 @@ export function ProjectsDagView({
 	const [trashError, setTrashError] = useState<string | null>(null);
 	const [busyTrashIds, setBusyTrashIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [successorConflictTaskId, setSuccessorConflictTaskId] = useState<TaskId | null>(null);
+	const [confirmHardDeleteKey, setConfirmHardDeleteKey] = useState<string | null>(null);
 
 	const liveAreas = useMemo(
 		() => areas.filter((a) => a.deletedAt === null && a.conflictOf === null),
@@ -243,15 +253,14 @@ export function ProjectsDagView({
 		[liveRules, projectById, starredOnly, needle, sortBy, lang, areaById],
 	);
 
-	// 4. Closed sub-tab: Done/Skipped/Dropped tasks, Completed/Dropped projects, Inactive recurrence rules
+	// 4. Closed sub-tab: Done/Dropped standalone non-recurring tasks & Completed/Dropped projects
 	const closedItems = useMemo(() => {
 		const out: ClosedItem[] = [];
 		for (const tItem of liveTasks) {
 			if (!isTerminalLifecycleStatus(tItem.lifecycle.status)) continue;
+			if (tItem.projectId !== null || tItem.recurrenceRuleId !== null) continue;
 			if (starredOnly && tItem.priority !== "P1") continue;
-			const proj = tItem.projectId !== null ? allProjectById.get(tItem.projectId) : undefined;
-			const effectiveAreaId = tItem.projectId !== null ? (proj?.areaId ?? null) : tItem.areaId;
-			if (matchesSearch(tItem.title, tItem.notes, effectiveAreaId)) {
+			if (matchesSearch(tItem.title, tItem.notes, tItem.areaId)) {
 				out.push({ kind: "task", item: tItem });
 			}
 		}
@@ -263,15 +272,6 @@ export function ProjectsDagView({
 				}
 			}
 		}
-		for (const rule of liveRules) {
-			if (rule.active) continue;
-			if (starredOnly && rule.priority !== "P1") continue;
-			const proj = rule.projectId !== null ? allProjectById.get(rule.projectId) : undefined;
-			const effectiveAreaId = rule.projectId !== null ? (proj?.areaId ?? null) : rule.areaId;
-			if (matchesSearch(rule.title, rule.notes, effectiveAreaId)) {
-				out.push({ kind: "rule", item: rule });
-			}
-		}
 		const entryMeta = (entry: ClosedItem) => {
 			if (entry.kind === "task") {
 				return {
@@ -281,33 +281,29 @@ export function ProjectsDagView({
 					deadlineMs: taskSortDeadlineMs(entry.item),
 				};
 			}
-			if (entry.kind === "project") {
-				return {
-					id: entry.item.id,
-					title: entry.item.title,
-					createdAt: entry.item.createdAt,
-					deadlineMs: projectSortDeadlineMs(entry.item),
-				};
-			}
 			return {
 				id: entry.item.id,
 				title: entry.item.title,
 				createdAt: entry.item.createdAt,
-				deadlineMs: ruleSortDeadlineMs(entry.item),
+				deadlineMs: projectSortDeadlineMs(entry.item),
 			};
 		};
 		out.sort((a, b) => compareSortMeta(entryMeta(a), entryMeta(b)));
 		return out;
-	}, [liveTasks, liveProjects, liveRules, allProjectById, starredOnly, needle, sortBy, lang, areaById]);
+	}, [liveTasks, liveProjects, starredOnly, needle, sortBy, lang, areaById]);
 
-	// 5. Trash sub-tab: Soft-deleted tasks, projects, and recurrence rules
+	// 5. Trash sub-tab: Soft-deleted standalone/active-project-child tasks, projects, and standalone rules
 	const deletedTasks = useMemo(
 		() =>
 			tasks
 				.filter((tItem) => {
 					if (tItem.deletedAt === null || tItem.conflictOf !== null) return false;
-					if (starredOnly && tItem.priority !== "P1") return false;
+					if (tItem.recurrenceRuleId !== null) return false;
 					const proj = tItem.projectId !== null ? allProjectById.get(tItem.projectId) : undefined;
+					if (tItem.projectId !== null && (proj === undefined || proj.deletedAt !== null)) {
+						return false;
+					}
+					if (starredOnly && tItem.priority !== "P1") return false;
 					const effectiveAreaId = tItem.projectId !== null ? (proj?.areaId ?? null) : tItem.areaId;
 					return matchesSearch(tItem.title, tItem.notes, effectiveAreaId);
 				})
@@ -357,8 +353,11 @@ export function ProjectsDagView({
 			recurrenceRules
 				.filter((r) => {
 					if (r.deletedAt === null || r.conflictOf !== null) return false;
-					if (starredOnly && r.priority !== "P1") return false;
 					const proj = r.projectId !== null ? allProjectById.get(r.projectId) : undefined;
+					if (r.projectId !== null && (proj === undefined || proj.deletedAt !== null)) {
+						return false;
+					}
+					if (starredOnly && r.priority !== "P1") return false;
 					const effectiveAreaId = r.projectId !== null ? (proj?.areaId ?? null) : r.areaId;
 					return matchesSearch(r.title, r.notes, effectiveAreaId);
 				})
@@ -537,6 +536,27 @@ export function ProjectsDagView({
 		}
 	}
 
+	async function handleHardDeleteItem(
+		key: string,
+		id: string,
+		action: () => Promise<void>,
+	): Promise<void> {
+		setTrashError(null);
+		setConfirmHardDeleteKey(null);
+		setBusyTrashIds((prev) => new Set(prev).add(id));
+		try {
+			await action();
+		} catch (err) {
+			setTrashError(err instanceof Error ? err.message : t.projects.hardDeleteFailed);
+		} finally {
+			setBusyTrashIds((prev) => {
+				const next = new Set(prev);
+				next.delete(id);
+				return next;
+			});
+		}
+	}
+
 	return (
 		<section className="stack-lg" data-testid="projects-view">
 			{/* Top Browse Toolbar & 5 Sub-tabs */}
@@ -565,7 +585,11 @@ export function ProjectsDagView({
 						aria-label={t.projects.sortLabel}
 						className="browse-sort-select"
 						value={sortBy}
-						onChange={(e) => setSortBy(e.target.value as BrowseSortBy)}
+						onChange={(e) => {
+							const next = e.target.value as BrowseSortBy;
+							setSortBy(next);
+							saveBrowseSort(next);
+						}}
 					>
 						<option value="createdAt">{t.projects.sortCreatedAt}</option>
 						<option value="deadline">{t.projects.sortDeadline}</option>
@@ -656,30 +680,35 @@ export function ProjectsDagView({
 											}
 										}}
 									>
-										<div className="task-title-line">
-											<AlertColorBar alertLevel={proj.alertLevel} hasDate={projectHasDate(proj)} />
-											<span className="task-title">{proj.title}</span>
-											<UiBadge
-												category="status"
-												i18nKey={`projectStatus.${proj.status}`}
-												className={`badge badge-proj-${proj.status.toLowerCase()}`}
-											>
-												{t.projectStatus[proj.status]}
-											</UiBadge>
-											{proj.areaId !== null ? (
-												<UiBadge category="area" className="badge badge-neutral">
-													{getAreaLabel(proj.areaId, lang, area?.name)}
-												</UiBadge>
-											) : null}
+										<div className="task-row">
+											<div className="task-main">
+												<AlertColorBar alertLevel={proj.alertLevel} hasDate={projectHasDate(proj)} />
+												{onCompleteProject !== undefined ? (
+													<CompleteCircleButton
+														testId={`browse-complete-project-${proj.id}`}
+														onComplete={() => onCompleteProject(proj)}
+													/>
+												) : null}
+												<div className="task-title-block">
+													<div className="task-title-line">
+														<span className="task-title">{proj.title}</span>
+														<UiBadge
+															category="status"
+															i18nKey={`projectStatus.${proj.status}`}
+															className={`badge badge-proj-${proj.status.toLowerCase()}`}
+														>
+															{t.projectStatus[proj.status]}
+														</UiBadge>
+														{proj.areaId !== null ? (
+															<UiBadge category="area" className="badge badge-neutral">
+																{getAreaLabel(proj.areaId, lang, area?.name)}
+															</UiBadge>
+														) : null}
+													</div>
+													<ItemSubtitle dateText={null} notes={proj.notes} />
+												</div>
+											</div>
 										</div>
-										<ItemSubtitle
-											dateText={
-												proj.hardDeadline !== null
-													? `${t.projects.deadlineLabel}: ${formatDeadline(proj.hardDeadline, clock, lang)}`
-													: null
-											}
-											notes={proj.notes}
-										/>
 									</div>
 								);
 							}}
@@ -705,48 +734,40 @@ export function ProjectsDagView({
 									}}
 								>
 									<div className="task-row">
-										<div className="task-title-block">
-											<div className="task-title-line">
-												<AlertColorBar
-													alertLevel={selectedProject.alertLevel}
-													hasDate={projectHasDate(selectedProject)}
+										<div className="task-main">
+											<AlertColorBar
+												alertLevel={selectedProject.alertLevel}
+												hasDate={projectHasDate(selectedProject)}
+											/>
+											{onCompleteProject !== undefined ? (
+												<CompleteCircleButton
+													testId={`browse-detail-complete-project-${selectedProject.id}`}
+													onComplete={() => onCompleteProject(selectedProject)}
 												/>
-												<span className="task-title">{selectedProject.title}</span>
-												<UiBadge
-													category="status"
-													i18nKey={`projectStatus.${selectedProject.status}`}
-													className={`badge badge-proj-${selectedProject.status.toLowerCase()}`}
-												>
-													{t.projectStatus[selectedProject.status]}
-												</UiBadge>
-												{selectedProject.areaId !== null ? (
-													<UiBadge category="area" className="badge badge-neutral">
-														{getAreaLabel(
-															selectedProject.areaId,
-															lang,
-															areaById.get(selectedProject.areaId)?.name,
-														)}
-													</UiBadge>
-												) : null}
-											</div>
-											{selectedProject.notes ? (
-												<p className="muted-text">{selectedProject.notes}</p>
 											) : null}
-											<div className="task-meta-line">
-												{selectedProject.hardDeadline !== null ? (
-													<span>
-														{t.projects.deadlineLabel}:{" "}
-														{formatDeadline(selectedProject.hardDeadline, clock, lang)}
-													</span>
+											<div className="task-title-block">
+												<div className="task-title-line">
+													<span className="task-title">{selectedProject.title}</span>
+													<UiBadge
+														category="status"
+														i18nKey={`projectStatus.${selectedProject.status}`}
+														className={`badge badge-proj-${selectedProject.status.toLowerCase()}`}
+													>
+														{t.projectStatus[selectedProject.status]}
+													</UiBadge>
+													{selectedProject.areaId !== null ? (
+														<UiBadge category="area" className="badge badge-neutral">
+															{getAreaLabel(
+																selectedProject.areaId,
+																lang,
+																areaById.get(selectedProject.areaId)?.name,
+															)}
+														</UiBadge>
+													) : null}
+												</div>
+												{selectedProject.notes ? (
+													<p className="muted-text project-notes-scroll">{selectedProject.notes}</p>
 												) : null}
-												<UiHint
-													id="projects.clickToEditProject"
-													i18nKey="projects.clickToEditProject"
-													as="span"
-													className="muted-text"
-												>
-													{t.projects.clickToEditProject}
-												</UiHint>
 											</div>
 										</div>
 									</div>
@@ -816,8 +837,11 @@ export function ProjectsDagView({
 													<div className="task-row">
 														<div className="task-main">
 															<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-															{isOpenLifecycleStatus(task.lifecycle.status) && onCompleteTask !== undefined ? (
+															{(isOpenLifecycleStatus(task.lifecycle.status) ||
+																task.lifecycle.status === "Done") &&
+															onCompleteTask !== undefined ? (
 																<CompleteCircleButton
+																	completed={task.lifecycle.status === "Done"}
 																	testId={`proj-child-done-${task.id}`}
 																	onComplete={() => onCompleteTask(task)}
 																/>
@@ -1022,10 +1046,9 @@ export function ProjectsDagView({
 						renderItem={(entry) => {
 							if (entry.kind === "task") {
 								const task = entry.item;
-								const proj = task.projectId !== null ? allProjectById.get(task.projectId) : undefined;
-								const effectiveAreaId =
-									task.projectId !== null ? (proj?.areaId ?? null) : task.areaId;
-								const area = effectiveAreaId !== null ? areaById.get(effectiveAreaId) : undefined;
+								const area = task.areaId !== null ? areaById.get(task.areaId) : undefined;
+								const isAbandoned =
+									task.lifecycle.status === "Dropped" || task.lifecycle.status === "Skipped";
 
 								return (
 									<div
@@ -1041,128 +1064,88 @@ export function ProjectsDagView({
 											}
 										}}
 									>
-										<div className="task-title-line">
-											<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-											<span className="task-title">{task.title}</span>
-											<UiBadge
-												category="entityType"
-												i18nKey="projects.typeTask"
-												className="badge badge-info"
-											>
-												{t.projects.typeTask}
-											</UiBadge>
-											<UiBadge
-												category="status"
-												i18nKey={`taskStatus.${task.lifecycle.status}`}
-												className="badge badge-neutral"
-											>
-												{t.taskStatus[task.lifecycle.status]}
-											</UiBadge>
-											{proj !== undefined ? (
-												<UiBadge category="project" className="badge badge-neutral">
-													{proj.title}
-												</UiBadge>
-											) : null}
-											{effectiveAreaId !== null ? (
-												<UiBadge category="area" className="badge badge-neutral">
-													{getAreaLabel(effectiveAreaId, lang, area?.name)}
-												</UiBadge>
-											) : null}
+										<div className="task-row">
+											<div className="task-main">
+												<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
+												<div className="task-title-block">
+													<div className="task-title-line">
+														<span className="task-title">{task.title}</span>
+														<UiBadge
+															category="entityType"
+															i18nKey="projects.typeTask"
+															className="badge badge-info"
+														>
+															{t.projects.typeTask}
+														</UiBadge>
+														{isAbandoned ? (
+															<span
+																className="badge badge-danger"
+																data-testid={`closed-abandoned-badge-${task.id}`}
+															>
+																{t.projects.abandonedBadge}
+															</span>
+														) : null}
+														{task.areaId !== null ? (
+															<UiBadge category="area" className="badge badge-neutral">
+																{getAreaLabel(task.areaId, lang, area?.name)}
+															</UiBadge>
+														) : null}
+													</div>
+													<ItemSubtitle dateText={buildTaskDateText(task)} notes={task.notes} />
+												</div>
+											</div>
 										</div>
 									</div>
 								);
 							}
 
-							if (entry.kind === "project") {
-								const proj = entry.item;
-								const area = proj.areaId !== null ? areaById.get(proj.areaId) : undefined;
-								return (
-									<div
-										className="task-card task-card-clickable"
-										role="button"
-										tabIndex={0}
-										data-testid={`closed-project-${proj.id}`}
-										onClick={() => onOpenProject(proj.id)}
-										onKeyDown={(e) => {
-											if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-												e.preventDefault();
-												onOpenProject(proj.id);
-											}
-										}}
-									>
-										<div className="task-title-line">
-											<AlertColorBar alertLevel={proj.alertLevel} hasDate={projectHasDate(proj)} />
-											<span className="task-title">{proj.title}</span>
-											<UiBadge
-												category="entityType"
-												i18nKey="projects.typeProject"
-												className="badge badge-info"
-											>
-												{t.projects.typeProject}
-											</UiBadge>
-											<UiBadge
-												category="status"
-												i18nKey={`projectStatus.${proj.status}`}
-												className={`badge badge-proj-${proj.status.toLowerCase()}`}
-											>
-												{t.projectStatus[proj.status]}
-											</UiBadge>
-											{proj.areaId !== null ? (
-												<UiBadge category="area" className="badge badge-neutral">
-													{getAreaLabel(proj.areaId, lang, area?.name)}
-												</UiBadge>
-											) : null}
-										</div>
-									</div>
-								);
-							}
-
-							const rule = entry.item;
-							const proj = rule.projectId !== null ? allProjectById.get(rule.projectId) : undefined;
-							const effectiveAreaId =
-								rule.projectId !== null ? (proj?.areaId ?? null) : rule.areaId;
-							const area = effectiveAreaId !== null ? areaById.get(effectiveAreaId) : undefined;
+							const proj = entry.item;
+							const area = proj.areaId !== null ? areaById.get(proj.areaId) : undefined;
+							const isAbandoned = proj.status === "Dropped";
 							return (
 								<div
 									className="task-card task-card-clickable"
 									role="button"
 									tabIndex={0}
-									data-testid={`closed-rule-${rule.id}`}
-									onClick={() => onOpenRecurrence(rule.id)}
+									data-testid={`closed-project-${proj.id}`}
+									onClick={() => onOpenProject(proj.id)}
 									onKeyDown={(e) => {
 										if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
 											e.preventDefault();
-											onOpenRecurrence(rule.id);
+											onOpenProject(proj.id);
 										}
 									}}
 								>
-									<div className="task-title-line">
-										<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
-										<span className="task-title">{rule.title}</span>
-										<UiBadge
-											category="entityType"
-											i18nKey="projects.typeRecurrence"
-											className="badge badge-info"
-										>
-											{t.projects.typeRecurrence}
-										</UiBadge>
-										<UiBadge
-											category="status"
-											i18nKey="recurrenceStatus.inactive"
-											className="badge badge-neutral"
-										>
-											{t.recurrenceStatus.inactive}
-										</UiBadge>
-										{proj !== undefined ? (
-											<UiBadge category="project" className="badge badge-neutral">
-												{proj.title}
-											</UiBadge>
-										) : null}
-										{effectiveAreaId !== null ? (
-											<UiBadge category="area" className="badge badge-neutral">
-												{getAreaLabel(effectiveAreaId, lang, area?.name)}
-											</UiBadge>
-										) : null}
+									<div className="task-row">
+										<div className="task-main">
+											<AlertColorBar alertLevel={proj.alertLevel} hasDate={projectHasDate(proj)} />
+											<div className="task-title-block">
+												<div className="task-title-line">
+													<span className="task-title">{proj.title}</span>
+													<UiBadge
+														category="entityType"
+														i18nKey="projects.typeProject"
+														className="badge badge-info"
+													>
+														{t.projects.typeProject}
+													</UiBadge>
+													{isAbandoned ? (
+														<span
+															className="badge badge-danger"
+															data-testid={`closed-abandoned-badge-${proj.id}`}
+														>
+															{t.projects.abandonedBadge}
+														</span>
+													) : null}
+													{proj.areaId !== null ? (
+														<UiBadge category="area" className="badge badge-neutral">
+															{getAreaLabel(proj.areaId, lang, area?.name)}
+														</UiBadge>
+													) : null}
+												</div>
+												<ItemSubtitle dateText={null} notes={proj.notes} />
+											</div>
+										</div>
 									</div>
 								</div>
 							);
@@ -1275,6 +1258,44 @@ export function ProjectsDagView({
 																{t.projects.recallSupersede}
 															</button>
 														) : null}
+														{onHardDeleteTask !== undefined ? (
+															confirmHardDeleteKey === `task-${task.id}` ? (
+																<>
+																	<button
+																		type="button"
+																		className="btn btn-danger btn-sm"
+																		data-testid={`confirm-hard-delete-task-${task.id}`}
+																		disabled={isBusy}
+																		onClick={() =>
+																			void handleHardDeleteItem(`task-${task.id}`, task.id, () =>
+																				onHardDeleteTask(task.id, task.version),
+																			)
+																		}
+																	>
+																		{t.projects.confirmHardDeleteBtn}
+																	</button>
+																	<button
+																		type="button"
+																		className="btn btn-ghost btn-sm"
+																		data-testid={`cancel-hard-delete-task-${task.id}`}
+																		disabled={isBusy}
+																		onClick={() => setConfirmHardDeleteKey(null)}
+																	>
+																		{t.common.cancel}
+																	</button>
+																</>
+															) : (
+																<button
+																	type="button"
+																	className="btn btn-danger btn-sm"
+																	data-testid={`hard-delete-task-${task.id}`}
+																	disabled={isBusy}
+																	onClick={() => setConfirmHardDeleteKey(`task-${task.id}`)}
+																>
+																	{t.projects.hardDeleteBtn}
+																</button>
+															)
+														) : null}
 													</div>
 												</div>
 											</div>
@@ -1331,6 +1352,44 @@ export function ProjectsDagView({
 															>
 																{t.projects.restoreBtn}
 															</button>
+															{onHardDeleteProject !== undefined ? (
+																confirmHardDeleteKey === `project-${proj.id}` ? (
+																	<>
+																		<button
+																			type="button"
+																			className="btn btn-danger btn-sm"
+																			data-testid={`confirm-hard-delete-project-${proj.id}`}
+																			disabled={isBusy}
+																			onClick={() =>
+																				void handleHardDeleteItem(`project-${proj.id}`, proj.id, () =>
+																					onHardDeleteProject(proj.id, proj.version),
+																				)
+																			}
+																		>
+																			{t.projects.confirmHardDeleteBtn}
+																		</button>
+																		<button
+																			type="button"
+																			className="btn btn-ghost btn-sm"
+																			data-testid={`cancel-hard-delete-project-${proj.id}`}
+																			disabled={isBusy}
+																			onClick={() => setConfirmHardDeleteKey(null)}
+																		>
+																			{t.common.cancel}
+																		</button>
+																	</>
+																) : (
+																	<button
+																		type="button"
+																		className="btn btn-danger btn-sm"
+																		data-testid={`hard-delete-project-${proj.id}`}
+																		disabled={isBusy}
+																		onClick={() => setConfirmHardDeleteKey(`project-${proj.id}`)}
+																	>
+																		{t.projects.hardDeleteBtn}
+																	</button>
+																)
+															) : null}
 														</div>
 													</div>
 												</div>
@@ -1381,6 +1440,44 @@ export function ProjectsDagView({
 															>
 																{t.projects.restoreBtn}
 															</button>
+															{onHardDeleteRecurrence !== undefined ? (
+																confirmHardDeleteKey === `rule-${rule.id}` ? (
+																	<>
+																		<button
+																			type="button"
+																			className="btn btn-danger btn-sm"
+																			data-testid={`confirm-hard-delete-rule-${rule.id}`}
+																			disabled={isBusy}
+																			onClick={() =>
+																				void handleHardDeleteItem(`rule-${rule.id}`, rule.id, () =>
+																					onHardDeleteRecurrence(rule.id, rule.version),
+																				)
+																			}
+																		>
+																			{t.projects.confirmHardDeleteBtn}
+																		</button>
+																		<button
+																			type="button"
+																			className="btn btn-ghost btn-sm"
+																			data-testid={`cancel-hard-delete-rule-${rule.id}`}
+																			disabled={isBusy}
+																			onClick={() => setConfirmHardDeleteKey(null)}
+																		>
+																			{t.common.cancel}
+																		</button>
+																	</>
+																) : (
+																	<button
+																		type="button"
+																		className="btn btn-danger btn-sm"
+																		data-testid={`hard-delete-rule-${rule.id}`}
+																		disabled={isBusy}
+																		onClick={() => setConfirmHardDeleteKey(`rule-${rule.id}`)}
+																	>
+																		{t.projects.hardDeleteBtn}
+																	</button>
+																)
+															) : null}
 														</div>
 													</div>
 												</div>

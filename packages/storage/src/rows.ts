@@ -98,6 +98,7 @@ export interface RecurrenceRuleRow {
 	readonly version: number;
 	readonly conflict_of: RecurrenceRuleId | null;
 	readonly deleted_at: IsoUtc | null;
+	readonly deleted_by_project_id: ProjectId | null;
 	readonly created_at: IsoUtc;
 	readonly updated_at: IsoUtc;
 }
@@ -127,6 +128,7 @@ export interface TaskRow {
 	readonly version: number;
 	readonly conflict_of: TaskId | null;
 	readonly deleted_at: IsoUtc | null;
+	readonly deleted_by_project_id: ProjectId | null;
 	readonly created_at: IsoUtc;
 	readonly updated_at: IsoUtc;
 }
@@ -757,6 +759,7 @@ export function ruleRowToDomain(row: RecurrenceRuleRow, cache?: ValidationCache)
 		version: row.version,
 		conflictOf: row.conflict_of,
 		deletedAt: row.deleted_at,
+		deletedByProjectId: row.deleted_by_project_id,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 	};
@@ -934,6 +937,14 @@ export function validateRecurrenceRuleRowObject(
 		version: expectInt(raw["version"], "recurrence_rules.version"),
 		conflict_of: expectOptionalRuleId(raw["conflict_of"], "recurrence_rules.conflict_of"),
 		deleted_at: expectOptionalIsoUtc(raw["deleted_at"], "recurrence_rules.deleted_at", cache),
+		deleted_by_project_id:
+			raw["deleted_by_project_id"] === undefined
+				? null
+				: expectOptionalProjectId(
+						raw["deleted_by_project_id"],
+						"recurrence_rules.deleted_by_project_id",
+						cache,
+					),
 		created_at: expectIsoUtc(raw["created_at"], "recurrence_rules.created_at", cache),
 		updated_at: expectIsoUtc(raw["updated_at"], "recurrence_rules.updated_at", cache),
 	};
@@ -996,6 +1007,14 @@ export function validateTaskRowObject(raw: Record<string, unknown>, cache?: Vali
 		version: expectInt(raw["version"], "tasks.version"),
 		conflict_of: expectOptionalTaskId(raw["conflict_of"], "tasks.conflict_of"),
 		deleted_at: expectOptionalIsoUtc(raw["deleted_at"], "tasks.deleted_at", cache),
+		deleted_by_project_id:
+			raw["deleted_by_project_id"] === undefined
+				? null
+				: expectOptionalProjectId(
+						raw["deleted_by_project_id"],
+						"tasks.deleted_by_project_id",
+						cache,
+					),
 		created_at: expectIsoUtc(raw["created_at"], "tasks.created_at", cache),
 		updated_at: expectIsoUtc(raw["updated_at"], "tasks.updated_at", cache),
 	};

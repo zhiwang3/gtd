@@ -137,6 +137,7 @@ export function CreateModal({
 						alwaysExpanded={true}
 						onCaptureTask={onCaptureTask}
 						onCaptureClarifiedTask={onCaptureClarifiedTask}
+						onCreated={onClose}
 					/>
 				) : null}
 
@@ -146,6 +147,7 @@ export function CreateModal({
 						defaultAlertLevel={defaultAlertLevel}
 						alwaysExpanded={true}
 						onCreateProject={onCreateProject}
+						onCreated={onClose}
 					/>
 				) : null}
 
@@ -156,6 +158,7 @@ export function CreateModal({
 						defaultAlertLevel={defaultAlertLevel}
 						onCreateRecurrence={onCreateRecurrence}
 						onUpdateRecurrence={onUpdateRecurrence}
+						onCreated={onClose}
 					/>
 				) : null}
 			</div>

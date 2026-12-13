@@ -461,7 +461,7 @@
 		"sortDeadline": "按截止/提醒时间",
 		"sortName": "按名称",
 		"standaloneTasksEmpty": "暂无未结束的独立任务。",
-		"closedEmpty": "暂无已结束的项目、任务或非活跃周期任务。",
+		"closedEmpty": "暂无已结束的项目或任务。",
 		"typeTask": "任务",
 		"typeProject": "项目",
 		"typeRecurrence": "周期任务",
@@ -531,7 +531,11 @@
 		"recallFailed": "召回任务失败。",
 		"recallSuccessorHint": "该重复系列已有未完成的后续任务，可点击「召回并替代当前后续任务」替换后召回。",
 		"restoreProjectFailed": "恢复项目失败。",
-		"restoreRuleFailed": "恢复重复规则失败。"
+		"restoreRuleFailed": "恢复重复规则失败。",
+		"hardDeleteBtn": "彻底删除",
+		"confirmHardDeleteBtn": "确认彻底删除",
+		"hardDeleteFailed": "彻底删除失败。",
+		"abandonedBadge": "放弃"
 	},
 	"settings": {
 		"areasHeading": "领域（责任范围）",

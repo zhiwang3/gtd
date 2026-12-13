@@ -4,7 +4,7 @@ import { DEFAULT_BEIJING_TZ } from "../areas.js";
 import { useT } from "../i18n.js";
 import type { DeadlineDraft } from "../validation.js";
 import { DatePicker } from "./DatePicker.js";
-import { TimePicker } from "./TimePicker.js";
+import { HOUR_OPTIONS, MINUTE_OPTIONS } from "./DateTimePicker.js";
 
 export interface DeadlineEditorProps {
 	readonly idPrefix: string;
@@ -39,6 +39,8 @@ export function DeadlineEditor({
 
 	const selectedTimeHM: string =
 		value.kind === "instant" && instantParts !== null ? instantParts.timeHM : "";
+	const selectedHour = selectedTimeHM !== "" ? selectedTimeHM.slice(0, 2) : "";
+	const selectedMinute = selectedTimeHM !== "" ? selectedTimeHM.slice(3, 5) : "";
 
 	function handleDateChange(nextDate: PlainDate | ""): void {
 		if (nextDate === "") {
@@ -86,12 +88,34 @@ export function DeadlineEditor({
 		});
 	}
 
+	function handleHourChange(nextHour: string): void {
+		if (selectedDate === "") return;
+		if (nextHour === "") {
+			handleTimeChange("");
+			return;
+		}
+		const mm = selectedMinute !== "" ? selectedMinute : "00";
+		handleTimeChange(`${nextHour}:${mm}`);
+	}
+
+	function handleMinuteChange(nextMinute: string): void {
+		if (selectedDate === "") return;
+		if (nextMinute === "") {
+			handleTimeChange("");
+			return;
+		}
+		const hh = selectedHour !== "" ? selectedHour : "09";
+		handleTimeChange(`${hh}:${nextMinute}`);
+	}
+
+	const timeDisabled = disabled || selectedDate === "";
+
 	return (
 		<div className="deadline-editor">
 			<label htmlFor={`${idPrefix}-date`} className="field-label">
 				{label ?? t.deadline.label}
 			</label>
-			<div className="deadline-controls">
+			<div className="datetime-controls">
 				<DatePicker
 					id={`${idPrefix}-date`}
 					value={selectedDate}
@@ -101,15 +125,38 @@ export function DeadlineEditor({
 					clearable={true}
 					onChange={handleDateChange}
 				/>
-				<TimePicker
+				<select
 					id={`${idPrefix}-time`}
-					value={selectedTimeHM}
-					placeholder={t.deadline.timePlaceholder}
-					ariaLabel={t.deadline.timeAria}
-					disabled={disabled || selectedDate === ""}
-					clearable={true}
-					onChange={handleTimeChange}
-				/>
+					data-testid={`${idPrefix}-time-hour`}
+					aria-label={t.deadline.hourAria}
+					className="datetime-time-select"
+					value={selectedHour}
+					disabled={timeDisabled}
+					onChange={(e) => handleHourChange(e.target.value)}
+				>
+					<option value="">--</option>
+					{HOUR_OPTIONS.map((hh) => (
+						<option key={hh} value={hh}>
+							{hh}
+						</option>
+					))}
+				</select>
+				<select
+					id={`${idPrefix}-time-minute`}
+					data-testid={`${idPrefix}-time-minute`}
+					aria-label={t.deadline.minuteAria}
+					className="datetime-time-select"
+					value={selectedMinute}
+					disabled={timeDisabled}
+					onChange={(e) => handleMinuteChange(e.target.value)}
+				>
+					<option value="">--</option>
+					{MINUTE_OPTIONS.map((mm) => (
+						<option key={mm} value={mm}>
+							{mm}
+						</option>
+					))}
+				</select>
 			</div>
 		</div>
 	);

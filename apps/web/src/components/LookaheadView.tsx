@@ -41,6 +41,7 @@ export interface LookaheadViewProps {
 		payload: TransitionTaskPayload,
 	) => Promise<void>;
 	readonly onSoftDeleteTask?: ((task: Task) => Promise<void>) | undefined;
+	readonly onCompleteProject?: ((project: Project) => Promise<void>) | undefined;
 	readonly onTogglePriority: (task: Task) => Promise<void>;
 	readonly onOpenTask: (taskId: TaskId) => void;
 	readonly onOpenProject: (projectId: ProjectId) => void;
@@ -55,6 +56,7 @@ export function LookaheadView({
 	onMoveToInactive,
 	onTransitionTask,
 	onSoftDeleteTask,
+	onCompleteProject,
 	onTogglePriority,
 	onOpenTask,
 	onOpenProject,
@@ -191,51 +193,59 @@ export function LookaheadView({
 								}}
 							>
 								<div className="task-row">
-									<div className="task-title-block">
-										<div className="task-title-line">
-											<AlertColorBar
-												alertLevel={proj?.alertLevel ?? "Silent"}
-												hasDate={proj !== undefined ? projectHasDate(proj) : true}
-											/>
-											<span
-												className="task-title"
-												data-testid={`buffer-title-${buffer.projectId}`}
-												onClick={(e) => {
-													e.stopPropagation();
-													onOpenProject(buffer.projectId);
-												}}
-											>
-												{proj?.title ?? buffer.projectId}
-											</span>
-											{buffer.isOverdue ? (
-												<UiBadge category="buffer" i18nKey="lookahead.overdue" className="badge badge-danger">
-													{t.lookahead.overdue}
-												</UiBadge>
-											) : buffer.isBufferConsumed ? (
-												<UiBadge category="buffer" i18nKey="lookahead.bufferConsumed" className="badge badge-warn">
-													{t.lookahead.bufferConsumed}
-												</UiBadge>
-											) : (
-												<UiBadge category="buffer" i18nKey="lookahead.healthyBuffer" className="badge badge-avail-ready">
-													{t.lookahead.healthyBuffer}
-												</UiBadge>
-											)}
-											{isExpanded ? (
-												<span className="muted-text">({t.review.clickAgainToEdit})</span>
-											) : null}
-										</div>
-										<ItemSubtitle
-											dateText={`${t.lookahead.hardDeadlineAnchorLabel} ${formatLocalDate(buffer.anchorDeadlineDate, lang)}`}
-											notes={proj?.notes}
-											testId={`buffer-subtitle-${buffer.projectId}`}
+									<div className="task-main">
+										<AlertColorBar
+											alertLevel={proj?.alertLevel ?? "Silent"}
+											hasDate={proj !== undefined ? projectHasDate(proj) : true}
 										/>
+										{proj !== undefined && onCompleteProject !== undefined ? (
+											<CompleteCircleButton
+												testId={`lookahead-complete-project-${buffer.projectId}`}
+												onComplete={() => onCompleteProject(proj)}
+											/>
+										) : null}
+										<div className="task-title-block">
+											<div className="task-title-line">
+												<span
+													className="task-title"
+													data-testid={`buffer-title-${buffer.projectId}`}
+													onClick={(e) => {
+														e.stopPropagation();
+														onOpenProject(buffer.projectId);
+													}}
+												>
+													{proj?.title ?? buffer.projectId}
+												</span>
+												{buffer.isOverdue ? (
+													<UiBadge category="buffer" i18nKey="lookahead.overdue" className="badge badge-danger">
+														{t.lookahead.overdue}
+													</UiBadge>
+												) : buffer.isBufferConsumed ? (
+													<UiBadge category="buffer" i18nKey="lookahead.bufferConsumed" className="badge badge-warn">
+														{t.lookahead.bufferConsumed}
+													</UiBadge>
+												) : (
+													<UiBadge category="buffer" i18nKey="lookahead.healthyBuffer" className="badge badge-avail-ready">
+														{t.lookahead.healthyBuffer}
+													</UiBadge>
+												)}
+												{isExpanded ? (
+													<span className="muted-text">({t.review.clickAgainToEdit})</span>
+												) : null}
+											</div>
+											<ItemSubtitle
+												dateText={`${t.lookahead.hardDeadlineAnchorLabel} ${formatLocalDate(buffer.anchorDeadlineDate, lang)}`}
+												notes={proj?.notes}
+												testId={`buffer-subtitle-${buffer.projectId}`}
+											/>
+										</div>
 									</div>
 								</div>
 								{isExpanded ? (
 									<div
 										className="review-project-children"
 										data-testid={`lookahead-project-children-${buffer.projectId}`}
-										onClick={(e) => e.stopPropagation()}
+										onClick={children.length > 0 ? (e) => e.stopPropagation() : undefined}
 									>
 										{children.length === 0 ? (
 											<span className="muted-text">{t.review.projectNoChildren}</span>

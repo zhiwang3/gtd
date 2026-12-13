@@ -2098,7 +2098,7 @@ describe("Project alert properties, inheritance, propagation, and recurrence pro
 });
 
 describe("RestoreProject & RestoreRecurrenceRule domain commands", () => {
-	it("restores soft-deleted project to Active without resurrecting child tasks/rules, handles idempotency, and detaches deleted area", () => {
+	it("cascade soft-deletes project children & rules and restores them on RestoreProject, handles idempotency, and detaches deleted area", () => {
 		const t0 = createClockContext(must(parseIsoUtc("2026-05-01T09:00:00Z")), UTC);
 		const t1 = createClockContext(must(parseIsoUtc("2026-05-01T10:00:00Z")), UTC);
 		const t2 = createClockContext(must(parseIsoUtc("2026-05-01T11:00:00Z")), UTC);
@@ -2133,6 +2133,9 @@ describe("RestoreProject & RestoreRecurrenceRule domain commands", () => {
 			applyTaskCommand(snap, { kind: "CaptureTask", id: taskId, title: "Ship", projectId: projId }, t0),
 		).snapshot;
 		snap = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId, targetStatus: "Active" }, t0),
+		).snapshot;
+		snap = must(
 			applyRecurrenceCommand(
 				snap,
 				{
@@ -2151,56 +2154,52 @@ describe("RestoreProject & RestoreRecurrenceRule domain commands", () => {
 			),
 		).snapshot;
 
-		// Soft-delete project dropping remaining open tasks and ending child recurrence series
+		// Cascade soft-delete project -> project, child task & child rule all soft-deleted with deletedByProjectId
 		snap = must(
 			applyProjectCommand(
 				snap,
 				{
 					kind: "SoftDeleteProject",
 					projectId: projId,
-					childDisposition: "drop_remaining",
-					recurrenceDisposition: "end_series",
 				},
 				t1,
 			),
 		).snapshot;
 		expect(snap.projects.find((p) => p.id === projId)!.deletedAt).toBe(t1.nowUtc);
-		expect(snap.projects.find((p) => p.id === projId)!.status).toBe("Dropped");
-		expect(snap.projects.find((p) => p.id === projId)!.droppedAt).toBe(t1.nowUtc);
+		expect(snap.tasks.find((t) => t.id === taskId)!.deletedAt).toBe(t1.nowUtc);
+		expect(snap.tasks.find((t) => t.id === taskId)!.deletedByProjectId).toBe(projId);
+		expect(snap.tasks.find((t) => t.id === ruleTaskId)!.deletedAt).toBe(t1.nowUtc);
+		expect(snap.recurrenceRules.find((r) => r.id === ruleId)!.deletedAt).toBe(t1.nowUtc);
+		expect(snap.recurrenceRules.find((r) => r.id === ruleId)!.deletedByProjectId).toBe(projId);
 
 		// Soft-delete the area while the project is soft-deleted
 		snap = must(applyAreaCommand(snap, { kind: "SoftDeleteArea", areaId }, t1)).snapshot;
 
-		// Restore project -> Active, cleared completedAt/droppedAt/deletedAt, detached deleted areaId, no child resurrection
+		// Restore project -> Active, cleared deletedAt, detached deleted areaId, cascade-restores children & rules
 		const restoredRes = must(
 			applyProjectCommand(snap, { kind: "RestoreProject", projectId: projId }, t2),
 		);
 		expect(restoredRes.changedProjects).toHaveLength(1);
-		expect(restoredRes.changedTasks).toHaveLength(0);
-		expect(restoredRes.changedRecurrenceRules).toHaveLength(0);
-		expect(restoredRes.events).toEqual([
-			{
-				entityType: "project",
-				entityId: projId,
-				eventType: "ProjectRestored",
-				payload: {},
-				occurredAt: t2.nowUtc,
-			},
-		]);
+		expect(restoredRes.changedTasks).toHaveLength(2);
+		expect(restoredRes.changedRecurrenceRules).toHaveLength(1);
+		expect(restoredRes.events.some((e) => e.eventType === "ProjectRestored" && e.entityId === projId)).toBe(true);
 		const restoredProj = restoredRes.changedProjects[0]!;
 		expect(restoredProj.deletedAt).toBeNull();
 		expect(restoredProj.status).toBe("Active");
 		expect(restoredProj.completedAt).toBeNull();
 		expect(restoredProj.droppedAt).toBeNull();
 		expect(restoredProj.areaId).toBeNull();
-		expect(restoredProj.version).toBe(4);
+		expect(restoredProj.version).toBe(3);
 		expect(restoredProj.updatedAt).toBe(t2.nowUtc);
 		snap = restoredRes.snapshot;
 
-		// Child task stays Dropped and child rule stays active: false
-		expect(snap.tasks.find((t) => t.id === taskId)!.lifecycle.status).toBe("Dropped");
-		expect(snap.tasks.find((t) => t.id === ruleTaskId)!.lifecycle.status).toBe("Dropped");
-		expect(snap.recurrenceRules.find((r) => r.id === ruleId)!.active).toBe(false);
+		// Child tasks stay restored in Active status and child rule stays active
+		expect(snap.tasks.find((t) => t.id === taskId)!.lifecycle.status).toBe("Active");
+		expect(snap.tasks.find((t) => t.id === taskId)!.deletedAt).toBeNull();
+		expect(snap.tasks.find((t) => t.id === taskId)!.deletedByProjectId).toBeNull();
+		expect(snap.tasks.find((t) => t.id === ruleTaskId)!.lifecycle.status).toBe("Active");
+		expect(snap.recurrenceRules.find((r) => r.id === ruleId)!.active).toBe(true);
+		expect(snap.recurrenceRules.find((r) => r.id === ruleId)!.deletedAt).toBeNull();
 		expect(checkDomainInvariants(snap).ok).toBe(true);
 
 		// Idempotent restore on already-active project returns empty bundle
@@ -2209,7 +2208,7 @@ describe("RestoreProject & RestoreRecurrenceRule domain commands", () => {
 		);
 		expect(idemRes.changedProjects).toHaveLength(0);
 		expect(idemRes.events).toHaveLength(0);
-		expect(idemRes.snapshot.projects.find((p) => p.id === projId)!.version).toBe(4);
+		expect(idemRes.snapshot.projects.find((p) => p.id === projId)!.version).toBe(3);
 	});
 
 	it("restores soft-deleted recurrence rules, enforces idempotency, detaches deleted area/closed or deleted project, and aligns alertLevel", () => {
@@ -2408,5 +2407,218 @@ describe("RestoreProject & RestoreRecurrenceRule domain commands", () => {
 		}
 
 		expect(checkDomainInvariants(snap).ok).toBe(true);
+	});
+
+	it("UpdateRecurrenceRule syncs open derived tasks, preserves INV-01/INV-06, and allows Waiting -> Someday", () => {
+		const t0 = createClockContext(must(parseIsoUtc("2026-05-01T09:00:00Z")), UTC);
+		const t1 = createClockContext(must(parseIsoUtc("2026-05-01T10:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+
+		const areaA = must(parseAreaId("area-a"));
+		const projA = must(parseProjectId("proj-sync"));
+		const ruleId = must(parseRecurrenceRuleId("r-sync"));
+		const firstTaskId = must(parseTaskId("r-sync-1"));
+
+		snap = must(applyAreaCommand(snap, { kind: "CreateArea", id: areaA, name: "Work" }, t0)).snapshot;
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{ kind: "CreateProject", id: projA, title: "Parent Sync", areaId: areaA, alertLevel: "Critical" },
+				t0,
+			),
+		).snapshot;
+		snap = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "CreateRecurrenceSeries",
+					ruleId,
+					firstTaskId,
+					title: "Original Series",
+					notes: "Initial notes",
+					mode: "StrictCalendar",
+					anchorField: "scheduled",
+					anchorDate: must(parsePlainDate("2026-05-05")),
+					every: 1,
+					unit: "week",
+					areaId: areaA,
+					priority: "P2",
+					alertLevel: "Nudge",
+				},
+				t0,
+			),
+		).snapshot;
+
+		// Editing rule syncs title, notes, projectId (clearing areaId for INV-01), priority, alertLevel, and anchorDate
+		const syncRes = must(
+			applyRecurrenceCommand(
+				snap,
+				{
+					kind: "UpdateRecurrenceRule",
+					ruleId,
+					title: "Synced Series",
+					notes: "Updated notes",
+					projectId: projA,
+					priority: "P1",
+					anchorField: "hardDeadline",
+					anchorDate: must(parsePlainDate("2026-05-12")),
+					alertLevel: "Critical",
+				},
+				t1,
+			),
+		);
+		snap = syncRes.snapshot;
+		expect(syncRes.changedRecurrenceRules).toHaveLength(1);
+		expect(syncRes.changedTasks).toHaveLength(1);
+		const syncedTask = snap.tasks.find((t) => t.id === firstTaskId)!;
+		expect(syncedTask.title).toBe("Synced Series");
+		expect(syncedTask.notes).toBe("Updated notes");
+		expect(syncedTask.projectId).toBe(projA);
+		expect(syncedTask.areaId).toBeNull();
+		expect(syncedTask.priority).toBe("P1");
+		expect(syncedTask.alertLevel).toBe("Critical");
+		expect(syncedTask.scheduled).toBeNull();
+		expect(syncedTask.hardDeadline).toEqual({ kind: "date", date: "2026-05-12", tz: UTC });
+		expect(checkDomainInvariants(snap).ok).toBe(true);
+
+		// Standalone Waiting task can transition directly to Someday
+		const waitId = must(parseTaskId("t-wait-someday"));
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: waitId, title: "Waiting Item" }, t0)).snapshot;
+		snap = must(
+			applyTaskCommand(
+				snap,
+				{ kind: "TransitionTask", taskId: waitId, targetStatus: "Waiting", waitingOn: "Alice" },
+				t0,
+			),
+		).snapshot;
+		const toSomeday = must(
+			applyTaskCommand(snap, { kind: "TransitionTask", taskId: waitId, targetStatus: "Someday" }, t1),
+		);
+		expect(toSomeday.changedTasks[0]!.lifecycle.status).toBe("Someday");
+	});
+
+	it("RestoreProject keeps earlier independently deleted children in Trash, HardDelete guards live items, and Lookahead shields OnHold children", () => {
+		const t0 = createClockContext(must(parseIsoUtc("2026-05-01T09:00:00Z")), UTC);
+		const t1 = createClockContext(must(parseIsoUtc("2026-05-01T10:00:00Z")), UTC);
+		const t2 = createClockContext(must(parseIsoUtc("2026-05-01T11:00:00Z")), UTC);
+		let snap = createEmptySnapshot();
+
+		const projId = must(parseProjectId("proj-shield"));
+		const earlyDelId = must(parseTaskId("t-early-del"));
+		const cascadeId = must(parseTaskId("t-cascade"));
+		const holdChildId = must(parseTaskId("t-hold-child"));
+		const standTrashId = must(parseTaskId("t-stand-trash"));
+
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{
+					kind: "CreateProject",
+					id: projId,
+					title: "Shield Parent",
+					hardDeadline: { kind: "date", date: must(parsePlainDate("2026-05-04")), tz: UTC },
+				},
+				t0,
+			),
+		).snapshot;
+		for (const [id, title] of [
+			[earlyDelId, "Deleted Earlier"],
+			[cascadeId, "Cascade Child"],
+			[holdChildId, "Hold Child"],
+		] as const) {
+			snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id, title, projectId: projId }, t0)).snapshot;
+			snap = must(
+				applyTaskCommand(
+					snap,
+					{
+						kind: "TransitionTask",
+						taskId: id,
+						targetStatus: "Active",
+					},
+					t0,
+				),
+			).snapshot;
+			snap = must(
+				applyTaskCommand(
+					snap,
+					{
+						kind: "UpdateTask",
+						taskId: id,
+						scheduled: must(parsePlainDate("2026-05-03")),
+						hardDeadline: { kind: "date", date: must(parsePlainDate("2026-05-04")), tz: UTC },
+					},
+					t0,
+				),
+			).snapshot;
+		}
+		snap = must(applyTaskCommand(snap, { kind: "CaptureTask", id: standTrashId, title: "Live Task" }, t0)).snapshot;
+
+		// Soft-delete earlyDelId BEFORE deleting parent project
+		snap = must(applyTaskCommand(snap, { kind: "SoftDeleteTask", taskId: earlyDelId }, t0)).snapshot;
+		expect(snap.tasks.find((t) => t.id === earlyDelId)!.deletedByProjectId ?? null).toBeNull();
+
+		// Move project to OnHold -> Lookahead must shield holdChildId and exclude projId from projectBuffers
+		const holdSnap = must(
+			applyProjectCommand(snap, { kind: "TransitionProject", projectId: projId, targetStatus: "OnHold" }, t1),
+		).snapshot;
+		const lookahead = buildLookaheadWindow(holdSnap, t1);
+		expect(lookahead.projectBuffers.some((b) => b.project.id === projId)).toBe(false);
+		expect(lookahead.scheduledItems.some((x) => x.task.id === holdChildId)).toBe(false);
+		expect(lookahead.hardDeadlineItems.some((x) => x.task.id === holdChildId)).toBe(false);
+		expect(lookahead.warningLeadItems.some((x) => x.task.id === holdChildId)).toBe(false);
+		expect(lookahead.waitingFollowUpItems.some((x) => x.task.id === holdChildId)).toBe(false);
+
+		// Resume Active then soft-delete parent -> only non-deleted children get deletedByProjectId = projId
+		snap = must(
+			applyProjectCommand(holdSnap, { kind: "TransitionProject", projectId: projId, targetStatus: "Active" }, t1),
+		).snapshot;
+		snap = must(
+			applyProjectCommand(
+				snap,
+				{
+					kind: "SoftDeleteProject",
+					projectId: projId,
+					childDisposition: "drop_remaining",
+					recurrenceDisposition: "end_series",
+				},
+				t1,
+			),
+		).snapshot;
+		expect(snap.tasks.find((t) => t.id === cascadeId)!.deletedByProjectId).toBe(projId);
+		expect(snap.tasks.find((t) => t.id === earlyDelId)!.deletedByProjectId ?? null).toBeNull();
+
+		// RestoreProject restores cascade children, keeps earlyDelId soft-deleted
+		snap = must(applyProjectCommand(snap, { kind: "RestoreProject", projectId: projId }, t2)).snapshot;
+		expect(snap.tasks.find((t) => t.id === cascadeId)!.deletedAt).toBeNull();
+		expect(snap.tasks.find((t) => t.id === earlyDelId)!.deletedAt).not.toBeNull();
+
+		// HardDelete guards live items with ILLEGAL_TRANSITION and removes deleted items
+		const liveHardErr = applyTaskCommand(snap, { kind: "HardDeleteTask", taskId: standTrashId }, t2);
+		expect(liveHardErr.ok).toBe(false);
+		if (!liveHardErr.ok) {
+			expect(liveHardErr.error.code).toBe("ILLEGAL_TRANSITION");
+		}
+		const hardEarly = must(applyTaskCommand(snap, { kind: "HardDeleteTask", taskId: earlyDelId }, t2));
+		expect(hardEarly.hardDeletedTaskIds).toEqual([earlyDelId]);
+		expect(hardEarly.snapshot.tasks.some((t) => t.id === earlyDelId)).toBe(false);
+
+		// HardDeleteProject removes project & cascade-deleted children cleanly
+		snap = must(
+			applyProjectCommand(
+				hardEarly.snapshot,
+				{
+					kind: "SoftDeleteProject",
+					projectId: projId,
+					childDisposition: "drop_remaining",
+					recurrenceDisposition: "end_series",
+				},
+				t2,
+			),
+		).snapshot;
+		const hardProj = must(applyProjectCommand(snap, { kind: "HardDeleteProject", projectId: projId }, t2));
+		expect(hardProj.hardDeletedProjectIds).toEqual([projId]);
+		expect(hardProj.snapshot.projects.some((p) => p.id === projId)).toBe(false);
+		expect(hardProj.snapshot.tasks.some((t) => t.id === cascadeId || t.id === holdChildId)).toBe(false);
+		expect(checkDomainInvariants(hardProj.snapshot).ok).toBe(true);
 	});
 });

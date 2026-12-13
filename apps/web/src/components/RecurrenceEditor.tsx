@@ -14,7 +14,6 @@ import type {
 import type { UpdateRecurrencePayload } from "../api.js";
 import { DEFAULT_AREA_ID } from "../areas.js";
 import { useI18n } from "../i18n.js";
-import { AlertColorBar } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
@@ -194,44 +193,23 @@ function RecurrenceEditorContent({
 							{t.recurrenceEditor.entityBadge}
 						</UiBadge>
 					</div>
-					<button
-						type="button"
-						className="btn btn-ghost btn-sm"
-						aria-label={t.recurrenceEditor.closeAria}
-						data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
-						onClick={onClose}
-					>
-						{t.common.close}
-					</button>
-				</div>
-
-				<div className="task-summary-box">
-						<div className="task-row">
-							<div className="task-title-line">
-								<AlertColorBar alertLevel={rule.alertLevel} hasDate={true} />
-								<UiBadge
-									category="status"
-									className={`badge ${rule.active ? "badge-avail-ready" : "badge-neutral"}`}
-								>
-									{t.recurrenceEditor.statusLabel}:{" "}
-									{rule.active ? t.recurrenceStatus.active : t.recurrenceStatus.inactive}
-								</UiBadge>
-								<UiBadge category="recurring" className="badge badge-neutral mono">
-									{t.projects.occurrenceCount(rule.lastOccurrenceIndex)}
-								</UiBadge>
-								{selectedProject !== null ? (
-									<UiBadge category="project" className="badge badge-neutral">
-										{selectedProject.title}
-									</UiBadge>
-								) : null}
-							</div>
-							<DraftPriorityStarButton
-								priority={priority}
-								onToggle={setPriority}
-								disabled={isDeleted || busy}
-								testId="recurrence-editor-priority-star"
-							/>
-						</div>
+					<div className="btn-row">
+						<DraftPriorityStarButton
+							priority={priority}
+							onToggle={setPriority}
+							disabled={isDeleted || busy}
+							testId="recurrence-editor-priority-star"
+						/>
+						<button
+							type="button"
+							className="btn btn-ghost btn-sm"
+							aria-label={t.recurrenceEditor.closeAria}
+							data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
+							onClick={onClose}
+						>
+							{t.common.close}
+						</button>
+					</div>
 				</div>
 
 				{isBoundClosedProject ? (
@@ -431,11 +409,6 @@ function RecurrenceEditorContent({
 							testId="recurrence-editor-alert"
 							enabled={displayedPopupAlert}
 							disabled={isDeleted || busy || isProjectBound}
-							inheritedHint={
-								selectedProject !== null
-									? t.taskEditor.derivedFromProject(selectedProject.title)
-									: undefined
-							}
 							onChange={setPopupAlert}
 						/>
 					</div>

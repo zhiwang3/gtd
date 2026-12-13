@@ -50,6 +50,67 @@
 	background: rgba(248, 113, 113, 0.08);
 }
 
+[data-theme="dark"] .panel-accent-danger {
+	border-color: rgba(248, 113, 113, 0.45);
+}
+
+[data-theme="dark"] .sidebar-item-active {
+	border-color: rgba(96, 165, 250, 0.45);
+}
+
+[data-theme="dark"] .alert-banner-critical {
+	border-color: rgba(248, 113, 113, 0.45);
+	color: #fecaca;
+}
+
+[data-theme="dark"] .alert-banner-nudge {
+	border-color: rgba(251, 191, 36, 0.42);
+	color: #fde68a;
+}
+
+[data-theme="dark"] .alert-warn,
+[data-theme="dark"] .readonly-banner {
+	border-color: rgba(251, 191, 36, 0.42);
+	color: #fde68a;
+}
+
+[data-theme="dark"] .alert-danger {
+	border-color: rgba(248, 113, 113, 0.45);
+	color: #fecaca;
+}
+
+[data-theme="dark"] .alert-success {
+	border-color: rgba(45, 212, 191, 0.42);
+	color: #99f6e4;
+}
+
+[data-theme="dark"] .popup-alert-dot-btn-active {
+	border-color: rgba(248, 113, 113, 0.45);
+	color: #fca5a5;
+}
+
+[data-theme="dark"] .diff-row {
+	background: rgba(251, 191, 36, 0.16);
+}
+
+[data-theme="dark"] .badge-advance {
+	background: rgba(139, 92, 246, 0.22);
+	border-color: rgba(167, 139, 250, 0.45);
+	color: #ddd6fe;
+}
+
+[data-theme="dark"] .badge-priority-p2 {
+	background: #1e293b;
+	border-color: #334155;
+	color: #cbd5e1;
+}
+
+[data-theme="dark"] .badge-priority-p3 {
+	background: #111827;
+	border-color: #263244;
+	color: #94a3b8;
+}
+
 [data-theme="dark"] .badge-tag {
 	background: #1e293b;
 	border-color: #334155;
@@ -469,10 +530,14 @@ h4 {
 	border: 1px solid var(--border);
 	border-radius: var(--radius-sm);
 	padding: 10px 12px;
+	min-height: 64px;
 	background: var(--surface);
 	display: flex;
 	flex-direction: column;
+	justify-content: center;
 	gap: 8px;
+	max-width: 100%;
+	box-sizing: border-box;
 }
 
 .task-card:hover {
@@ -486,18 +551,20 @@ h4 {
 
 .task-row {
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
+	min-width: 0;
 }
 
 .task-main {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	gap: 10px;
 	flex: 1;
-	min-width: 240px;
+	min-width: 0;
+	overflow: hidden;
 }
 
 .task-title-block {
@@ -505,19 +572,27 @@ h4 {
 	flex-direction: column;
 	gap: 4px;
 	flex: 1;
-	min-width: 200px;
+	min-width: 0;
+	overflow: hidden;
 }
 
 .task-title-line {
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	gap: 6px;
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
 }
 
 .task-title {
 	font-weight: 600;
 	color: var(--ink);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .task-meta-line {
@@ -543,6 +618,8 @@ h4 {
 	font-size: 11px;
 	font-weight: 600;
 	border: 1px solid transparent;
+	flex-shrink: 0;
+	white-space: nowrap;
 }
 
 .badge-neutral {
@@ -742,6 +819,28 @@ h4 {
 	background: var(--surface-alt);
 }
 
+.btn-danger {
+	background: var(--danger-soft);
+	border-color: rgba(220, 38, 38, 0.35);
+	color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+	background: #fee2e2;
+	border-color: var(--danger);
+}
+
+[data-theme="dark"] .btn-danger {
+	background: var(--danger-soft);
+	border-color: rgba(248, 113, 113, 0.45);
+	color: #fecaca;
+}
+
+[data-theme="dark"] .btn-danger:hover:not(:disabled) {
+	background: rgba(248, 113, 113, 0.28);
+	border-color: #f87171;
+}
+
 .filter-bar {
 	display: flex;
 	flex-direction: column;
@@ -877,6 +976,23 @@ input[type="search"],
 input[type="number"],
 select {
 	min-height: 33px;
+}
+
+textarea {
+	overflow-y: auto;
+	resize: vertical;
+	max-height: 220px;
+}
+
+.project-notes-scroll {
+	margin: 2px 0 0;
+	font-size: 12.5px;
+	line-height: 1.45;
+	max-height: 110px;
+	overflow-y: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: break-word;
 }
 
 .task-title-btn {
@@ -1531,7 +1647,14 @@ select {
 	color: var(--primary);
 }
 
-.check-circle:disabled {
+.check-circle-completed {
+	border-color: var(--primary);
+	background: var(--primary);
+	color: #ffffff;
+	cursor: default;
+}
+
+.check-circle:disabled:not(.check-circle-completed) {
 	opacity: 0.45;
 	cursor: not-allowed;
 }

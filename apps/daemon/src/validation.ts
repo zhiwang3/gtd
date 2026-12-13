@@ -10,6 +10,9 @@ import type {
 	CreateRecurrenceSeriesInput,
 	DependencyMutationInput,
 	ExtendTimeboxInput,
+	HardDeleteProjectInput,
+	HardDeleteRecurrenceRuleInput,
+	HardDeleteTaskInput,
 	OverdueTriageActionInput,
 	OverdueTriageItemInput,
 	RecurrenceDeadlineSpecInput,
@@ -1024,6 +1027,51 @@ export function parseRestoreRecurrenceBody(
 		ruleId,
 		expectedVersion: expectOptionalNumber(obj, "expectedVersion"),
 	};
+}
+
+function parseQueryExpectedVersion(
+	obj: JsonObject,
+	query: URLSearchParams,
+	bodyWasEmpty: boolean,
+): number | undefined {
+	if (bodyWasEmpty) {
+		const rawExpected = query.get("expectedVersion");
+		if (rawExpected !== null && rawExpected !== "") {
+			if (!/^\d+$/.test(rawExpected)) {
+				badInput("expectedVersion", "expectedVersion must be a positive integer.");
+			}
+			return Number(rawExpected);
+		}
+		return undefined;
+	}
+	return expectOptionalNumber(obj, "expectedVersion");
+}
+
+export function parseHardDeleteTaskInput(
+	taskId: string,
+	obj: JsonObject,
+	query: URLSearchParams,
+	bodyWasEmpty: boolean,
+): HardDeleteTaskInput {
+	return { taskId, expectedVersion: parseQueryExpectedVersion(obj, query, bodyWasEmpty) };
+}
+
+export function parseHardDeleteProjectInput(
+	projectId: string,
+	obj: JsonObject,
+	query: URLSearchParams,
+	bodyWasEmpty: boolean,
+): HardDeleteProjectInput {
+	return { projectId, expectedVersion: parseQueryExpectedVersion(obj, query, bodyWasEmpty) };
+}
+
+export function parseHardDeleteRecurrenceInput(
+	ruleId: string,
+	obj: JsonObject,
+	query: URLSearchParams,
+	bodyWasEmpty: boolean,
+): HardDeleteRecurrenceRuleInput {
+	return { ruleId, expectedVersion: parseQueryExpectedVersion(obj, query, bodyWasEmpty) };
 }
 
 export function parseUpdateSettingsBody(obj: JsonObject): UpdateSettingsInput {

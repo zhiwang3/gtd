@@ -26,7 +26,6 @@ import {
 	parseOptionalPositiveIntField,
 	type DeadlineDraft,
 } from "../validation.js";
-import { AlertColorBar, projectHasDate } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
@@ -317,33 +316,6 @@ function ProjectEditorContent({
 					>
 						{t.common.close}
 					</button>
-				</div>
-
-				<div className="task-summary-box">
-					<div className="task-title-line">
-						<AlertColorBar alertLevel={project.alertLevel} hasDate={projectHasDate(project)} />
-						<UiBadge
-							category="status"
-							className={`badge badge-proj-${project.status.toLowerCase()}`}
-						>
-							{t.projectEditor.statusLabel}: {t.projectStatus[project.status]}
-						</UiBadge>
-						{projectHasDate(project) ? (
-							<UiBadge
-								category="warning"
-								i18nKey={
-									project.alertLevel === "Critical" ? "alerts.popupAlertLabel" : "alerts.viewAlertLabel"
-								}
-								className={`badge ${
-									project.alertLevel === "Critical" ? "badge-alert-critical" : "badge-alert-nudge"
-								}`}
-							>
-								{project.alertLevel === "Critical"
-									? t.alerts.popupAlertLabel
-									: t.alerts.viewAlertLabel}
-							</UiBadge>
-						) : null}
-					</div>
 				</div>
 
 				{isFormReadOnly ? (

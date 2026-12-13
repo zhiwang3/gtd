@@ -150,11 +150,11 @@ function getStatements(db: DatabaseSync): CachedStatements {
 			{ returnArrays: true },
 		),
 		selectRulesArr: db.prepare(
-			"SELECT id, title, notes, mode, anchor_field, anchor_date, every, unit, relative_offsets_json, deadline_spec_json, anchor_tz, project_id, area_id, tags_json, priority, estimated_minutes, timebox_cap_minutes, warning_lead_days, alert_level, last_occurrence_index, active, version, conflict_of, deleted_at, created_at, updated_at FROM recurrence_rules ORDER BY id",
+			"SELECT id, title, notes, mode, anchor_field, anchor_date, every, unit, relative_offsets_json, deadline_spec_json, anchor_tz, project_id, area_id, tags_json, priority, estimated_minutes, timebox_cap_minutes, warning_lead_days, alert_level, last_occurrence_index, active, version, conflict_of, deleted_at, created_at, updated_at, deleted_by_project_id FROM recurrence_rules ORDER BY id",
 			{ returnArrays: true },
 		),
 		selectTasksArr: db.prepare(
-			"SELECT id, title, notes, status, lifecycle_json, project_id, area_id, priority, estimated_minutes, timebox_cap_minutes, defer_until, scheduled, committed_for_date, hard_deadline_json, warning_lead_days, alert_level, alert_epoch, first_started_at, recurrence_rule_id, occurrence_index, waiting_project_hold_paused, version, conflict_of, deleted_at, created_at, updated_at FROM tasks",
+			"SELECT id, title, notes, status, lifecycle_json, project_id, area_id, priority, estimated_minutes, timebox_cap_minutes, defer_until, scheduled, committed_for_date, hard_deadline_json, warning_lead_days, alert_level, alert_epoch, first_started_at, recurrence_rule_id, occurrence_index, waiting_project_hold_paused, version, conflict_of, deleted_at, created_at, updated_at, deleted_by_project_id FROM tasks",
 			{ returnArrays: true },
 		),
 		selectTaskTagsArr: db.prepare(
@@ -216,8 +216,8 @@ function getStatements(db: DatabaseSync): CachedStatements {
 				relative_offsets_json, deadline_spec_json, anchor_tz, project_id, area_id,
 				tags_json, priority, estimated_minutes, timebox_cap_minutes, warning_lead_days,
 				alert_level, last_occurrence_index, active, version, conflict_of, deleted_at,
-				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				deleted_by_project_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				title = excluded.title,
 				notes = excluded.notes,
@@ -242,6 +242,7 @@ function getStatements(db: DatabaseSync): CachedStatements {
 				version = excluded.version,
 				conflict_of = excluded.conflict_of,
 				deleted_at = excluded.deleted_at,
+				deleted_by_project_id = excluded.deleted_by_project_id,
 				created_at = excluded.created_at,
 				updated_at = excluded.updated_at`,
 		),
@@ -251,8 +252,8 @@ function getStatements(db: DatabaseSync): CachedStatements {
 				estimated_minutes, timebox_cap_minutes, defer_until, scheduled, committed_for_date,
 				hard_deadline_json, warning_lead_days, alert_level, alert_epoch, first_started_at,
 				recurrence_rule_id, occurrence_index, waiting_project_hold_paused, version,
-				conflict_of, deleted_at, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				conflict_of, deleted_at, deleted_by_project_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				title = excluded.title,
 				notes = excluded.notes,
@@ -277,6 +278,7 @@ function getStatements(db: DatabaseSync): CachedStatements {
 				version = excluded.version,
 				conflict_of = excluded.conflict_of,
 				deleted_at = excluded.deleted_at,
+				deleted_by_project_id = excluded.deleted_by_project_id,
 				created_at = excluded.created_at,
 				updated_at = excluded.updated_at`,
 		),
@@ -445,6 +447,11 @@ export function loadDomainSnapshot(db: DatabaseSync): DomainSnapshot {
 			version: expectInt(row[21], "recurrence_rules.version"),
 			conflictOf: expectOptionalRuleId(row[22], "recurrence_rules.conflict_of"),
 			deletedAt: expectOptionalIsoUtc(row[23], "recurrence_rules.deleted_at", cache),
+			deletedByProjectId: expectOptionalProjectId(
+				row[26],
+				"recurrence_rules.deleted_by_project_id",
+				cache,
+			),
 			createdAt: expectIsoUtc(row[24], "recurrence_rules.created_at", cache),
 			updatedAt: expectIsoUtc(row[25], "recurrence_rules.updated_at", cache),
 		};
@@ -610,8 +617,13 @@ export function loadDomainSnapshot(db: DatabaseSync): DomainSnapshot {
 			occurrenceIndex: expectOptionalInt(row[19], "tasks.occurrence_index"),
 			waitingProjectHoldPaused: expectBit(row[20], "tasks.waiting_project_hold_paused") === 1,
 			version: expectInt(row[21], "tasks.version"),
-			conflictOf,
+			conflictOf: conflictOf,
 			deletedAt,
+			deletedByProjectId: expectOptionalProjectId(
+				row[26],
+				"tasks.deleted_by_project_id",
+				cache,
+			),
 			createdAt,
 			updatedAt,
 		};
@@ -765,6 +777,7 @@ function writeMutationBundleStatements(
 			rule.version,
 			rule.conflictOf,
 			rule.deletedAt,
+			rule.deletedByProjectId ?? null,
 			rule.createdAt,
 			rule.updatedAt,
 		);
@@ -798,6 +811,7 @@ function writeMutationBundleStatements(
 			task.version,
 			task.conflictOf,
 			task.deletedAt,
+			task.deletedByProjectId ?? null,
 			task.createdAt,
 			task.updatedAt,
 		);
@@ -821,6 +835,8 @@ function writeMutationBundleStatements(
 	for (const dep of bundle.addedDependencies) {
 		stmts.insertDependency.run(dep.upstreamTaskId, dep.downstreamTaskId);
 	}
+
+	applyHardDeletes(db, bundle);
 
 	if (bundle.settingsChanged) {
 		const s = bundle.snapshot.settings;
@@ -848,6 +864,145 @@ function writeMutationBundleStatements(
 			JSON.stringify(event.payload),
 			event.occurredAt,
 		);
+	}
+}
+
+function makeInClause(count: number): string {
+	return Array.from({ length: count }, () => "?").join(", ");
+}
+
+function hardDeleteTasksFromDb(db: DatabaseSync, rawTaskIds: readonly string[]): void {
+	if (rawTaskIds.length === 0) return;
+	const idSet = new Set<string>(rawTaskIds);
+	while (true) {
+		const ids = Array.from(idSet);
+		const rows = db
+			.prepare(`SELECT id FROM tasks WHERE conflict_of IN (${makeInClause(ids.length)})`)
+			.all(...ids) as Array<{ id: string }>;
+		let added = false;
+		for (const row of rows) {
+			if (!idSet.has(row.id)) {
+				idSet.add(row.id);
+				added = true;
+			}
+		}
+		if (!added) break;
+	}
+	const ids = Array.from(idSet);
+	const inClause = makeInClause(ids.length);
+	db.prepare(`DELETE FROM alert_deliveries WHERE task_id IN (${inClause})`).run(...ids);
+	db.prepare(`DELETE FROM alert_states WHERE task_id IN (${inClause})`).run(...ids);
+	db.prepare(`DELETE FROM task_tags WHERE task_id IN (${inClause})`).run(...ids);
+	db.prepare(
+		`DELETE FROM task_dependencies WHERE upstream_task_id IN (${inClause}) OR downstream_task_id IN (${inClause})`,
+	).run(...ids, ...ids);
+	db.prepare(`DELETE FROM tasks WHERE id IN (${inClause}) AND conflict_of IS NOT NULL`).run(...ids);
+	db.prepare(`DELETE FROM tasks WHERE id IN (${inClause})`).run(...ids);
+}
+
+function hardDeleteRecurrenceRulesFromDb(db: DatabaseSync, rawRuleIds: readonly string[]): void {
+	if (rawRuleIds.length === 0) return;
+	const idSet = new Set<string>(rawRuleIds);
+	while (true) {
+		const ids = Array.from(idSet);
+		const rows = db
+			.prepare(`SELECT id FROM recurrence_rules WHERE conflict_of IN (${makeInClause(ids.length)})`)
+			.all(...ids) as Array<{ id: string }>;
+		let added = false;
+		for (const row of rows) {
+			if (!idSet.has(row.id)) {
+				idSet.add(row.id);
+				added = true;
+			}
+		}
+		if (!added) break;
+	}
+	const ids = Array.from(idSet);
+	const inClause = makeInClause(ids.length);
+	const linkedTasks = db
+		.prepare(
+			`SELECT id, status, deleted_at FROM tasks WHERE recurrence_rule_id IN (${inClause})`,
+		)
+		.all(...ids) as Array<{ id: string; status: string; deleted_at: string | null }>;
+	const taskIdsToHardDelete: string[] = [];
+	for (const t of linkedTasks) {
+		if (t.deleted_at !== null || t.status === "Skipped") {
+			taskIdsToHardDelete.push(t.id);
+		}
+	}
+	if (taskIdsToHardDelete.length > 0) {
+		hardDeleteTasksFromDb(db, taskIdsToHardDelete);
+	}
+	db.prepare(
+		`UPDATE tasks SET recurrence_rule_id = NULL, occurrence_index = NULL WHERE recurrence_rule_id IN (${inClause})`,
+	).run(...ids);
+	db.prepare(`DELETE FROM recurrence_rules WHERE id IN (${inClause}) AND conflict_of IS NOT NULL`).run(
+		...ids,
+	);
+	db.prepare(`DELETE FROM recurrence_rules WHERE id IN (${inClause})`).run(...ids);
+}
+
+function hardDeleteProjectsFromDb(db: DatabaseSync, rawProjectIds: readonly string[]): void {
+	if (rawProjectIds.length === 0) return;
+	const idSet = new Set<string>(rawProjectIds);
+	while (true) {
+		const ids = Array.from(idSet);
+		const rows = db
+			.prepare(`SELECT id FROM projects WHERE conflict_of IN (${makeInClause(ids.length)})`)
+			.all(...ids) as Array<{ id: string }>;
+		let added = false;
+		for (const row of rows) {
+			if (!idSet.has(row.id)) {
+				idSet.add(row.id);
+				added = true;
+			}
+		}
+		if (!added) break;
+	}
+	const ids = Array.from(idSet);
+	const inClause = makeInClause(ids.length);
+
+	const childRules = db
+		.prepare(`SELECT id, deleted_at FROM recurrence_rules WHERE project_id IN (${inClause})`)
+		.all(...ids) as Array<{ id: string; deleted_at: string | null }>;
+	const deletedRuleIds = childRules.filter((r) => r.deleted_at !== null).map((r) => r.id);
+	if (deletedRuleIds.length > 0) {
+		hardDeleteRecurrenceRulesFromDb(db, deletedRuleIds);
+	}
+	db.prepare(
+		`UPDATE recurrence_rules SET project_id = NULL, area_id = COALESCE(area_id, (SELECT area_id FROM projects WHERE id = recurrence_rules.project_id)) WHERE project_id IN (${inClause})`,
+	).run(...ids);
+
+	const childTasks = db
+		.prepare(`SELECT id, deleted_at FROM tasks WHERE project_id IN (${inClause})`)
+		.all(...ids) as Array<{ id: string; deleted_at: string | null }>;
+	const deletedTaskIds = childTasks.filter((t) => t.deleted_at !== null).map((t) => t.id);
+	if (deletedTaskIds.length > 0) {
+		hardDeleteTasksFromDb(db, deletedTaskIds);
+	}
+	db.prepare(
+		`UPDATE tasks SET project_id = NULL, area_id = COALESCE(area_id, (SELECT area_id FROM projects WHERE id = tasks.project_id)), waiting_project_hold_paused = 0 WHERE project_id IN (${inClause})`,
+	).run(...ids);
+
+	db.prepare(`UPDATE tasks SET deleted_by_project_id = NULL WHERE deleted_by_project_id IN (${inClause})`).run(
+		...ids,
+	);
+	db.prepare(
+		`UPDATE recurrence_rules SET deleted_by_project_id = NULL WHERE deleted_by_project_id IN (${inClause})`,
+	).run(...ids);
+	db.prepare(`DELETE FROM projects WHERE id IN (${inClause}) AND conflict_of IS NOT NULL`).run(...ids);
+	db.prepare(`DELETE FROM projects WHERE id IN (${inClause})`).run(...ids);
+}
+
+function applyHardDeletes(db: DatabaseSync, bundle: MutationBundle): void {
+	if (bundle.hardDeletedTaskIds && bundle.hardDeletedTaskIds.length > 0) {
+		hardDeleteTasksFromDb(db, bundle.hardDeletedTaskIds);
+	}
+	if (bundle.hardDeletedRecurrenceRuleIds && bundle.hardDeletedRecurrenceRuleIds.length > 0) {
+		hardDeleteRecurrenceRulesFromDb(db, bundle.hardDeletedRecurrenceRuleIds);
+	}
+	if (bundle.hardDeletedProjectIds && bundle.hardDeletedProjectIds.length > 0) {
+		hardDeleteProjectsFromDb(db, bundle.hardDeletedProjectIds);
 	}
 }
 
@@ -1042,12 +1197,12 @@ export function dumpAllTables(db: DatabaseSync): DatabaseTableDump {
 			.all() as unknown as ProjectRow[],
 		recurrence_rules: db
 			.prepare(
-				"SELECT id, title, notes, mode, anchor_field, anchor_date, every, unit, relative_offsets_json, deadline_spec_json, anchor_tz, project_id, area_id, tags_json, priority, estimated_minutes, timebox_cap_minutes, warning_lead_days, alert_level, last_occurrence_index, active, version, conflict_of, deleted_at, created_at, updated_at FROM recurrence_rules ORDER BY id",
+				"SELECT id, title, notes, mode, anchor_field, anchor_date, every, unit, relative_offsets_json, deadline_spec_json, anchor_tz, project_id, area_id, tags_json, priority, estimated_minutes, timebox_cap_minutes, warning_lead_days, alert_level, last_occurrence_index, active, version, conflict_of, deleted_at, deleted_by_project_id, created_at, updated_at FROM recurrence_rules ORDER BY id",
 			)
 			.all() as unknown as RecurrenceRuleRow[],
 		tasks: db
 			.prepare(
-				"SELECT id, title, notes, status, lifecycle_json, project_id, area_id, priority, estimated_minutes, timebox_cap_minutes, defer_until, scheduled, committed_for_date, hard_deadline_json, warning_lead_days, alert_level, alert_epoch, first_started_at, recurrence_rule_id, occurrence_index, waiting_project_hold_paused, version, conflict_of, deleted_at, created_at, updated_at FROM tasks ORDER BY id",
+				"SELECT id, title, notes, status, lifecycle_json, project_id, area_id, priority, estimated_minutes, timebox_cap_minutes, defer_until, scheduled, committed_for_date, hard_deadline_json, warning_lead_days, alert_level, alert_epoch, first_started_at, recurrence_rule_id, occurrence_index, waiting_project_hold_paused, version, conflict_of, deleted_at, deleted_by_project_id, created_at, updated_at FROM tasks ORDER BY id",
 			)
 			.all() as unknown as TaskRow[],
 		task_tags: db

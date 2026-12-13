@@ -10,6 +10,49 @@ export type SharedSortMode = "aging" | "deadline" | "createdAt" | "name";
 export type BrowseSortBy = "createdAt" | "deadline" | "name";
 export type ReviewSortBy = SharedSortMode;
 
+const BROWSE_SORT_STORAGE_KEY = "gtd.sort.browse";
+const REVIEW_SORT_STORAGE_KEY = "gtd.sort.review";
+
+export function loadBrowseSort(): BrowseSortBy {
+	try {
+		const raw = globalThis.localStorage?.getItem(BROWSE_SORT_STORAGE_KEY);
+		if (raw === "createdAt" || raw === "deadline" || raw === "name") {
+			return raw;
+		}
+	} catch {
+		// Ignore storage access errors in SSR/test contexts.
+	}
+	return "createdAt";
+}
+
+export function saveBrowseSort(sortBy: BrowseSortBy): void {
+	try {
+		globalThis.localStorage?.setItem(BROWSE_SORT_STORAGE_KEY, sortBy);
+	} catch {
+		// Ignore storage quota errors.
+	}
+}
+
+export function loadReviewSort(): ReviewSortBy {
+	try {
+		const raw = globalThis.localStorage?.getItem(REVIEW_SORT_STORAGE_KEY);
+		if (raw === "aging" || raw === "deadline" || raw === "createdAt" || raw === "name") {
+			return raw;
+		}
+	} catch {
+		// Ignore storage access errors in SSR/test contexts.
+	}
+	return "aging";
+}
+
+export function saveReviewSort(sortBy: ReviewSortBy): void {
+	try {
+		globalThis.localStorage?.setItem(REVIEW_SORT_STORAGE_KEY, sortBy);
+	} catch {
+		// Ignore storage quota errors.
+	}
+}
+
 const MS_PER_DAY = 86_400_000;
 
 export function plainDateEndMs(date: PlainDate): number {

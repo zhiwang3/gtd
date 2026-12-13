@@ -1,6 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
-	computeAvailability,
 	isOpenLifecycleStatus,
 	isTerminalLifecycleStatus,
 	type AlertLevel,
@@ -18,7 +17,7 @@ import {
 } from "@gtd/domain";
 import { TaskConflictError, type TransitionTaskPayload, type TriageTaskPayload } from "../api.js";
 import { DEFAULT_AREA_ID, DEFAULT_BEIJING_TZ, DEFAULT_WAITING_ON } from "../areas.js";
-import { formatDateTime, useI18n } from "../i18n.js";
+import { useI18n } from "../i18n.js";
 import {
 	deadlineToDraft,
 	isRecurringSeriesEndingCheckNeeded,
@@ -26,7 +25,7 @@ import {
 	parseOptionalPositiveIntField,
 	type DeadlineDraft,
 } from "../validation.js";
-import { AlertColorBar, taskHasDate } from "./AlertColorBar.js";
+import { taskHasDate } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
 import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
@@ -40,7 +39,7 @@ const ALLOWED_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> =
 	Inbox: ["Active", "Waiting", "Someday", "Dropped"],
 	Active: ["InProgress", "Waiting", "Someday", "Done", "Skipped", "Dropped"],
 	InProgress: ["Active", "Waiting", "Done", "Skipped", "Dropped"],
-	Waiting: ["Active", "InProgress", "Done", "Skipped", "Dropped"],
+	Waiting: ["Active", "InProgress", "Someday", "Done", "Skipped", "Dropped"],
 	Someday: ["Active", "Dropped"],
 	Done: ["Active"],
 	Skipped: ["Active"],
@@ -128,7 +127,7 @@ function TaskEditorContent({
 	onSoftDeleteTask,
 	onRefresh,
 }: Omit<TaskEditorProps, "task"> & { readonly task: Task }) {
-	const { lang, t } = useI18n();
+	const { t } = useI18n();
 
 	const hasOpenRecurringSuccessor = useMemo(() => {
 		if (task.recurrenceRuleId === null) {
@@ -185,7 +184,6 @@ function TaskEditorContent({
 
 	const currentProject =
 		projectId !== "" ? (projects.find((p) => p.id === projectId) ?? null) : null;
-	const availability = computeAvailability(task, currentProject, [], clock.localDate);
 	const isConflictCopy = task.conflictOf !== null;
 	const isTerminal = isTerminalLifecycleStatus(task.lifecycle.status);
 	const allowedStatusSet = getAllowedTaskStatusSet(task.lifecycle.status);
@@ -447,66 +445,6 @@ function TaskEditorContent({
 					</button>
 				</div>
 
-				{/* Read-only metadata summary */}
-				<div className="task-summary-box">
-					<div className="task-title-line">
-						<AlertColorBar alertLevel={task.alertLevel} hasDate={taskHasDate(task)} />
-						<UiBadge category="status" className="badge badge-neutral">
-							{t.taskEditor.statusLabel}: {t.taskStatus[task.lifecycle.status]}
-						</UiBadge>
-						{availability !== null && availability !== "Ready" ? (
-							<UiBadge
-								category="status"
-								className={`badge badge-avail-${availability.toLowerCase()}`}
-							>
-								{t.taskEditor.availabilityLabel}: {t.availability[availability]}
-							</UiBadge>
-						) : null}
-						{taskHasDate(task) ? (
-							<UiBadge
-								category="warning"
-								i18nKey={
-									task.alertLevel === "Critical" ? "alerts.popupAlertLabel" : "alerts.viewAlertLabel"
-								}
-								className={`badge ${
-									task.alertLevel === "Critical" ? "badge-alert-critical" : "badge-alert-nudge"
-								}`}
-							>
-								{task.alertLevel === "Critical"
-									? t.alerts.popupAlertLabel
-									: t.alerts.viewAlertLabel}
-							</UiBadge>
-						) : null}
-						{currentProject !== null ? (
-							<UiBadge category="project" className="badge badge-neutral">
-								{currentProject.title}
-							</UiBadge>
-						) : null}
-						{task.recurrenceRuleId !== null && task.occurrenceIndex !== null ? (
-							<UiBadge category="recurring" className="badge badge-info mono">
-								{t.taskEditor.recurrenceLabel} #{task.occurrenceIndex}
-							</UiBadge>
-						) : null}
-					</div>
-
-					{task.lifecycle.status === "Waiting" && task.lifecycle.followUpAt !== null ? (
-						<div className="task-meta-line">
-							<span>
-								{t.taskEditor.followUpAtLabel}:{" "}
-								{formatDateTime(task.lifecycle.followUpAt, DEFAULT_BEIJING_TZ, lang)}
-							</span>
-						</div>
-					) : null}
-
-					{task.lifecycle.status === "Dropped" && task.lifecycle.dropReason !== "cancelled" ? (
-						<div className="task-meta-line">
-							<span>
-								{t.taskEditor.dropReasonLabel}: {t.dropReason[task.lifecycle.dropReason]}
-							</span>
-						</div>
-					) : null}
-				</div>
-
 				{isConflictCopy ? (
 					<UiHint
 						id="taskEditor.conflictNotice"
@@ -732,11 +670,6 @@ function TaskEditorContent({
 										testId="task-editor-alert"
 										enabled={displayedPopupAlert}
 										disabled={isFormReadOnly || busy}
-										inheritedHint={
-											currentProject !== null
-												? t.taskEditor.derivedFromProject(currentProject.title)
-												: undefined
-										}
 										onChange={setPopupAlert}
 									/>
 								</div>

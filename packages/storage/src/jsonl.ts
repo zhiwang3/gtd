@@ -1,11 +1,11 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_USER_SETTINGS, isIsoUtc, type IsoUtc } from "@gtd/domain";
+import { checkDomainInvariants, DEFAULT_USER_SETTINGS, isIsoUtc, type IsoUtc } from "@gtd/domain";
 import { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "./db.js";
 import { StorageError } from "./errors.js";
-import { getTableRowCounts, type TableRowCounts } from "./repository.js";
+import { getTableRowCounts, loadDomainSnapshot, type TableRowCounts } from "./repository.js";
 import {
 	createValidationCache,
 	isRecord,
@@ -39,6 +39,7 @@ const DEFAULT_CHUNK_SIZE_BYTES = 64 * 1024;
 export interface ExportJsonlOptions {
 	readonly exportedAt?: IsoUtc | undefined;
 	readonly chunkSizeBytes?: number | undefined;
+	readonly includeEphemeral?: boolean | undefined;
 }
 
 export interface ExportJsonlResult {
@@ -51,6 +52,7 @@ export interface ExportJsonlResult {
 export interface ImportJsonlOptions {
 	readonly replace?: boolean | undefined;
 	readonly backupDir?: string | undefined;
+	readonly createSafetyBackup?: boolean | undefined;
 }
 
 export interface ImportJsonlResult {
@@ -83,9 +85,9 @@ const EXPORT_QUERIES: Readonly<Record<TableName, string>> = {
 	projects:
 		"SELECT id, title, notes, status, area_id, internal_target_date, hard_deadline_json, warning_lead_days, alert_level, completed_at, dropped_at, version, conflict_of, deleted_at, created_at, updated_at FROM projects ORDER BY id",
 	recurrence_rules:
-		"SELECT id, title, notes, mode, anchor_field, anchor_date, every, unit, relative_offsets_json, deadline_spec_json, anchor_tz, project_id, area_id, tags_json, priority, estimated_minutes, timebox_cap_minutes, warning_lead_days, alert_level, last_occurrence_index, active, version, conflict_of, deleted_at, created_at, updated_at FROM recurrence_rules ORDER BY id",
+		"SELECT id, title, notes, mode, anchor_field, anchor_date, every, unit, relative_offsets_json, deadline_spec_json, anchor_tz, project_id, area_id, tags_json, priority, estimated_minutes, timebox_cap_minutes, warning_lead_days, alert_level, last_occurrence_index, active, version, conflict_of, deleted_at, deleted_by_project_id, created_at, updated_at FROM recurrence_rules ORDER BY id",
 	tasks:
-		"SELECT id, title, notes, status, lifecycle_json, project_id, area_id, priority, estimated_minutes, timebox_cap_minutes, defer_until, scheduled, committed_for_date, hard_deadline_json, warning_lead_days, alert_level, alert_epoch, first_started_at, recurrence_rule_id, occurrence_index, waiting_project_hold_paused, version, conflict_of, deleted_at, created_at, updated_at FROM tasks ORDER BY id",
+		"SELECT id, title, notes, status, lifecycle_json, project_id, area_id, priority, estimated_minutes, timebox_cap_minutes, defer_until, scheduled, committed_for_date, hard_deadline_json, warning_lead_days, alert_level, alert_epoch, first_started_at, recurrence_rule_id, occurrence_index, waiting_project_hold_paused, version, conflict_of, deleted_at, deleted_by_project_id, created_at, updated_at FROM tasks ORDER BY id",
 	task_tags: "SELECT task_id, tag_slug FROM task_tags ORDER BY task_id, tag_slug",
 	task_dependencies:
 		"SELECT upstream_task_id, downstream_task_id FROM task_dependencies ORDER BY upstream_task_id, downstream_task_id",
@@ -186,7 +188,17 @@ export function exportDatabaseToJsonl(
 				`{"kind":"header","formatVersion":${JSONL_FORMAT_VERSION},"schemaVersion":${SCHEMA_VERSION},"exportedAt":${JSON.stringify(exportedAt)}}\n`,
 			);
 
+			const includeEphemeral = options?.includeEphemeral !== false;
+			const ephemeralTables = new Set<TableName>([
+				"domain_events",
+				"alert_states",
+				"alert_deliveries",
+			]);
+
 			for (const table of ALL_TABLE_NAMES) {
+				if (!includeEphemeral && ephemeralTables.has(table)) {
+					continue;
+				}
 				const stmt = db.prepare(EXPORT_QUERIES[table]);
 				const prefix = `{"kind":"row","table":${JSON.stringify(table)},"data":`;
 				let count = 0;
@@ -253,15 +265,19 @@ function parseAndValidateJsonl(jsonlPath: string): ParsedJsonlData {
 	if (!isRecord(headerObj)) {
 		throw new StorageError("INVALID_JSONL_HEADER", "JSONL header must be a JSON object.");
 	}
+	const schemaVer = headerObj["schemaVersion"];
 	if (
 		headerObj["kind"] !== "header" ||
 		headerObj["formatVersion"] !== JSONL_FORMAT_VERSION ||
-		(headerObj["schemaVersion"] !== 1 && headerObj["schemaVersion"] !== SCHEMA_VERSION) ||
+		typeof schemaVer !== "number" ||
+		!Number.isInteger(schemaVer) ||
+		schemaVer < 1 ||
+		schemaVer > SCHEMA_VERSION ||
 		!isIsoUtc(headerObj["exportedAt"])
 	) {
 		throw new StorageError(
 			"INVALID_JSONL_HEADER",
-			`Invalid JSONL header: expected kind='header', formatVersion=1, schemaVersion in [1,${SCHEMA_VERSION}], valid exportedAt.`,
+			`Invalid JSONL header: expected kind='header', formatVersion=1, schemaVersion in [1..${SCHEMA_VERSION}], valid exportedAt.`,
 			{ header: headerObj },
 		);
 	}
@@ -576,8 +592,8 @@ function insertImportedData(db: DatabaseSync, data: ParsedJsonlData): void {
 			relative_offsets_json, deadline_spec_json, anchor_tz, project_id, area_id,
 			tags_json, priority, estimated_minutes, timebox_cap_minutes, warning_lead_days,
 			alert_level, last_occurrence_index, active, version, conflict_of, deleted_at,
-			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			deleted_by_project_id, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	);
 	for (const row of data.recurrence_rules) {
 		insertRule.run(
@@ -605,6 +621,7 @@ function insertImportedData(db: DatabaseSync, data: ParsedJsonlData): void {
 			row.version,
 			row.conflict_of,
 			row.deleted_at,
+			row.deleted_by_project_id,
 			row.created_at,
 			row.updated_at,
 		);
@@ -616,8 +633,8 @@ function insertImportedData(db: DatabaseSync, data: ParsedJsonlData): void {
 			estimated_minutes, timebox_cap_minutes, defer_until, scheduled, committed_for_date,
 			hard_deadline_json, warning_lead_days, alert_level, alert_epoch, first_started_at,
 			recurrence_rule_id, occurrence_index, waiting_project_hold_paused, version,
-			conflict_of, deleted_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			conflict_of, deleted_at, deleted_by_project_id, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	);
 	for (const row of data.tasks) {
 		insertTask.run(
@@ -645,6 +662,7 @@ function insertImportedData(db: DatabaseSync, data: ParsedJsonlData): void {
 			row.version,
 			row.conflict_of,
 			row.deleted_at,
+			row.deleted_by_project_id,
 			row.created_at,
 			row.updated_at,
 		);
@@ -762,6 +780,15 @@ function insertImportedData(db: DatabaseSync, data: ParsedJsonlData): void {
 			{ violations: fkViolations },
 		);
 	}
+
+	const invariantResult = checkDomainInvariants(loadDomainSnapshot(db));
+	if (!invariantResult.ok) {
+		throw new StorageError(
+			"INVALID_JSONL_RECORD",
+			`Imported JSONL violates domain invariant ${invariantResult.violations[0]?.invariant ?? "UNKNOWN"}: ${invariantResult.violations[0]?.message ?? ""}`,
+			{ violations: invariantResult.violations },
+		);
+	}
 }
 
 export function importJsonlToDatabaseFile(
@@ -782,7 +809,7 @@ export function importJsonlToDatabaseFile(
 	}
 
 	let backupPath: string | null = null;
-	if (inspection.isNonEmpty && replace) {
+	if (inspection.isNonEmpty && replace && options?.createSafetyBackup !== false) {
 		const backupDir = options?.backupDir ?? path.dirname(dbPath);
 		backupPath = createSafetyBackup(dbPath, backupDir);
 	}

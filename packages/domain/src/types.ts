@@ -412,6 +412,7 @@ export interface RecurrenceRule {
 	readonly version: number;
 	readonly conflictOf: RecurrenceRuleId | null;
 	readonly deletedAt: IsoUtc | null;
+	readonly deletedByProjectId?: ProjectId | null | undefined;
 	readonly createdAt: IsoUtc;
 	readonly updatedAt: IsoUtc;
 }
@@ -461,6 +462,7 @@ export interface Task {
 	readonly version: number;
 	readonly conflictOf: TaskId | null;
 	readonly deletedAt: IsoUtc | null;
+	readonly deletedByProjectId?: ProjectId | null | undefined;
 	readonly createdAt: IsoUtc;
 	readonly updatedAt: IsoUtc;
 }
@@ -582,6 +584,9 @@ export interface MutationBundle {
 	readonly changedRecurrenceRules: readonly RecurrenceRule[];
 	readonly addedDependencies: readonly TaskDependency[];
 	readonly removedDependencies: readonly TaskDependency[];
+	readonly hardDeletedTaskIds?: readonly TaskId[] | undefined;
+	readonly hardDeletedProjectIds?: readonly ProjectId[] | undefined;
+	readonly hardDeletedRecurrenceRuleIds?: readonly RecurrenceRuleId[] | undefined;
 	readonly settingsChanged: boolean;
 }
 
@@ -724,6 +729,10 @@ export type TaskCommand =
 			readonly restoreToInbox?: boolean | undefined;
 	  }
 	| {
+			readonly kind: "HardDeleteTask";
+			readonly taskId: TaskId;
+	  }
+	| {
 			readonly kind: "RecordTaskConflict";
 			readonly originalTaskId: TaskId;
 			readonly conflictTaskId: TaskId;
@@ -776,6 +785,10 @@ export type ProjectCommand =
 	  }
 	| {
 			readonly kind: "RestoreProject";
+			readonly projectId: ProjectId;
+	  }
+	| {
+			readonly kind: "HardDeleteProject";
 			readonly projectId: ProjectId;
 	  };
 
@@ -861,6 +874,10 @@ export type RecurrenceCommand =
 	  }
 	| {
 			readonly kind: "RestoreRecurrenceRule";
+			readonly ruleId: RecurrenceRuleId;
+	  }
+	| {
+			readonly kind: "HardDeleteRecurrenceRule";
 			readonly ruleId: RecurrenceRuleId;
 	  };
 

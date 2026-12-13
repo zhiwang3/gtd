@@ -1336,7 +1336,7 @@ try {
 				}),
 			);
 			expect(delProj.project.deletedAt).not.toBeNull();
-			expect(delProj.project.version).toBe(3); // 1 -> 2 (Dropped) -> 3 (SoftDeleted)
+			expect(delProj.project.version).toBe(2); // 1 -> 2 (SoftDeleted with cascade)
 
 			must(app.softDeleteRecurrenceRule({ ruleId: "r-app-open", expectedVersion: 1 }));
 			must(app.softDeleteRecurrenceRule({ ruleId: "r-app-stand", expectedVersion: 1 }));
@@ -1367,19 +1367,19 @@ try {
 
 			// Valid restoreProject
 			const restoredProj = must(
-				app.restoreProject({ projectId: projClosed.id, expectedVersion: 3 }),
+				app.restoreProject({ projectId: projClosed.id, expectedVersion: 2 }),
 			);
 			expect(restoredProj.project.deletedAt).toBeNull();
 			expect(restoredProj.project.status).toBe("Active");
 			expect(restoredProj.project.droppedAt).toBeNull();
 			expect(restoredProj.project.completedAt).toBeNull();
 			expect(restoredProj.project.areaId).toBeNull();
-			expect(restoredProj.project.version).toBe(4);
-			expect(restoredProj.bundle.events.map((e) => e.eventType)).toEqual(["ProjectRestored"]);
+			expect(restoredProj.project.version).toBe(3);
+			expect(restoredProj.bundle.events.some((e) => e.eventType === "ProjectRestored")).toBe(true);
 
 			// Idempotent restoreProject
 			const idemProj = must(app.restoreProject({ projectId: projClosed.id }));
-			expect(idemProj.project.version).toBe(4);
+			expect(idemProj.project.version).toBe(3);
 			expect(idemProj.bundle.events).toHaveLength(0);
 
 			// Valid restoreRecurrenceRule (project-bound aligns alertLevel, standalone clears deleted areaId)
@@ -1414,7 +1414,8 @@ try {
 			const reloadedProj = reloaded.projects.find((p) => p.id === projClosed.id)!;
 			expect(reloadedProj.status).toBe("Active");
 			expect(reloadedProj.deletedAt).toBeNull();
-			expect(reloaded.tasks.find((t) => t.id === "t-pc-1")!.lifecycle.status).toBe("Dropped");
+			expect(reloaded.tasks.find((t) => t.id === "t-pc-1")!.lifecycle.status).toBe("Inbox");
+			expect(reloaded.tasks.find((t) => t.id === "t-pc-1")!.deletedAt).toBeNull();
 			const reloadedOpenRule = reloaded.recurrenceRules.find((r) => r.id === "r-app-open")!;
 			expect(reloadedOpenRule.active).toBe(true);
 			expect(reloadedOpenRule.deletedAt).toBeNull();

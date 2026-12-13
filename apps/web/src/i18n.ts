@@ -708,6 +708,10 @@ export interface Translations {
 		readonly restoreBtn: string;
 		readonly restoreProjectFailed: string;
 		readonly restoreRuleFailed: string;
+		readonly hardDeleteBtn: string;
+		readonly confirmHardDeleteBtn: string;
+		readonly hardDeleteFailed: string;
+		readonly abandonedBadge: string;
 	};
 	readonly settings: {
 		readonly areasHeading: string;

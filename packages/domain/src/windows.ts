@@ -396,6 +396,13 @@ export function buildLookaheadWindow(
 	const nowMs = Date.parse(clock.nowUtc);
 	const horizonEndDate = addCalendarDays(clock.localDate, snapshot.settings.lookaheadHorizonDays);
 	const horizonEndMs = Date.parse(resolveLocalDateTimeInTz(horizonEndDate, "23:59:59", clock.tz));
+	const projectById = new Map<ProjectId, Project>();
+	for (let i = 0; i < snapshot.projects.length; i += 1) {
+		const proj = snapshot.projects[i];
+		if (proj !== undefined) {
+			projectById.set(proj.id, proj);
+		}
+	}
 
 	const warningLeadItems: LookaheadWarningItem[] = [];
 	const scheduledItems: LookaheadScheduledItem[] = [];
@@ -414,6 +421,12 @@ export function buildLookaheadWindow(
 			task.lifecycle.status === "Someday"
 		) {
 			continue;
+		}
+		if (task.projectId !== null) {
+			const proj = projectById.get(task.projectId);
+			if (proj === undefined || proj.deletedAt !== null || proj.status !== "Active") {
+				continue;
+			}
 		}
 
 		if (task.committedForDate === clock.localDate) {
@@ -495,7 +508,7 @@ export function buildLookaheadWindow(
 			project === undefined ||
 			project.deletedAt !== null ||
 			project.conflictOf !== null ||
-			(project.status !== "Active" && project.status !== "OnHold") ||
+			project.status !== "Active" ||
 			project.hardDeadline === null
 		) {
 			continue;

@@ -23,6 +23,9 @@ import {
 	parseDependencyBody,
 	parseExportBody,
 	parseExtendTimeboxBody,
+	parseHardDeleteProjectInput,
+	parseHardDeleteRecurrenceInput,
+	parseHardDeleteTaskInput,
 	parseListEventsQuery,
 	parseResolveConflictBody,
 	parseRestoreProjectBody,
@@ -697,6 +700,21 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 						unwrapDomainResult(app.restoreTask(parseRestoreTaskBody(taskId, body.object))),
 					);
 				}
+				case "permanent": {
+					if (method !== "DELETE") {
+						return { statusCode: 405, body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use DELETE /tasks/:id/permanent." } }, headers: { Allow: "DELETE" } };
+					}
+					const body = await readJsonBody(req, maxBodyBytes, true);
+					const outcome = unwrapDomainResult(
+						app.hardDeleteTask(
+							parseHardDeleteTaskInput(taskId, body.object, url.searchParams, body.isEmpty),
+						),
+					);
+					return {
+						statusCode: 200,
+						body: { deletedId: outcome.deletedId, events: outcome.bundle.events },
+					};
+				}
 				case "resolve-conflict": {
 					if (method !== "POST") {
 						return { statusCode: 405, body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use POST /tasks/:id/resolve-conflict." } }, headers: { Allow: "POST" } };
@@ -825,6 +843,34 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 				statusCode: 200,
 				body: {
 					project: outcome.project,
+					changedTasks: outcome.bundle.changedTasks,
+					changedRecurrenceRules: outcome.bundle.changedRecurrenceRules,
+					events: outcome.bundle.events,
+				},
+			};
+		}
+
+		if (segments.length === 3 && segments[0] === "projects" && segments[2] === "permanent") {
+			if (method !== "DELETE") {
+				return {
+					statusCode: 405,
+					body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use DELETE /projects/:id/permanent." } },
+					headers: { Allow: "DELETE" },
+				};
+			}
+			const projectId = segments[1]!;
+			const body = await readJsonBody(req, maxBodyBytes, true);
+			const outcome = unwrapDomainResult(
+				app.hardDeleteProject(
+					parseHardDeleteProjectInput(projectId, body.object, url.searchParams, body.isEmpty),
+				),
+			);
+			return {
+				statusCode: 200,
+				body: {
+					deletedId: outcome.deletedId,
+					changedTasks: outcome.bundle.changedTasks,
+					changedRecurrenceRules: outcome.bundle.changedRecurrenceRules,
 					events: outcome.bundle.events,
 				},
 			};
@@ -900,7 +946,11 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 				);
 				return {
 					statusCode: 200,
-					body: { rule: outcome.rule, events: outcome.bundle.events },
+					body: {
+						rule: outcome.rule,
+						changedTasks: outcome.bundle.changedTasks,
+						events: outcome.bundle.events,
+					},
 				};
 			}
 			if (method === "DELETE") {
@@ -941,6 +991,33 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 				statusCode: 200,
 				body: {
 					rule: outcome.rule,
+					events: outcome.bundle.events,
+				},
+			};
+		}
+
+		if (segments.length === 3 && segments[0] === "recurrence" && segments[2] === "permanent") {
+			if (method !== "DELETE") {
+				return {
+					statusCode: 405,
+					body: {
+						error: { code: "METHOD_NOT_ALLOWED", message: "Use DELETE /recurrence/:id/permanent." },
+					},
+					headers: { Allow: "DELETE" },
+				};
+			}
+			const ruleId = segments[1]!;
+			const body = await readJsonBody(req, maxBodyBytes, true);
+			const outcome = unwrapDomainResult(
+				app.hardDeleteRecurrenceRule(
+					parseHardDeleteRecurrenceInput(ruleId, body.object, url.searchParams, body.isEmpty),
+				),
+			);
+			return {
+				statusCode: 200,
+				body: {
+					deletedId: outcome.deletedId,
+					changedTasks: outcome.bundle.changedTasks,
 					events: outcome.bundle.events,
 				},
 			};
@@ -1023,7 +1100,7 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 			const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gtd-web-export-"));
 			const tmpPath = path.join(tmpDir, "backup.jsonl");
 			try {
-				const result = app.exportJsonl(tmpPath);
+				const result = app.exportJsonl(tmpPath, { includeEphemeral: false });
 				const jsonl = fs.readFileSync(tmpPath, "utf8");
 				return {
 					statusCode: 200,
@@ -1057,7 +1134,7 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 			const tmpPath = path.join(tmpDir, "import.jsonl");
 			try {
 				fs.writeFileSync(tmpPath, rawJsonl, "utf8");
-				const result = app.importJsonl(tmpPath, { replace: true });
+				const result = app.importJsonl(tmpPath, { replace: true, createSafetyBackup: false });
 				const snap = app.getSnapshot();
 				onSettingsUpdated?.(snap.settings);
 				return {

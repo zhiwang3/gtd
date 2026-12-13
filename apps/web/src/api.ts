@@ -349,6 +349,7 @@ export interface GtdApiClient {
 		payload?: { readonly expectedVersion?: number | undefined; readonly seriesAction?: SeriesEndAction | undefined },
 	): Promise<TaskMutationResponse>;
 	restoreTask(taskId: TaskId, payload?: RestoreTaskPayload): Promise<TaskMutationResponse>;
+	hardDeleteTask(taskId: TaskId, expectedVersion?: number): Promise<{ readonly deletedId: string }>;
 	resolveConflict(originalTaskId: TaskId, payload: ResolveConflictPayload): Promise<{ readonly originalTask: Task; readonly conflictTask: Task }>;
 	addDependency(upstreamTaskId: TaskId, downstreamTaskId: TaskId): Promise<{ readonly dependency: TaskDependency }>;
 	removeDependency(upstreamTaskId: TaskId, downstreamTaskId: TaskId): Promise<{ readonly dependency: TaskDependency }>;
@@ -363,6 +364,10 @@ export interface GtdApiClient {
 		projectId: ProjectId,
 		expectedVersion?: number,
 	): Promise<{ readonly project: Project }>;
+	hardDeleteProject(
+		projectId: ProjectId,
+		expectedVersion?: number,
+	): Promise<{ readonly deletedId: string }>;
 	createRecurrence(payload: CreateRecurrencePayload): Promise<{ readonly rule: RecurrenceRule; readonly firstTask: Task }>;
 	updateRecurrence(
 		ruleId: RecurrenceRuleId,
@@ -376,6 +381,10 @@ export interface GtdApiClient {
 		ruleId: RecurrenceRuleId,
 		expectedVersion?: number,
 	): Promise<{ readonly rule: RecurrenceRule }>;
+	hardDeleteRecurrence(
+		ruleId: RecurrenceRuleId,
+		expectedVersion?: number,
+	): Promise<{ readonly deletedId: string }>;
 	createArea(payload: {
 		readonly id?: string | undefined;
 		readonly name: string;
@@ -480,6 +489,12 @@ export function createGtdApiClient(
 			request("DELETE", `/tasks/${encodeURIComponent(taskId)}`, payload ?? {}),
 		restoreTask: (taskId, payload) =>
 			request("POST", `/tasks/${encodeURIComponent(taskId)}/restore`, payload ?? {}),
+		hardDeleteTask: (taskId, expectedVersion) =>
+			request(
+				"DELETE",
+				`/tasks/${encodeURIComponent(taskId)}/permanent`,
+				expectedVersion !== undefined ? { expectedVersion } : {},
+			),
 		resolveConflict: (originalTaskId, payload) =>
 			request("POST", `/tasks/${encodeURIComponent(originalTaskId)}/resolve-conflict`, payload),
 		addDependency: (upstreamTaskId, downstreamTaskId) =>
@@ -499,6 +514,12 @@ export function createGtdApiClient(
 				`/projects/${encodeURIComponent(projectId)}/restore`,
 				expectedVersion !== undefined ? { expectedVersion } : {},
 			),
+		hardDeleteProject: (projectId, expectedVersion) =>
+			request(
+				"DELETE",
+				`/projects/${encodeURIComponent(projectId)}/permanent`,
+				expectedVersion !== undefined ? { expectedVersion } : {},
+			),
 		createRecurrence: (payload) => request("POST", "/recurrence", payload),
 		updateRecurrence: (ruleId, payload) =>
 			request("PATCH", `/recurrence/${encodeURIComponent(ruleId)}`, payload),
@@ -512,6 +533,12 @@ export function createGtdApiClient(
 			request(
 				"POST",
 				`/recurrence/${encodeURIComponent(ruleId)}/restore`,
+				expectedVersion !== undefined ? { expectedVersion } : {},
+			),
+		hardDeleteRecurrence: (ruleId, expectedVersion) =>
+			request(
+				"DELETE",
+				`/recurrence/${encodeURIComponent(ruleId)}/permanent`,
 				expectedVersion !== undefined ? { expectedVersion } : {},
 			),
 		createArea: (payload) => request("POST", "/areas", payload),

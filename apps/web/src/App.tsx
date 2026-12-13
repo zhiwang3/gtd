@@ -18,6 +18,7 @@ import {
 	type DomainSnapshot,
 	type IsoUtc,
 	type LookaheadWindow,
+	type Project,
 	type ProjectId,
 	type RecurrenceRule,
 	type RecurrenceRuleId,
@@ -436,6 +437,20 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		[api, runMutation],
 	);
 
+	const handleCompleteProject = useCallback(
+		async (project: Project): Promise<void> => {
+			await runMutation(() =>
+				api.transitionProject(project.id, {
+					targetStatus: "Completed",
+					expectedVersion: project.version,
+					childDisposition: "complete_remaining",
+					recurrenceDisposition: "end_series",
+				}),
+			);
+		},
+		[api, runMutation],
+	);
+
 	const handleSoftDeleteTaskEntity = useCallback(
 		async (task: Task): Promise<void> => {
 			await runMutation(() =>
@@ -452,7 +467,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 		async (task: Task): Promise<void> => {
 			await runMutation(async () => {
 				let targetVersion = task.version;
-				if (task.lifecycle.status === "Waiting" || task.lifecycle.status === "InProgress") {
+				if (task.lifecycle.status === "InProgress") {
 					const res = await api.transitionTask(task.id, {
 						targetStatus: "Active",
 						expectedVersion: task.version,
@@ -890,6 +905,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
 						onSoftDeleteTask={handleSoftDeleteTaskEntity}
+						onCompleteProject={handleCompleteProject}
 						onTogglePriority={handleTogglePriority}
 						onOpenTask={(taskId) => setSelectedTaskId(taskId)}
 						onOpenProject={(projectId) => setSelectedProjectId(projectId)}
@@ -906,6 +922,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 							runMutation(() => api.transitionTask(taskId, payload)).then(() => undefined)
 						}
 						onCompleteTask={handleCompleteTask}
+						onCompleteProject={handleCompleteProject}
 						onAddToToday={handleReviewAddToToday}
 						onMoveToInactive={handleReviewMoveToInactive}
 						onSoftDeleteTask={handleSoftDeleteTaskEntity}
@@ -925,6 +942,7 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						clock={clock}
 						onCreateProjectTask={handleCreateProjectTask}
 						onCompleteTask={handleCompleteTask}
+						onCompleteProject={handleCompleteProject}
 						onAddToToday={handleReviewAddToToday}
 						onMoveToInactive={handleReviewMoveToInactive}
 						onTransitionTask={(taskId, payload) =>
@@ -948,6 +966,19 @@ function AppShell({ api: apiProp, initialTab = "today", pollAlertsMs = 2000 }: A
 						}
 						onRestoreRecurrence={(ruleId: RecurrenceRuleId, expectedVersion?: number) =>
 							runMutation(() => api.restoreRecurrence(ruleId, expectedVersion)).then(
+								() => undefined,
+							)
+						}
+						onHardDeleteTask={(taskId: TaskId, expectedVersion?: number) =>
+							runMutation(() => api.hardDeleteTask(taskId, expectedVersion)).then(() => undefined)
+						}
+						onHardDeleteProject={(projectId: ProjectId, expectedVersion?: number) =>
+							runMutation(() => api.hardDeleteProject(projectId, expectedVersion)).then(
+								() => undefined,
+							)
+						}
+						onHardDeleteRecurrence={(ruleId: RecurrenceRuleId, expectedVersion?: number) =>
+							runMutation(() => api.hardDeleteRecurrence(ruleId, expectedVersion)).then(
 								() => undefined,
 							)
 						}

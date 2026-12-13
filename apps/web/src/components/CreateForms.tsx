@@ -164,6 +164,7 @@ export interface TaskCreateFormProps {
 	readonly alwaysExpanded?: boolean | undefined;
 	readonly onCaptureTask: (payload: CaptureTaskPayload) => Promise<void>;
 	readonly onCaptureClarifiedTask?: ((payload: CaptureClarifiedTaskPayload) => Promise<void>) | undefined;
+	readonly onCreated?: (() => void) | undefined;
 }
 
 export function TaskCreateForm({
@@ -175,6 +176,7 @@ export function TaskCreateForm({
 	alwaysExpanded = false,
 	onCaptureTask,
 	onCaptureClarifiedTask,
+	onCreated,
 }: TaskCreateFormProps) {
 	const { t } = useI18n();
 	const [taskExpanded, setTaskExpanded] = useState(alwaysExpanded);
@@ -239,6 +241,7 @@ export function TaskCreateForm({
 				});
 				setInlineTitle("");
 				setInlineSuccess(t.inbox.createdAndRouted(t.inbox.destInbox));
+				onCreated?.();
 			} catch (err) {
 				setInlineError(err instanceof Error ? err.message : t.quickCapture.failed);
 			} finally {
@@ -321,6 +324,7 @@ export function TaskCreateForm({
 			setInlineWarningLeadDays("");
 			setInlineFollowUpAt("");
 			setInlineSuccess(t.inbox.createdAndRouted(destLabel));
+			onCreated?.();
 		} catch (err) {
 			setInlineError(err instanceof Error ? err.message : t.quickCapture.failed);
 		} finally {
@@ -541,11 +545,6 @@ export function TaskCreateForm({
 								id={`${idPrefix}-alert`}
 								testId="inline-qc-alert"
 								enabled={inlinePopupAlert}
-								inheritedHint={
-									selectedInlineProject !== null
-										? t.taskEditor.derivedFromProject(selectedInlineProject.title)
-										: undefined
-								}
 								onChange={setInlinePopupAlert}
 							/>
 						</div>
@@ -572,6 +571,7 @@ export interface ProjectCreateFormProps {
 	readonly defaultAlertLevel?: AlertLevel | undefined;
 	readonly alwaysExpanded?: boolean | undefined;
 	readonly onCreateProject: (payload: CreateProjectPayload) => Promise<void>;
+	readonly onCreated?: (() => void) | undefined;
 }
 
 export function ProjectCreateForm({
@@ -579,6 +579,7 @@ export function ProjectCreateForm({
 	defaultAlertLevel = "Silent",
 	alwaysExpanded = false,
 	onCreateProject,
+	onCreated,
 }: ProjectCreateFormProps) {
 	const { t } = useI18n();
 	const [projExpanded, setProjExpanded] = useState(alwaysExpanded);
@@ -624,6 +625,7 @@ export function ProjectCreateForm({
 				});
 				setProjTitle("");
 				setProjSuccess(t.inbox.createdAndRouted(t.inbox.destBrowseProjects));
+				onCreated?.();
 			} catch (err) {
 				setProjError(err instanceof Error ? err.message : "Failed to create project.");
 			} finally {
@@ -683,6 +685,7 @@ export function ProjectCreateForm({
 			setProjDeadline(createEmptyDeadlineDraft(DEFAULT_BEIJING_TZ));
 			setProjWarningLeadDays("");
 			setProjSuccess(t.inbox.createdAndRouted(projDest));
+			onCreated?.();
 		} catch (err) {
 			setProjError(err instanceof Error ? err.message : "Failed to create project.");
 		} finally {
@@ -850,6 +853,7 @@ export interface RecurrenceCreateFormProps {
 		ruleId: RecurrenceRuleId,
 		payload: UpdateRecurrencePayload,
 	) => Promise<RecurrenceRule | void>;
+	readonly onCreated?: (() => void) | undefined;
 }
 
 export function RecurrenceCreateForm({
@@ -858,6 +862,7 @@ export function RecurrenceCreateForm({
 	defaultAlertLevel = "Silent",
 	onCreateRecurrence,
 	onUpdateRecurrence,
+	onCreated,
 }: RecurrenceCreateFormProps) {
 	const { t } = useI18n();
 	const [recTitle, setRecTitle] = useState("");
@@ -933,7 +938,7 @@ export function RecurrenceCreateForm({
 					expectedVersion: createdRule.version,
 				});
 			}
-			const recDest = !recActive ? t.inbox.destReviewInactive : t.inbox.destBrowseRecurrences;
+			const recDest = t.inbox.destBrowseRecurrences;
 			setRecTitle("");
 			setRecNotes("");
 			setRecProjectId("");
@@ -945,6 +950,7 @@ export function RecurrenceCreateForm({
 			setRecEvery("1");
 			setRecUnit("week");
 			setRecSuccess(t.inbox.createdAndRouted(recDest));
+			onCreated?.();
 		} catch (err) {
 			setRecError(err instanceof Error ? err.message : "Failed to create recurrence series.");
 		} finally {
