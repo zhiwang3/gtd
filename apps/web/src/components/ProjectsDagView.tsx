@@ -30,6 +30,9 @@ import {
 	type BrowseSortBy,
 } from "../sort.js";
 import { AlertColorBar, projectHasDate, taskHasDate } from "./AlertColorBar.js";
+import { AdaptiveMasterDetail } from "./adaptive/AdaptiveMasterDetail.js";
+import { useViewportMode } from "../hooks/useViewportMode.js";
+import { getPlatformLayoutConfig } from "../platform/layout-config.js";
 import { CompleteCircleButton } from "./CompleteCircleButton.js";
 import { ItemSubtitle } from "./ItemSubtitle.js";
 import { PaginatedList } from "./PaginatedList.js";
@@ -98,8 +101,11 @@ export function ProjectsDagView({
 	onOpenRecurrence,
 }: ProjectsDagViewProps) {
 	const { lang, t } = useI18n();
+	const viewportMode = useViewportMode();
+	const masterDetailMode = getPlatformLayoutConfig(viewportMode).masterDetailMode;
 
 	const [subTab, setSubTab] = useState<BrowseSubTab>("projects");
+	const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 	const [search, setSearch] = useState("");
 	const [starredOnly, setStarredOnly] = useState(false);
 	const [sortBy, setSortBy] = useState<BrowseSortBy>(() => loadBrowseSort());
@@ -604,7 +610,10 @@ export function ProjectsDagView({
 						aria-selected={subTab === "projects"}
 						data-testid="browse-subtab-projects"
 						className={`subtab ${subTab === "projects" ? "subtab-active" : ""}`}
-						onClick={() => setSubTab("projects")}
+						onClick={() => {
+							setSubTab("projects");
+							setMobileDetailOpen(false);
+						}}
 					>
 						{t.projects.subtabProjects(openProjects.length)}
 					</button>
@@ -614,7 +623,10 @@ export function ProjectsDagView({
 						aria-selected={subTab === "tasks"}
 						data-testid="browse-subtab-tasks"
 						className={`subtab ${subTab === "tasks" ? "subtab-active" : ""}`}
-						onClick={() => setSubTab("tasks")}
+						onClick={() => {
+							setSubTab("tasks");
+							setMobileDetailOpen(false);
+						}}
 					>
 						{t.projects.subtabTasks(openStandaloneTasks.length)}
 					</button>
@@ -624,7 +636,10 @@ export function ProjectsDagView({
 						aria-selected={subTab === "recurrences"}
 						data-testid="browse-subtab-recurrences"
 						className={`subtab ${subTab === "recurrences" ? "subtab-active" : ""}`}
-						onClick={() => setSubTab("recurrences")}
+						onClick={() => {
+							setSubTab("recurrences");
+							setMobileDetailOpen(false);
+						}}
 					>
 						{t.projects.subtabRecurrences(filteredRules.length)}
 					</button>
@@ -634,7 +649,10 @@ export function ProjectsDagView({
 						aria-selected={subTab === "closed"}
 						data-testid="browse-subtab-closed"
 						className={`subtab ${subTab === "closed" ? "subtab-active" : ""}`}
-						onClick={() => setSubTab("closed")}
+						onClick={() => {
+							setSubTab("closed");
+							setMobileDetailOpen(false);
+						}}
 					>
 						{t.projects.subtabClosed(closedItems.length)}
 					</button>
@@ -644,7 +662,10 @@ export function ProjectsDagView({
 						aria-selected={subTab === "trash"}
 						data-testid="browse-subtab-trash"
 						className={`subtab ${subTab === "trash" ? "subtab-active" : ""}`}
-						onClick={() => setSubTab("trash")}
+						onClick={() => {
+							setSubTab("trash");
+							setMobileDetailOpen(false);
+						}}
 					>
 						{t.projects.subtabTrash(totalDeletedCount)}
 					</button>
@@ -653,7 +674,13 @@ export function ProjectsDagView({
 
 			{/* 1. Projects Master-Detail Sub-tab */}
 			{subTab === "projects" ? (
-				<div className="project-master-detail" data-testid="browse-projects-panel">
+				<AdaptiveMasterDetail
+					mode={masterDetailMode}
+					hasSelection={selectedProject !== null}
+					showDetailOnMobile={mobileDetailOpen}
+					onBackToList={() => setMobileDetailOpen(false)}
+					backLabel={t.projects.backToProjects}
+					listContent={
 					<div className="panel" data-testid="projects-list-panel">
 						<PaginatedList
 							items={openProjects}
@@ -670,12 +697,14 @@ export function ProjectsDagView({
 										data-testid={`project-card-${proj.id}`}
 										onClick={() => {
 											setSelectedProjectId(proj.id);
+											setMobileDetailOpen(true);
 											setNewTaskError(null);
 										}}
 										onKeyDown={(e) => {
 											if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
 												e.preventDefault();
 												setSelectedProjectId(proj.id);
+												setMobileDetailOpen(true);
 												setNewTaskError(null);
 											}
 										}}
@@ -714,7 +743,8 @@ export function ProjectsDagView({
 							}}
 						/>
 					</div>
-
+					}
+					detailContent={
 					<div className="panel" data-testid="project-detail-panel">
 						{selectedProject === null ? (
 							<p className="empty-state">{t.projects.selectProjectHint}</p>
@@ -884,7 +914,8 @@ export function ProjectsDagView({
 							</>
 						)}
 					</div>
-				</div>
+					}
+				/>
 			) : null}
 
 			{/* 2. Standalone Open Tasks Sub-tab */}

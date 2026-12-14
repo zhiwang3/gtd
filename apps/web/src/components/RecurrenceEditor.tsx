@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import type {
 	AreaId,
 	ClockContext,
@@ -15,6 +15,7 @@ import type { UpdateRecurrencePayload } from "../api.js";
 import { DEFAULT_AREA_ID } from "../areas.js";
 import { useI18n } from "../i18n.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
+import { AdaptiveSheet } from "./adaptive/AdaptiveSheet.js";
 import { DatePicker } from "./DatePicker.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 import { DraftPriorityStarButton } from "./PriorityStarButton.js";
@@ -24,6 +25,7 @@ import { UiHint } from "./UiHint.js";
 
 export interface RecurrenceEditorProps {
 	readonly rule: RecurrenceRule | null;
+	readonly sessionId?: number | undefined;
 	readonly projects: readonly Project[];
 	readonly clock: ClockContext;
 	readonly onClose: () => void;
@@ -43,7 +45,7 @@ export function RecurrenceEditor(props: RecurrenceEditorProps) {
 	}
 	return (
 		<RecurrenceEditorContent
-			key={`${props.rule.id}:${props.rule.version}:${String(props.rule.active)}`}
+			key={`${props.rule.id}:${props.sessionId ?? 0}`}
 			{...props}
 			rule={props.rule}
 		/>
@@ -59,6 +61,7 @@ function RecurrenceEditorContent({
 	onSoftDeleteRecurrence,
 }: Omit<RecurrenceEditorProps, "rule"> & { readonly rule: RecurrenceRule }) {
 	const { lang, t } = useI18n();
+	const baseVersionRef = useRef(rule.version);
 
 	const boundProj =
 		rule.projectId !== null ? (projects.find((p) => p.id === rule.projectId) ?? null) : null;
@@ -131,7 +134,7 @@ function RecurrenceEditorContent({
 		setBusy(true);
 		try {
 			await onUpdateRecurrence(rule.id, {
-				expectedVersion: rule.version,
+				expectedVersion: baseVersionRef.current,
 				title: trimmedTitle,
 				notes,
 				mode: rule.mode,
@@ -157,7 +160,7 @@ function RecurrenceEditorContent({
 		setError(null);
 		setBusy(true);
 		try {
-			await onSoftDeleteRecurrence(rule.id, rule.version);
+			await onSoftDeleteRecurrence(rule.id, baseVersionRef.current);
 			onClose();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to delete recurrence rule.");
@@ -167,50 +170,50 @@ function RecurrenceEditorContent({
 	}
 
 	return (
-		<div className="modal-backdrop" role="presentation" onClick={onClose}>
-			<div
-				className="modal-card task-editor-card"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="recurrence-editor-heading"
-				data-testid="recurrence-editor-modal"
-				onClick={(e) => e.stopPropagation()}
-			>
-				<div className="modal-header">
-					<div className="task-title-line">
-						<h2
-							id="recurrence-editor-heading"
-							data-i18n-key={import.meta.env.DEV ? "recurrenceEditor.heading" : undefined}
-						>
-							{t.recurrenceEditor.heading}
-						</h2>
-						<UiBadge
-							category="entityType"
-							i18nKey="recurrenceEditor.entityBadge"
-							className="badge badge-neutral"
-							testId="recurrence-editor-entity-badge"
-						>
-							{t.recurrenceEditor.entityBadge}
-						</UiBadge>
-					</div>
-					<div className="btn-row">
-						<DraftPriorityStarButton
-							priority={priority}
-							onToggle={setPriority}
-							disabled={isDeleted || busy}
-							testId="recurrence-editor-priority-star"
-						/>
-						<button
-							type="button"
-							className="btn btn-ghost btn-sm"
-							aria-label={t.recurrenceEditor.closeAria}
-							data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
-							onClick={onClose}
-						>
-							{t.common.close}
-						</button>
-					</div>
+		<AdaptiveSheet
+			open={true}
+			onClose={onClose}
+			ariaLabelledBy="recurrence-editor-heading"
+			testId="recurrence-editor-modal"
+			cardClassName="task-editor-card"
+		>
+			<div className="modal-header">
+				<div className="task-title-line">
+					<h2
+						id="recurrence-editor-heading"
+						data-i18n-key={import.meta.env.DEV ? "recurrenceEditor.heading" : undefined}
+					>
+						{t.recurrenceEditor.heading}
+					</h2>
+					<UiBadge
+						category="entityType"
+						i18nKey="recurrenceEditor.entityBadge"
+						className="badge badge-neutral"
+						testId="recurrence-editor-entity-badge"
+					>
+						{t.recurrenceEditor.entityBadge}
+					</UiBadge>
 				</div>
+				<div className="btn-row">
+					<DraftPriorityStarButton
+						priority={priority}
+						onToggle={setPriority}
+						disabled={isDeleted || busy}
+						testId="recurrence-editor-priority-star"
+					/>
+					<button
+						type="button"
+						className="btn btn-ghost btn-sm"
+						aria-label={t.recurrenceEditor.closeAria}
+						data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
+						onClick={onClose}
+					>
+						{t.common.close}
+					</button>
+				</div>
+			</div>
+
+			<div className="sheet-scroll-body">
 
 				{isBoundClosedProject ? (
 					<UiHint
@@ -466,6 +469,6 @@ function RecurrenceEditorContent({
 					</div>
 				</form>
 			</div>
-		</div>
+		</AdaptiveSheet>
 	);
 }

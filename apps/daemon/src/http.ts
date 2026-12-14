@@ -399,6 +399,8 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 		throw new DaemonError("INVALID_CONFIG", "Daemon HTTP server requires a non-empty authToken.");
 	}
 	const extraAllowedOrigins = new Set(options.allowedOrigins ?? []);
+	let importEpoch = 0;
+	const getDataRevision = (): string => `${importEpoch}:${app.getLatestEventSeq()}`;
 
 	const server = http.createServer((req, res) => {
 		void handleRequest(req, res);
@@ -542,7 +544,7 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 				return { statusCode: 405, body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use GET /health." } }, headers: { Allow: "GET" } };
 			}
 			app.getSettings();
-			return { statusCode: 200, body: getHealthSnapshot(boundPort) };
+			return { statusCode: 200, body: { ...getHealthSnapshot(boundPort), dataRevision: getDataRevision() } };
 		}
 
 		if (segments.length === 2 && segments[0] === "windows") {
@@ -1046,7 +1048,7 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 			if (method !== "GET") {
 				return { statusCode: 405, body: { error: { code: "METHOD_NOT_ALLOWED", message: "Use GET /alerts." } }, headers: { Allow: "GET" } };
 			}
-			return { statusCode: 200, body: alertEngine.getAlertsOverview() };
+			return { statusCode: 200, body: { ...alertEngine.getAlertsOverview(), dataRevision: getDataRevision() } };
 		}
 
 		if (segments.length === 2 && segments[0] === "alerts") {
@@ -1135,6 +1137,7 @@ export function createDaemonHttpServer(options: DaemonHttpServerOptions): http.S
 			try {
 				fs.writeFileSync(tmpPath, rawJsonl, "utf8");
 				const result = app.importJsonl(tmpPath, { replace: true, createSafetyBackup: false });
+				importEpoch += 1;
 				const snap = app.getSnapshot();
 				onSettingsUpdated?.(snap.settings);
 				return {

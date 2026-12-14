@@ -13,6 +13,7 @@ import type {
 	UpdateRecurrencePayload,
 } from "../api.js";
 import { useI18n } from "../i18n.js";
+import { AdaptiveSheet } from "./adaptive/AdaptiveSheet.js";
 import {
 	ProjectCreateForm,
 	RecurrenceCreateForm,
@@ -59,74 +60,69 @@ export function CreateModal({
 	const { t } = useI18n();
 	const [mode, setMode] = useState<CreateModalMode>(initialMode);
 
-	if (!open) {
-		return null;
-	}
-
 	return (
-		<div className="modal-backdrop" role="presentation" onClick={onClose}>
-			<div
-				className="modal-card task-editor-card"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="create-modal-heading"
-				data-testid="create-modal"
-				onClick={(e) => e.stopPropagation()}
-			>
-				<div className="modal-header">
-					<h2
-						id="create-modal-heading"
-						data-i18n-key={import.meta.env.DEV ? "createModal.heading" : undefined}
-					>
-						{t.createModal.heading}
-					</h2>
-					<button
-						type="button"
-						className="btn btn-ghost btn-sm"
-						aria-label={t.createModal.closeAria}
-						data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
-						onClick={onClose}
-					>
-						{t.common.close}
-					</button>
-				</div>
+		<AdaptiveSheet
+			open={open}
+			onClose={onClose}
+			ariaLabelledBy="create-modal-heading"
+			testId="create-modal"
+			cardClassName="task-editor-card"
+		>
+			<div className="modal-header">
+				<h2
+					id="create-modal-heading"
+					data-i18n-key={import.meta.env.DEV ? "createModal.heading" : undefined}
+				>
+					{t.createModal.heading}
+				</h2>
+				<button
+					type="button"
+					className="btn btn-ghost btn-sm"
+					aria-label={t.createModal.closeAria}
+					data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
+					onClick={onClose}
+				>
+					{t.common.close}
+				</button>
+			</div>
 
-				<div className="subtab-bar" role="tablist" aria-label={t.createModal.heading}>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={mode === "quick"}
-						data-testid="new-task-mode-quick"
-						data-i18n-key={import.meta.env.DEV ? "inbox.modeQuick" : undefined}
-						className={`subtab ${mode === "quick" ? "subtab-active" : ""}`}
-						onClick={() => setMode("quick")}
-					>
-						{t.inbox.modeQuick}
-					</button>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={mode === "project"}
-						data-testid="new-task-mode-project"
-						data-i18n-key={import.meta.env.DEV ? "inbox.modeProject" : undefined}
-						className={`subtab ${mode === "project" ? "subtab-active" : ""}`}
-						onClick={() => setMode("project")}
-					>
-						{t.inbox.modeProject}
-					</button>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={mode === "recurrence"}
-						data-testid="new-task-mode-recurrence"
-						data-i18n-key={import.meta.env.DEV ? "inbox.modeRecurrence" : undefined}
-						className={`subtab ${mode === "recurrence" ? "subtab-active" : ""}`}
-						onClick={() => setMode("recurrence")}
-					>
-						{t.inbox.modeRecurrence}
-					</button>
-				</div>
+			<div className="subtab-bar" role="tablist" aria-label={t.createModal.heading}>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={mode === "quick"}
+					data-testid="new-task-mode-quick"
+					data-i18n-key={import.meta.env.DEV ? "inbox.modeQuick" : undefined}
+					className={`subtab ${mode === "quick" ? "subtab-active" : ""}`}
+					onClick={() => setMode("quick")}
+				>
+					{t.inbox.modeQuick}
+				</button>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={mode === "project"}
+					data-testid="new-task-mode-project"
+					data-i18n-key={import.meta.env.DEV ? "inbox.modeProject" : undefined}
+					className={`subtab ${mode === "project" ? "subtab-active" : ""}`}
+					onClick={() => setMode("project")}
+				>
+					{t.inbox.modeProject}
+				</button>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={mode === "recurrence"}
+					data-testid="new-task-mode-recurrence"
+					data-i18n-key={import.meta.env.DEV ? "inbox.modeRecurrence" : undefined}
+					className={`subtab ${mode === "recurrence" ? "subtab-active" : ""}`}
+					onClick={() => setMode("recurrence")}
+				>
+					{t.inbox.modeRecurrence}
+				</button>
+			</div>
 
+			<div className="sheet-scroll-body">
 				{mode === "quick" ? (
 					<TaskCreateForm
 						projects={projects}
@@ -162,6 +158,6 @@ export function CreateModal({
 					/>
 				) : null}
 			</div>
-		</div>
+		</AdaptiveSheet>
 	);
 }

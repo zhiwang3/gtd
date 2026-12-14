@@ -118,6 +118,19 @@ npm test
 
 脚本会优雅停止 Vite 开发服务器以及由本次会话拉起的守护进程。
 
+## 移动端 PWA 与 Tailscale Serve 零公网同步
+
+在 iPhone（如 iPhone 15 Pro）通过 Tailscale 私有内网访问桌面端同一份 SQLite 数据，无需暴露任何公网端口：
+
+1. 在 Windows 宿主机运行一键启动脚本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/start-mobile-host.ps1
+```
+
+2. 脚本会以幂等方式拉起绑定在 `127.0.0.1` 的守护进程与 `vite preview`（`127.0.0.1:4173`），并自动执行 `tailscale serve --bg --https=443 http://127.0.0.1:4173`（若本机尚未安装 Tailscale，将输出清晰的 `winget` 安装与 HTTPS/MagicDNS 配置指引）。
+3. 在 iPhone Safari 打开终端打印的 `https://<host>.<tailnet>.ts.net` 地址，点击 **分享 -> 添加到主屏幕** 即可作为全屏 PWA 使用。双端通过守护进程事件游标自动近实时同步，切后台挂起或断网恢复后自动指数退避重连。
+
 ## 下一步
 
 完成入门教程后，阅读下列设计文档与工具指南：

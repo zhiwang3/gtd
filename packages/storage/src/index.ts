@@ -24,6 +24,7 @@ export {
 export {
 	clearStatementCache,
 	dumpAllTables,
+	getLatestDomainEventSeq,
 	getTableRowCounts,
 	listDomainEvents,
 	loadAlertDeliveries,

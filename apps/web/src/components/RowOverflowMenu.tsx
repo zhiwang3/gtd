@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n.js";
+import { AdaptiveActionSheet } from "./adaptive/AdaptiveActionSheet.js";
 
 export interface RowOverflowMenuItem {
 	readonly key: string;
@@ -25,8 +26,15 @@ export function RowOverflowMenu({ items, disabled = false, testId }: RowOverflow
 	useEffect(() => {
 		if (!open) return;
 
-		function onPointerDown(e: MouseEvent): void {
-			if (wrapRef.current !== null && !wrapRef.current.contains(e.target as Node)) {
+		function onOutsideDown(e: Event): void {
+			const target = e.target as Node | null;
+			if (
+				target instanceof Element &&
+				target.closest('[data-testid="mobile-action-sheet"]') !== null
+			) {
+				return;
+			}
+			if (wrapRef.current !== null && !wrapRef.current.contains(target)) {
 				setOpen(false);
 			}
 		}
@@ -38,10 +46,12 @@ export function RowOverflowMenu({ items, disabled = false, testId }: RowOverflow
 			}
 		}
 
-		document.addEventListener("mousedown", onPointerDown);
+		document.addEventListener("pointerdown", onOutsideDown);
+		document.addEventListener("mousedown", onOutsideDown);
 		document.addEventListener("keydown", onKeyDown);
 		return () => {
-			document.removeEventListener("mousedown", onPointerDown);
+			document.removeEventListener("pointerdown", onOutsideDown);
+			document.removeEventListener("mousedown", onOutsideDown);
 			document.removeEventListener("keydown", onKeyDown);
 		};
 	}, [open]);
@@ -70,27 +80,14 @@ export function RowOverflowMenu({ items, disabled = false, testId }: RowOverflow
 			>
 				⋯
 			</button>
-			{open ? (
-				<div className="menu-popover" role="menu">
-					{items.map((item) => (
-						<button
-							key={item.key}
-							type="button"
-							role="menuitem"
-							className={`menu-item ${item.danger === true ? "menu-item-danger" : ""}`}
-							disabled={disabled || item.disabled === true}
-							data-testid={item.testId}
-							data-i18n-key={import.meta.env.DEV ? item.i18nKey : undefined}
-							onClick={() => {
-								setOpen(false);
-								void item.onClick();
-							}}
-						>
-							{item.label}
-						</button>
-					))}
-				</div>
-			) : null}
+			<AdaptiveActionSheet
+				open={open}
+				onClose={() => setOpen(false)}
+				items={items}
+				disabled={disabled}
+				cancelLabel={t.common.cancel}
+				menuLabel={t.common.moreActions}
+			/>
 		</div>
 	);
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
 	isOpenLifecycleStatus,
 	type AlertLevel,
@@ -27,6 +27,7 @@ import {
 	type DeadlineDraft,
 } from "../validation.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
+import { AdaptiveSheet } from "./adaptive/AdaptiveSheet.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
 import { PopupAlertDotToggle } from "./PopupAlertDotToggle.js";
 import { CANONICAL_PROJECT_STATUS_ORDER, StatusRadioGroup } from "./StatusRadioGroup.js";
@@ -60,6 +61,7 @@ function deadlinesEqual(a: AnchoredDeadline | null, b: AnchoredDeadline | null):
 
 export interface ProjectEditorProps {
 	readonly project: Project | null;
+	readonly sessionId?: number | undefined;
 	readonly tasks: readonly Task[];
 	readonly recurrenceRules: readonly RecurrenceRule[];
 	readonly clock: ClockContext;
@@ -87,7 +89,7 @@ export function ProjectEditor(props: ProjectEditorProps) {
 	}
 	return (
 		<ProjectEditorContent
-			key={`${props.project.id}:${props.project.version}:${props.project.status}`}
+			key={`${props.project.id}:${props.sessionId ?? 0}`}
 			{...props}
 			project={props.project}
 		/>
@@ -106,6 +108,8 @@ function ProjectEditorContent({
 	onRefresh,
 }: Omit<ProjectEditorProps, "project"> & { readonly project: Project }) {
 	const { lang, t } = useI18n();
+	const baseVersionRef = useRef(project.version);
+	const baseStatusRef = useRef<ProjectStatus>(project.status);
 
 	const [title, setTitle] = useState(project.title);
 	const [notes, setNotes] = useState(project.notes);
@@ -196,7 +200,7 @@ function ProjectEditorContent({
 
 		const nextAlertLevel: AlertLevel =
 			deadline.kind !== "none" ? (popupAlert ? "Critical" : "Nudge") : "Silent";
-		const statusChanged = selectedStatus !== project.status;
+		const statusChanged = selectedStatus !== baseStatusRef.current;
 		const titleChanged = trimmedTitle !== project.title;
 		const notesChanged = notes !== project.notes;
 		const areaChanged = areaId !== (project.areaId ?? DEFAULT_AREA_ID);
@@ -210,7 +214,7 @@ function ProjectEditorContent({
 		setBusy(true);
 		let didMutate = false;
 		try {
-			let currentProject: Project = project;
+			let currentVersion = baseVersionRef.current;
 
 			if (statusChanged) {
 				const isClosing = selectedStatus === "Completed" || selectedStatus === "Dropped";
@@ -218,7 +222,7 @@ function ProjectEditorContent({
 					project.id,
 					{
 						targetStatus: selectedStatus,
-						expectedVersion: currentProject.version,
+						expectedVersion: currentVersion,
 						...(isClosing && openChildrenCount > 0 ? { childDisposition: childDisp } : {}),
 						...(isClosing && activeRulesCount > 0 ? { recurrenceDisposition: recDisp } : {}),
 					},
@@ -226,13 +230,15 @@ function ProjectEditorContent({
 				);
 				didMutate = true;
 				if (transitioned !== undefined) {
-					currentProject = transitioned;
+					currentVersion = transitioned.version;
+					baseVersionRef.current = transitioned.version;
+					baseStatusRef.current = transitioned.status;
 				}
 			}
 
 			if (!statusChanged || hasFieldChanges) {
 				await onUpdateProject(project.id, {
-					expectedVersion: currentProject.version,
+					expectedVersion: currentVersion,
 					title: trimmedTitle,
 					notes,
 					areaId,
@@ -264,7 +270,7 @@ function ProjectEditorContent({
 		setBusy(true);
 		try {
 			await onSoftDeleteProject(project.id, {
-				expectedVersion: project.version,
+				expectedVersion: baseVersionRef.current,
 				...(openChildrenCount > 0 || activeRulesCount > 0
 					? {
 							childDisposition: "drop_remaining",
@@ -281,42 +287,42 @@ function ProjectEditorContent({
 	}
 
 	return (
-		<div className="modal-backdrop" role="presentation" onClick={onClose}>
-			<div
-				className="modal-card task-editor-card"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="project-editor-heading"
-				data-testid="project-editor-modal"
-				onClick={(e) => e.stopPropagation()}
-			>
-				<div className="modal-header">
-					<div className="task-title-line">
-						<h2
-							id="project-editor-heading"
-							data-i18n-key={import.meta.env.DEV ? "projectEditor.heading" : undefined}
-						>
-							{t.projectEditor.heading}
-						</h2>
-						<UiBadge
-							category="entityType"
-							i18nKey="projectEditor.entityBadge"
-							className="badge badge-neutral"
-							testId="project-editor-entity-badge"
-						>
-							{t.projectEditor.entityBadge}
-						</UiBadge>
-					</div>
-					<button
-						type="button"
-						className="btn btn-ghost btn-sm"
-						aria-label={t.projectEditor.closeAria}
-						data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
-						onClick={onClose}
+		<AdaptiveSheet
+			open={true}
+			onClose={onClose}
+			ariaLabelledBy="project-editor-heading"
+			testId="project-editor-modal"
+			cardClassName="task-editor-card"
+		>
+			<div className="modal-header">
+				<div className="task-title-line">
+					<h2
+						id="project-editor-heading"
+						data-i18n-key={import.meta.env.DEV ? "projectEditor.heading" : undefined}
 					>
-						{t.common.close}
-					</button>
+						{t.projectEditor.heading}
+					</h2>
+					<UiBadge
+						category="entityType"
+						i18nKey="projectEditor.entityBadge"
+						className="badge badge-neutral"
+						testId="project-editor-entity-badge"
+					>
+						{t.projectEditor.entityBadge}
+					</UiBadge>
 				</div>
+				<button
+					type="button"
+					className="btn btn-ghost btn-sm"
+					aria-label={t.projectEditor.closeAria}
+					data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
+					onClick={onClose}
+				>
+					{t.common.close}
+				</button>
+			</div>
+
+			<div className="sheet-scroll-body">
 
 				{isFormReadOnly ? (
 					<UiHint
@@ -558,6 +564,6 @@ function ProjectEditorContent({
 					</div>
 				</form>
 			</div>
-		</div>
+		</AdaptiveSheet>
 	);
 }

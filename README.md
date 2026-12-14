@@ -118,6 +118,19 @@ All workspace test files pass once the domain core, SQLite storage, HTTP daemon,
 
 The script stops the Vite server and any daemon process started during this session.
 
+## Mobile PWA and Tailscale Serve sync
+
+To use the GTD app from an iPhone on your private tailnet without exposing any public ports:
+
+1. Run the host startup script on Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/start-mobile-host.ps1
+```
+
+2. The script keeps the `127.0.0.1` daemon and `vite preview` server (`127.0.0.1:4173`) running, then binds `tailscale serve --bg --https=443 http://127.0.0.1:4173` (or prints setup steps if Tailscale is not installed yet).
+3. Open the printed `https://<host>.<tailnet>.ts.net` URL in iPhone Safari and choose **Share -> Add to Home Screen** to launch the standalone PWA. Changes sync across devices via the daemon revision cursor and reconnect automatically when returning to the foreground.
+
 ## Next steps
 
 Continue with the architecture docs and verification guides:

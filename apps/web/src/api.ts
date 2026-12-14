@@ -50,6 +50,7 @@ export interface DaemonHealthSnapshot {
 	readonly alertTickIntervalMs: number;
 	readonly startedAt: string;
 	readonly nowUtc: IsoUtc;
+	readonly dataRevision?: string | undefined;
 	readonly alertEngine: {
 		readonly channelName: string;
 		readonly pendingQueueSize: number;
@@ -60,6 +61,7 @@ export interface DaemonHealthSnapshot {
 
 export interface AlertsOverview {
 	readonly nowUtc: IsoUtc;
+	readonly dataRevision?: string | undefined;
 	readonly states: readonly AlertState[];
 	readonly deliveries: readonly AlertDelivery[];
 	readonly activeDispatches: readonly AlertDispatch[];

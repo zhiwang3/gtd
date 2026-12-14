@@ -1020,6 +1020,14 @@ export function persistMutationBundle(
 	});
 }
 
+export function getLatestDomainEventSeq(db: DatabaseSync): number {
+	const row = db
+		.prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM domain_events", { returnArrays: true })
+		.get() as unknown as readonly unknown[] | undefined;
+	const val = row?.[0];
+	return typeof val === "number" && Number.isFinite(val) ? val : 0;
+}
+
 export function listDomainEvents(
 	db: DatabaseSync,
 	options?: ListDomainEventsOptions,

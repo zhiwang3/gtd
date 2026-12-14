@@ -496,7 +496,8 @@
 		"hardDeleteBtn": "Delete Permanently",
 		"confirmHardDeleteBtn": "Confirm Delete",
 		"hardDeleteFailed": "Failed to permanently delete item.",
-		"abandonedBadge": "Abandoned"
+		"abandonedBadge": "Abandoned",
+		"backToProjects": "Back to projects"
 	},
 	"settings": {
 		"languageHeading": "Interface Language",

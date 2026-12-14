@@ -73,6 +73,7 @@ import {
 	StorageError,
 	configureDatabaseConnection,
 	exportDatabaseToJsonl,
+	getLatestDomainEventSeq,
 	importJsonlToDatabaseFile,
 	listDomainEvents,
 	loadDomainSnapshot,
@@ -2802,6 +2803,10 @@ export class GtdAppService {
 
 	listEvents(options?: ListDomainEventsOptions): StoredDomainEvent[] {
 		return withReadTransaction(this.db, () => listDomainEvents(this.db, options));
+	}
+
+	getLatestEventSeq(): number {
+		return withReadTransaction(this.db, () => getLatestDomainEventSeq(this.db));
 	}
 
 	exportJsonl(targetPath: string, options?: ExportJsonlOptions): ExportJsonlResult {

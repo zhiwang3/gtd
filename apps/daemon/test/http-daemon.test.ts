@@ -1322,7 +1322,15 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		expect((snapRes.data["projects"] as Array<Record<string, unknown>>).some((p) => p["id"] === "p-sync-target")).toBe(false);
 
 		// Refined export omits ephemeral tables & import leaves no .backup.*.jsonl clutter
+		const preHealth = await authed("GET", "/health");
+		const preAlerts = await authed("GET", "/alerts");
+		expect(typeof preHealth.data["dataRevision"]).toBe("string");
+		expect(preHealth.data["dataRevision"]).toBe(preAlerts.data["dataRevision"]);
+
 		expect((await authed("POST", "/tasks", { id: "t-clean-1", title: "Clean Backup Task" })).status).toBe(201);
+		const postTaskAlerts = await authed("GET", "/alerts");
+		expect(postTaskAlerts.data["dataRevision"]).not.toBe(preAlerts.data["dataRevision"]);
+
 		const cleanExport = await authed("GET", "/export-data");
 		expect(cleanExport.status).toBe(200);
 		const rowCounts = cleanExport.data["rowCounts"] as Record<string, number>;
@@ -1331,6 +1339,8 @@ describe("@gtd/daemon HTTP server & lifecycle", () => {
 		expect(rowCounts["alert_deliveries"]).toBe(0);
 		const cleanImport = await authed("POST", "/import-data", { jsonl: cleanExport.data["jsonl"] });
 		expect(cleanImport.status).toBe(200);
+		const postImportHealth = await authed("GET", "/health");
+		expect(postImportHealth.data["dataRevision"]).not.toBe(postTaskAlerts.data["dataRevision"]);
 		expect(fs.readdirSync(dir).some((f) => f.includes(".backup."))).toBe(false);
 	});
 });

@@ -86,7 +86,7 @@ export function DatePicker({
 		if (!open) {
 			return;
 		}
-		const onMouseDown = (event: MouseEvent): void => {
+		const onOutsideDown = (event: Event): void => {
 			if (rootRef.current !== null && !rootRef.current.contains(event.target as Node)) {
 				setOpen(false);
 			}
@@ -97,10 +97,12 @@ export function DatePicker({
 				setOpen(false);
 			}
 		};
-		document.addEventListener("mousedown", onMouseDown);
+		document.addEventListener("pointerdown", onOutsideDown);
+		document.addEventListener("mousedown", onOutsideDown);
 		window.addEventListener("keydown", onKeyDown, true);
 		return () => {
-			document.removeEventListener("mousedown", onMouseDown);
+			document.removeEventListener("pointerdown", onOutsideDown);
+			document.removeEventListener("mousedown", onOutsideDown);
 			window.removeEventListener("keydown", onKeyDown, true);
 		};
 	}, [open]);

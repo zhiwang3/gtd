@@ -370,6 +370,17 @@ async function cmdDoctor(flags) {
 	if (!ok) process.exit(1);
 }
 
+function parseViewportFlag(raw, isMobile) {
+	if (typeof raw === "string" && raw.trim().length > 0) {
+		const m = /^(\d+)x(\d+)$/i.exec(raw.trim());
+		if (!m) {
+			throw new Error(`Invalid --viewport "${raw}". Expected <width>x<height>, e.g. 393x852.`);
+		}
+		return { width: Number(m[1]), height: Number(m[2]) };
+	}
+	return isMobile ? { width: 393, height: 852 } : { width: 1440, height: 900 };
+}
+
 async function cmdBrowser(flags) {
 	const runId = requireRunId(flags);
 	const state = loadState(runId);
@@ -377,6 +388,8 @@ async function cmdBrowser(flags) {
 	if (!actionsArg || typeof actionsArg !== "string") {
 		throw new Error("Missing --actions <json-array-or-file-path>");
 	}
+	const isMobile = flags.mobile === true;
+	const viewport = parseViewportFlag(flags.viewport, isMobile);
 	const rawActions = (
 		fs.existsSync(actionsArg) ? fs.readFileSync(actionsArg, "utf8") : actionsArg
 	).replace(/^\uFEFF/, "");
@@ -396,7 +409,16 @@ async function cmdBrowser(flags) {
 	const transcript = [];
 
 	try {
-		const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		const context = await browser.newContext({
+			viewport,
+			...(isMobile
+				? {
+						isMobile: true,
+						hasTouch: true,
+						deviceScaleFactor: 3,
+					}
+				: {}),
+		});
 		const page = await context.newPage();
 		page.on("console", (msg) => {
 			if (msg.type() === "error") consoleErrors.push(msg.text());
@@ -407,59 +429,208 @@ async function cmdBrowser(flags) {
 
 		await page.goto(state.webUrl, { waitUntil: "networkidle" });
 
-		for (let idx = 0; idx < actions.length; idx += 1) {
-			const step = actions[idx];
-			const entry = { index: idx, op: step.op, selector: step.selector ?? null };
-			if (step.op === "click") {
-				await page.locator(step.selector).first().click();
-			} else if (step.op === "fill") {
-				await page.locator(step.selector).first().fill(String(step.value ?? ""));
-			} else if (step.op === "select") {
-				await page.locator(step.selector).first().selectOption(String(step.value ?? ""));
-			} else if (step.op === "press") {
-				await page.keyboard.press(String(step.key));
-			} else if (step.op === "waitFor") {
-				await page.locator(step.selector).first().waitFor({ state: step.state ?? "visible" });
-			} else if (step.op === "assertVisible") {
-				await page.locator(step.selector).first().waitFor({ state: "visible", timeout: 8_000 });
-			} else if (step.op === "assertHidden") {
-				await page.locator(step.selector).first().waitFor({ state: "hidden", timeout: 8_000 });
-			} else if (step.op === "assertText") {
-				const expected = String(step.contains);
-				const text = await waitFor(
-					async () => {
-						const current = await page.locator(step.selector).first().innerText();
-						return current.includes(expected) ? current : null;
-					},
-					step.timeoutMs ?? 8_000,
-					100,
-					`text containing ${JSON.stringify(expected)} on ${step.selector}`,
-				);
-				entry.observedText = text.slice(0, 200);
-			} else if (step.op === "reload") {
-				await page.reload({ waitUntil: "networkidle" });
-			} else if (step.op === "screenshot") {
-				const outPath = path.resolve(state.evidenceDir, String(step.file ?? `step-${idx}.png`));
-				fs.mkdirSync(path.dirname(outPath), { recursive: true });
-				await page.screenshot({ path: outPath, fullPage: true });
-				entry.artifact = outPath;
-			} else if (step.op === "ariaSnapshot") {
-				const outPath = path.resolve(state.evidenceDir, String(step.file ?? `step-${idx}.aria.txt`));
-				fs.mkdirSync(path.dirname(outPath), { recursive: true });
-				const snap = await page.locator(step.selector ?? "body").first().ariaSnapshot();
-				fs.writeFileSync(outPath, snap, "utf8");
-				entry.artifact = outPath;
-			} else {
-				throw new Error(`Unknown browser op at step ${idx}: ${step.op}`);
+		let failureMessage = null;
+		try {
+			for (let idx = 0; idx < actions.length; idx += 1) {
+				const step = actions[idx];
+				const entry = { index: idx, op: step.op, selector: step.selector ?? null };
+				if (step.op === "click") {
+					await page.locator(step.selector).first().click();
+				} else if (step.op === "fill") {
+					await page.locator(step.selector).first().fill(String(step.value ?? ""));
+				} else if (step.op === "select") {
+					await page.locator(step.selector).first().selectOption(String(step.value ?? ""));
+				} else if (step.op === "press") {
+					await page.keyboard.press(String(step.key));
+				} else if (step.op === "waitFor") {
+					await page.locator(step.selector).first().waitFor({ state: step.state ?? "visible" });
+				} else if (step.op === "assertVisible") {
+					await page.locator(step.selector).first().waitFor({ state: "visible", timeout: 8_000 });
+				} else if (step.op === "assertHidden") {
+					await page.locator(step.selector).first().waitFor({ state: "hidden", timeout: 8_000 });
+				} else if (step.op === "assertText") {
+					const expected = String(step.contains);
+					const text = await waitFor(
+						async () => {
+							const current = await page.locator(step.selector).first().innerText();
+							return current.includes(expected) ? current : null;
+						},
+						step.timeoutMs ?? 8_000,
+						100,
+						`text containing ${JSON.stringify(expected)} on ${step.selector}`,
+					);
+					entry.observedText = text.slice(0, 200);
+				} else if (step.op === "scrollIntoView") {
+					await page.locator(step.selector).first().scrollIntoViewIfNeeded();
+				} else if (step.op === "setViewport") {
+					await page.setViewportSize({
+						width: Number(step.width),
+						height: Number(step.height),
+					});
+				} else if (step.op === "assertNoHorizontalOverflow") {
+					const rootSelector = step.selector ?? "body";
+					const overflowReport = await page.evaluate((sel) => {
+						const innerWidth = window.innerWidth;
+						const scrollWidth = document.documentElement.scrollWidth;
+						const root = document.querySelector(sel) ?? document.body;
+						const offenders = [];
+						const isClippedByAncestor = (el) => {
+							let cur = el.parentElement;
+							while (cur && cur !== document.documentElement) {
+								const style = window.getComputedStyle(cur);
+								const ox = style.overflowX;
+								if (ox === "auto" || ox === "scroll" || ox === "hidden" || ox === "clip") {
+									return true;
+								}
+								cur = cur.parentElement;
+							}
+							return false;
+						};
+						const nodes = [root, ...root.querySelectorAll("*")];
+						for (const el of nodes) {
+							const style = window.getComputedStyle(el);
+							if (style.display === "none" || style.visibility === "hidden") continue;
+							const rect = el.getBoundingClientRect();
+							if (rect.width === 0 || rect.height === 0) continue;
+							if (style.position === "fixed" && (rect.left >= innerWidth || rect.right <= 0)) {
+								continue;
+							}
+							if (rect.right > innerWidth + 1 && !isClippedByAncestor(el)) {
+								offenders.push({
+									tag: el.tagName.toLowerCase(),
+									className: typeof el.className === "string" ? el.className : "",
+									testId: el.getAttribute("data-testid"),
+									right: Math.round(rect.right * 100) / 100,
+									innerWidth,
+								});
+								if (offenders.length >= 25) break;
+							}
+						}
+						return { scrollWidth, innerWidth, offenders };
+					}, rootSelector);
+					entry.overflow = overflowReport;
+					if (
+						overflowReport.scrollWidth > overflowReport.innerWidth + 1 ||
+						overflowReport.offenders.length > 0
+					) {
+						transcript.push(entry);
+						throw new Error(
+							`Horizontal overflow detected (scrollWidth=${overflowReport.scrollWidth}, innerWidth=${overflowReport.innerWidth}, offenders=${JSON.stringify(overflowReport.offenders)})`,
+						);
+					}
+				} else if (step.op === "assertNoOcclusion") {
+					const bySelector = step.by ?? '[data-testid="mobile-bottom-dock"]';
+					const target = page.locator(step.selector).first();
+					await target.waitFor({ state: "visible", timeout: 8_000 });
+					await target.scrollIntoViewIfNeeded();
+					const occlusion = await page.evaluate(
+						({ targetSel, occluderSel }) => {
+							const targetEl = document.querySelector(targetSel);
+							if (!targetEl) return { ok: false, reason: `Missing target ${targetSel}` };
+							const targetRect = targetEl.getBoundingClientRect();
+							const cx = Math.min(window.innerWidth - 1, Math.max(0, targetRect.left + targetRect.width / 2));
+							const cy = Math.min(window.innerHeight - 1, Math.max(0, targetRect.top + targetRect.height / 2));
+							const topEl = document.elementFromPoint(cx, cy);
+							const hitSelfOrDescendant =
+								topEl !== null && (targetEl === topEl || targetEl.contains(topEl));
+
+							const occluderEl = document.querySelector(occluderSel);
+							let occluderOverlap = false;
+							let occluderTop = null;
+							if (occluderEl) {
+								const style = window.getComputedStyle(occluderEl);
+								const occRect = occluderEl.getBoundingClientRect();
+								if (style.display !== "none" && style.visibility !== "hidden" && occRect.height > 0) {
+									occluderTop = occRect.top;
+									if (targetRect.bottom > occRect.top + 1) {
+										occluderOverlap = true;
+									}
+								}
+							}
+							return {
+								ok: hitSelfOrDescendant && !occluderOverlap,
+								targetBottom: Math.round(targetRect.bottom * 100) / 100,
+								occluderTop,
+								occluderOverlap,
+								hitSelfOrDescendant,
+								hitTag: topEl ? topEl.tagName.toLowerCase() : null,
+								hitTestId: topEl ? topEl.getAttribute("data-testid") : null,
+							};
+						},
+						{ targetSel: step.selector, occluderSel: bySelector },
+					);
+					entry.occlusion = occlusion;
+					if (!occlusion.ok) {
+						transcript.push(entry);
+						throw new Error(`Element occlusion detected for ${step.selector}: ${JSON.stringify(occlusion)}`);
+					}
+				} else if (step.op === "assertTouchTargets") {
+					const minPx = Number(step.min ?? 44);
+					const report = await page.evaluate(
+						({ sel, min }) => {
+							const els = Array.from(document.querySelectorAll(sel));
+							const failures = [];
+							let checked = 0;
+							for (const el of els) {
+								const style = window.getComputedStyle(el);
+								if (style.display === "none" || style.visibility === "hidden") continue;
+								const rect = el.getBoundingClientRect();
+								if (rect.width === 0 && rect.height === 0) continue;
+								checked += 1;
+								if (rect.width + 0.5 < min || rect.height + 0.5 < min) {
+									failures.push({
+										tag: el.tagName.toLowerCase(),
+										className: typeof el.className === "string" ? el.className : "",
+										testId: el.getAttribute("data-testid"),
+										width: Math.round(rect.width * 100) / 100,
+										height: Math.round(rect.height * 100) / 100,
+										min,
+									});
+								}
+							}
+							return { checked, failures };
+						},
+						{ sel: step.selector, min: minPx },
+					);
+					entry.touchTargets = report;
+					if (report.checked === 0) {
+						transcript.push(entry);
+						throw new Error(`No visible elements matched assertTouchTargets selector: ${step.selector}`);
+					}
+					if (report.failures.length > 0) {
+						transcript.push(entry);
+						throw new Error(`Touch target size below ${minPx}px: ${JSON.stringify(report.failures)}`);
+					}
+				} else if (step.op === "reload") {
+					await page.reload({ waitUntil: "networkidle" });
+				} else if (step.op === "screenshot") {
+					const outPath = path.resolve(state.evidenceDir, String(step.file ?? `step-${idx}.png`));
+					fs.mkdirSync(path.dirname(outPath), { recursive: true });
+					await page.screenshot({ path: outPath, fullPage: true });
+					entry.artifact = outPath;
+				} else if (step.op === "ariaSnapshot") {
+					const outPath = path.resolve(state.evidenceDir, String(step.file ?? `step-${idx}.aria.txt`));
+					fs.mkdirSync(path.dirname(outPath), { recursive: true });
+					const snap = await page.locator(step.selector ?? "body").first().ariaSnapshot();
+					fs.writeFileSync(outPath, snap, "utf8");
+					entry.artifact = outPath;
+				} else {
+					throw new Error(`Unknown browser op at step ${idx}: ${step.op}`);
+				}
+				transcript.push(entry);
 			}
-			transcript.push(entry);
+		} catch (err) {
+			failureMessage = err instanceof Error ? err.message : String(err);
 		}
 
 		const result = {
-			status: consoleErrors.length === 0 && pageErrors.length === 0 ? "PASS" : "FAIL",
+			status: failureMessage === null && consoleErrors.length === 0 && pageErrors.length === 0 ? "PASS" : "FAIL",
 			runId,
 			webUrl: state.webUrl,
+			viewport,
+			isMobile,
 			stepsExecuted: transcript.length,
+			failureMessage,
 			consoleErrors,
 			pageErrors,
 			transcript,

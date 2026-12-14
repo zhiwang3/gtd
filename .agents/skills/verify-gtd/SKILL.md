@@ -66,12 +66,13 @@ Run declarative UI steps from a JSON array or JSON file using stable `[data-test
 
 ```powershell
 $env:Path = "C:\Users\zongpc\AppData\Local\Programs\nodejs;$env:Path"
-node .agents/skills/verify-gtd/scripts/verify-gtd-harness.mjs browser --run-id <runId> --actions <actions.json> --out <transcript.json>
+node .agents/skills/verify-gtd/scripts/verify-gtd-harness.mjs browser --run-id <runId> --actions <actions.json> --out <transcript.json> [--viewport 393x852] [--mobile]
 ```
 
 Supported ops in `--actions`:
 - `click`, `fill`, `select`, `press`
-- `waitFor`, `assertVisible`, `assertHidden`, `assertText`
+- `waitFor`, `assertVisible`, `assertHidden`, `assertText`, `scrollIntoView`, `setViewport`
+- `assertNoHorizontalOverflow`, `assertNoOcclusion`, `assertTouchTargets`
 - `reload` (verifies database persistence across browser refresh)
 - `screenshot` (`file` relative to `--evidence-dir`)
 - `ariaSnapshot` (`selector`, `file` relative to `--evidence-dir`)
@@ -104,6 +105,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $hits = Select-String -Path apps\web\dist\assets\*.js -Pattern "dev-calibrator-toggle|DevUiCalibrator|__dev-ui-calibrator"
 if ($hits.Count -gt 0) { throw "Dev calibrator leaked into production bundle ($($hits.Count) hits)" }
 node apps/web/scripts/live-web-e2e.mjs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+node apps/web/scripts/live-web-mobile-e2e.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 node apps/web/scripts/perf-web-bench.mjs
 ```

@@ -636,6 +636,7 @@ export interface Translations {
 		readonly reopen: string;
 		readonly dropBtn: string;
 		readonly selectProjectHint: string;
+		readonly backToProjects: string;
 		readonly clickToEditProject: string;
 		readonly projectTasksHeading: (count: number) => string;
 		readonly projectTasksEmpty: string;

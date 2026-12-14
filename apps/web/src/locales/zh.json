@@ -496,7 +496,8 @@
 		"hardDeleteBtn": "彻底删除",
 		"confirmHardDeleteBtn": "确认彻底删除",
 		"hardDeleteFailed": "彻底删除失败。",
-		"abandonedBadge": "放弃"
+		"abandonedBadge": "放弃",
+		"backToProjects": "返回项目列表"
 	},
 	"settings": {
 		"languageHeading": "界面语言（Language）",

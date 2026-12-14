@@ -595,16 +595,36 @@ export function gtdDaemonProxyPlugin(options?: GtdDaemonProxyOptions): Plugin {
 	};
 }
 
+export function resolveAllowedHosts(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
+	const base = [".ts.net"];
+	const extra = nonBlank(env["GTD_ALLOWED_HOSTS"]);
+	if (extra !== undefined) {
+		for (const item of extra.split(",")) {
+			const trimmed = item.trim();
+			if (trimmed.length > 0 && !base.includes(trimmed)) {
+				base.push(trimmed);
+			}
+		}
+	}
+	return base;
+}
+
+const allowedHosts = resolveAllowedHosts();
+
 export default defineConfig({
 	plugins: [react(), gtdDaemonProxyPlugin(), devUiCalibratorPlugin()],
 	server: {
 		host: "127.0.0.1",
 		port: 5173,
 		strictPort: false,
+		allowedHosts,
 	},
 	preview: {
 		host: "127.0.0.1",
 		port: 4173,
 		strictPort: false,
+		allowedHosts,
 	},
 });

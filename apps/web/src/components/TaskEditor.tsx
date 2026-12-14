@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
 	isOpenLifecycleStatus,
 	isTerminalLifecycleStatus,
@@ -27,6 +27,7 @@ import {
 } from "../validation.js";
 import { taskHasDate } from "./AlertColorBar.js";
 import { AreaRadioGroup } from "./AreaRadioGroup.js";
+import { AdaptiveSheet } from "./adaptive/AdaptiveSheet.js";
 import { DatePicker } from "./DatePicker.js";
 import { DateTimePicker } from "./DateTimePicker.js";
 import { DeadlineEditor } from "./DeadlineEditor.js";
@@ -82,6 +83,7 @@ export interface MutationOptions {
 
 export interface TaskEditorProps {
 	readonly task: Task | null;
+	readonly sessionId?: number | undefined;
 	readonly tasks: readonly Task[];
 	readonly projects: readonly Project[];
 	readonly clock: ClockContext;
@@ -109,7 +111,7 @@ export function TaskEditor(props: TaskEditorProps) {
 	}
 	return (
 		<TaskEditorContent
-			key={`${props.task.id}:${props.task.version}:${props.task.lifecycle.status}`}
+			key={`${props.task.id}:${props.sessionId ?? 0}`}
 			{...props}
 			task={props.task}
 		/>
@@ -128,6 +130,8 @@ function TaskEditorContent({
 	onRefresh,
 }: Omit<TaskEditorProps, "task"> & { readonly task: Task }) {
 	const { t } = useI18n();
+	const baseVersionRef = useRef(task.version);
+	const baseStatusRef = useRef<TaskStatus>(task.lifecycle.status);
 
 	const hasOpenRecurringSuccessor = useMemo(() => {
 		if (task.recurrenceRuleId === null) {
@@ -266,9 +270,9 @@ function TaskEditorContent({
 		const nextProjectId = projectId !== "" ? (projectId as ProjectId) : null;
 
 		const statusChanged =
-			task.lifecycle.status === "Skipped"
+			baseStatusRef.current === "Skipped"
 				? selectedStatus !== "Dropped"
-				: selectedStatus !== task.lifecycle.status;
+				: selectedStatus !== baseStatusRef.current;
 		const titleChanged = trimmedTitle !== task.title;
 		const notesChanged = notes !== task.notes;
 		const projectChanged = nextProjectId !== task.projectId;
@@ -297,10 +301,10 @@ function TaskEditorContent({
 		setBusy(true);
 		let didMutate = false;
 		try {
-			let currentTask: Task = task;
+			let currentVersion = baseVersionRef.current;
 
 			if (statusChanged) {
-				const allowedDirect = ALLOWED_TRANSITIONS[task.lifecycle.status].includes(selectedStatus);
+				const allowedDirect = ALLOWED_TRANSITIONS[baseStatusRef.current].includes(selectedStatus);
 				const steps: readonly TaskStatus[] = allowedDirect
 					? [selectedStatus]
 					: ["Active", selectedStatus];
@@ -310,7 +314,7 @@ function TaskEditorContent({
 					const hasMoreWork = i < steps.length - 1 || hasFieldChanges;
 					const transitionPayload: TransitionTaskPayload = {
 						targetStatus: stepTarget,
-						expectedVersion: currentTask.version,
+						expectedVersion: currentVersion,
 						...(stepTarget === "Waiting"
 							? {
 									waitingOn: DEFAULT_WAITING_ON,
@@ -337,14 +341,16 @@ function TaskEditorContent({
 					);
 					didMutate = true;
 					if (transitioned !== undefined) {
-						currentTask = transitioned;
+						currentVersion = transitioned.version;
+						baseVersionRef.current = transitioned.version;
+						baseStatusRef.current = transitioned.lifecycle.status;
 					}
 				}
 			}
 
 			if (!statusChanged || hasFieldChanges) {
 				const updatePayload: TriageTaskPayload = {
-					expectedVersion: currentTask.version,
+					expectedVersion: currentVersion,
 					title: trimmedTitle,
 					notes,
 					...(projectChanged ? { projectId: nextProjectId } : {}),
@@ -392,7 +398,7 @@ function TaskEditorContent({
 		setBusy(true);
 		try {
 			await onSoftDeleteTask(task.id, {
-				expectedVersion: task.version,
+				expectedVersion: baseVersionRef.current,
 				...(needsSeriesAction ? { seriesAction: "end_series" as const } : {}),
 			});
 			onClose();
@@ -408,42 +414,42 @@ function TaskEditorContent({
 	}
 
 	return (
-		<div className="modal-backdrop" role="presentation" onClick={onClose}>
-			<div
-				className="modal-card task-editor-card"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="task-editor-heading"
-				data-testid="task-editor-modal"
-				onClick={(e) => e.stopPropagation()}
-			>
-				<div className="modal-header">
-					<div className="task-title-line">
-						<h2
-							id="task-editor-heading"
-							data-i18n-key={import.meta.env.DEV ? "taskEditor.heading" : undefined}
-						>
-							{t.taskEditor.heading}
-						</h2>
-						<UiBadge
-							category="entityType"
-							i18nKey="taskEditor.entityBadge"
-							className="badge badge-neutral"
-							testId="task-editor-entity-badge"
-						>
-							{t.taskEditor.entityBadge}
-						</UiBadge>
-					</div>
-					<button
-						type="button"
-						className="btn btn-ghost btn-sm"
-						aria-label={t.taskEditor.closeAria}
-						data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
-						onClick={onClose}
+		<AdaptiveSheet
+			open={true}
+			onClose={onClose}
+			ariaLabelledBy="task-editor-heading"
+			testId="task-editor-modal"
+			cardClassName="task-editor-card"
+		>
+			<div className="modal-header">
+				<div className="task-title-line">
+					<h2
+						id="task-editor-heading"
+						data-i18n-key={import.meta.env.DEV ? "taskEditor.heading" : undefined}
 					>
-						{t.common.close}
-					</button>
+						{t.taskEditor.heading}
+					</h2>
+					<UiBadge
+						category="entityType"
+						i18nKey="taskEditor.entityBadge"
+						className="badge badge-neutral"
+						testId="task-editor-entity-badge"
+					>
+						{t.taskEditor.entityBadge}
+					</UiBadge>
 				</div>
+				<button
+					type="button"
+					className="btn btn-ghost btn-sm"
+					aria-label={t.taskEditor.closeAria}
+					data-i18n-key={import.meta.env.DEV ? "sharedActions.close" : undefined}
+					onClick={onClose}
+				>
+					{t.common.close}
+				</button>
+			</div>
+
+			<div className="sheet-scroll-body">
 
 				{isConflictCopy ? (
 					<UiHint
@@ -756,6 +762,6 @@ function TaskEditorContent({
 						</form>
 				) : null}
 			</div>
-		</div>
+		</AdaptiveSheet>
 	);
 }
