@@ -118,18 +118,63 @@ All workspace test files pass once the domain core, SQLite storage, HTTP daemon,
 
 The script stops the Vite server and any daemon process started during this session.
 
-## Mobile PWA and Tailscale Serve sync
+## Run the desktop and mobile host with Tailscale Serve
 
-To use the GTD app from an iPhone on your private tailnet without exposing any public ports:
+Run the Windows host script to serve the same local SQLite database to your desktop browser and your iPhone over your private tailnet. No public port is exposed.
 
-1. Run the host startup script on Windows:
+### Start the host manually
+
+1. Run the host startup script from the repository root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/start-mobile-host.ps1
 ```
 
-2. The script keeps the `127.0.0.1` daemon and `vite preview` server (`127.0.0.1:4173`) running, then binds `tailscale serve --bg --https=443 http://127.0.0.1:4173` (or prints setup steps if Tailscale is not installed yet).
-3. Open the printed `https://<host>.<tailnet>.ts.net` URL in iPhone Safari and choose **Share -> Add to Home Screen** to launch the standalone PWA. Changes sync across devices via the daemon revision cursor and reconnect automatically when returning to the foreground.
+The script starts the local daemon on `127.0.0.1`, starts `vite preview` on `http://127.0.0.1:4173`, and runs `tailscale serve --bg --https=443 http://127.0.0.1:4173`. If Tailscale is missing, the script prints the installation steps and stops after starting the local host.
+
+2. Open `http://127.0.0.1:4173` on your desktop browser, or open the printed `https://<host>.<tailnet>.ts.net` URL on your desktop and iPhone.
+
+3. In iPhone Safari, select **Share** and then **Add to Home Screen** to install the full-screen PWA.
+
+Both clients stay in sync through the daemon revision cursor and reconnect after background suspension.
+
+### Change the preview port
+
+Port `4173` is the default `vite preview` port and is not required. If another process uses port `4173`, `scripts/start-mobile-host.ps1` scans ports `4174` through `4193`, picks the first free port, and points Tailscale Serve to that port. Your iPhone URL does not change because Tailscale Serve keeps HTTPS port `443`.
+
+To choose a fixed port, pass `-PreviewPort`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/start-mobile-host.ps1 -PreviewPort 4200
+```
+
+To fail instead of falling back when the port is busy, add `-StrictPort`.
+
+### Enable Windows login auto-start
+
+After a Windows reboot, background Node processes stop until you restart them. Install the user-level startup launcher so the daemon, `vite preview`, and Tailscale Serve start automatically at login without administrator privileges.
+
+1. Run the auto-start installer from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install-windows-autostart.ps1
+```
+
+The script writes `gtd-mobile-host.vbs` to `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`. At Windows login, the launcher waits 10 seconds for system services, then runs `scripts/start-mobile-host.ps1` with no visible console window.
+
+2. To pass a custom port or delay, add `-PreviewPort` or `-DelaySeconds`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install-windows-autostart.ps1 -PreviewPort 4200 -DelaySeconds 15
+```
+
+3. To remove auto-start, run the installer with `-Uninstall`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install-windows-autostart.ps1 -Uninstall
+```
+
+The script deletes `gtd-mobile-host.vbs` from the Startup folder.
 
 ## Next steps
 

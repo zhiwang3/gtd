@@ -118,18 +118,63 @@ npm test
 
 脚本会优雅停止 Vite 开发服务器以及由本次会话拉起的守护进程。
 
-## 移动端 PWA 与 Tailscale Serve 零公网同步
+## 使用 Tailscale Serve 同时运行桌面端与移动端
 
-在 iPhone（如 iPhone 15 Pro）通过 Tailscale 私有内网访问桌面端同一份 SQLite 数据，无需暴露任何公网端口：
+运行 Windows 宿主机启动脚本，在私有 Tailscale 内网中让桌面浏览器与 iPhone 访问同一份本地 SQLite 数据库。整个过程不暴露任何公网端口。
 
-1. 在 Windows 宿主机运行一键启动脚本：
+### 手动启动宿主机服务
+
+1. 在仓库根目录运行宿主机启动脚本：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/start-mobile-host.ps1
 ```
 
-2. 脚本会以幂等方式拉起绑定在 `127.0.0.1` 的守护进程与 `vite preview`（`127.0.0.1:4173`），并自动执行 `tailscale serve --bg --https=443 http://127.0.0.1:4173`（若本机尚未安装 Tailscale，将输出清晰的 `winget` 安装与 HTTPS/MagicDNS 配置指引）。
-3. 在 iPhone Safari 打开终端打印的 `https://<host>.<tailnet>.ts.net` 地址，点击 **分享 -> 添加到主屏幕** 即可作为全屏 PWA 使用。双端通过守护进程事件游标自动近实时同步，切后台挂起或断网恢复后自动指数退避重连。
+脚本会幂等拉起绑定在 `127.0.0.1` 的本地守护进程与 `vite preview`（默认 `http://127.0.0.1:4173`），并执行 `tailscale serve --bg --https=443 http://127.0.0.1:4173`。如果本机尚未安装 Tailscale，脚本会在拉起本地服务后打印安装步骤。
+
+2. 在桌面浏览器打开 `http://127.0.0.1:4173`，或在桌面端与 iPhone 直接打开终端打印的 `https://<host>.<tailnet>.ts.net`。
+
+3. 在 iPhone Safari 中点击 **分享**，再选择 **添加到主屏幕**，即可作为全屏 PWA 使用。
+
+双端通过守护进程的事件游标保持同步，应用从后台切回后会自动重连。
+
+### 端口选择与冲突回退
+
+`4173` 只是 `vite preview` 的默认端口，并非强制要求。如果 `4173` 已被其他进程占用，`scripts/start-mobile-host.ps1` 会自动顺延探测 `4174` 至 `4193`，选择第一个空闲端口启动，并把 Tailscale Serve 指向该端口。因为 Tailscale Serve 对外固定使用 HTTPS `443` 端口，手机端地址保持不变。
+
+如需指定固定端口，传入 `-PreviewPort`：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/start-mobile-host.ps1 -PreviewPort 4200
+```
+
+如需在端口被占用时直接报错而非顺延回退，追加 `-StrictPort`。
+
+### 配置 Windows 开机自启动
+
+Windows 重启后，后台 Node 进程不会自动恢复。安装用户级开机启动脚本后，系统登录时会自动拉起守护进程、`vite preview` 与 Tailscale Serve，且无需管理员权限。
+
+1. 在仓库根目录运行自启动安装脚本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install-windows-autostart.ps1
+```
+
+脚本会在 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 写入 `gtd-mobile-host.vbs`。Windows 登录时，启动器会先等待 10 秒让网络与 Tailscale 服务就绪，再静默调用 `scripts/start-mobile-host.ps1`，不弹出命令行黑窗。
+
+2. 如需自定义端口或启动延迟秒数，传入 `-PreviewPort` 或 `-DelaySeconds`：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install-windows-autostart.ps1 -PreviewPort 4200 -DelaySeconds 15
+```
+
+3. 如需卸载开机自启动，带 `-Uninstall` 运行安装脚本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install-windows-autostart.ps1 -Uninstall
+```
+
+脚本会从启动目录删除 `gtd-mobile-host.vbs`。
 
 ## 下一步
 

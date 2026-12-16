@@ -1,14 +1,23 @@
 param(
 	[switch]$Rebuild,
-	[int]$PreviewPort = 4173
+	[int]$PreviewPort = 4173,
+	[switch]$StrictPort
 )
 
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$NodeDefaultDir = "C:\Users\zongpc\AppData\Local\Programs\nodejs"
-if ((Get-Command node -ErrorAction SilentlyContinue) -eq $null -and (Test-Path $NodeDefaultDir)) {
-	$env:Path = "$NodeDefaultDir;$env:Path"
+$NodeCandidates = @(
+	(Join-Path $env:LOCALAPPDATA "Programs\nodejs"),
+	"C:\Program Files\nodejs"
+)
+if ((Get-Command node -ErrorAction SilentlyContinue) -eq $null) {
+	foreach ($dir in $NodeCandidates) {
+		if ($dir -and (Test-Path (Join-Path $dir "node.exe"))) {
+			$env:Path = "$dir;$env:Path"
+			break
+		}
+	}
 }
 
 if ((Get-Command node -ErrorAction SilentlyContinue) -eq $null) {
@@ -80,7 +89,6 @@ if ($null -eq $DaemonInfo) {
 }
 Write-Host "[gtd-mobile] Daemon ready on 127.0.0.1:$($DaemonInfo.port) (pid $($DaemonInfo.pid))."
 
-$PreviewUrl = "http://127.0.0.1:$PreviewPort"
 function Test-PreviewReady {
 	param([string]$Url, [int]$ExpectedPid)
 	try {
@@ -91,7 +99,57 @@ function Test-PreviewReady {
 	}
 }
 
-if (-not (Test-PreviewReady -Url $PreviewUrl -ExpectedPid ([int]$DaemonInfo.pid))) {
+function Test-TcpPortInUse {
+	param([int]$Port)
+	$client = $null
+	try {
+		$client = New-Object System.Net.Sockets.TcpClient
+		$iar = $client.BeginConnect("127.0.0.1", $Port, $null, $null)
+		$connected = $iar.AsyncWaitHandle.WaitOne(150)
+		if ($connected -and $client.Connected) {
+			$client.EndConnect($iar)
+			return $true
+		}
+		return $false
+	} catch {
+		return $false
+	} finally {
+		if ($null -ne $client) { $client.Dispose() }
+	}
+}
+
+$SelectedPort = $PreviewPort
+$PreviewUrl = "http://127.0.0.1:$SelectedPort"
+$PreviewAlreadyReady = Test-PreviewReady -Url $PreviewUrl -ExpectedPid ([int]$DaemonInfo.pid)
+
+if (-not $PreviewAlreadyReady -and (Test-TcpPortInUse -Port $SelectedPort)) {
+	if ($StrictPort) {
+		Write-Error "Port $SelectedPort is already in use by another process. Free the port or pass a different -PreviewPort."
+		exit 1
+	}
+	$foundPort = $null
+	for ($candidate = $PreviewPort + 1; $candidate -le ($PreviewPort + 20); $candidate++) {
+		$candidateUrl = "http://127.0.0.1:$candidate"
+		if (Test-PreviewReady -Url $candidateUrl -ExpectedPid ([int]$DaemonInfo.pid)) {
+			$foundPort = $candidate
+			$PreviewAlreadyReady = $true
+			break
+		}
+		if (-not (Test-TcpPortInUse -Port $candidate)) {
+			$foundPort = $candidate
+			break
+		}
+	}
+	if ($null -eq $foundPort) {
+		Write-Error "Ports $PreviewPort through $($PreviewPort + 20) are all in use. Pass an explicit -PreviewPort."
+		exit 1
+	}
+	Write-Host "[gtd-mobile] Port $PreviewPort is in use by another process; using port $foundPort."
+	$SelectedPort = $foundPort
+	$PreviewUrl = "http://127.0.0.1:$SelectedPort"
+}
+
+if (-not $PreviewAlreadyReady) {
 	Write-Host "[gtd-mobile] Starting Vite preview server on $PreviewUrl..."
 	$WebDir = Join-Path $RepoRoot "apps\web"
 	$ViteBin = Join-Path $RepoRoot "node_modules\vite\bin\vite.js"
@@ -101,7 +159,7 @@ if (-not (Test-PreviewReady -Url $PreviewUrl -ExpectedPid ([int]$DaemonInfo.pid)
 	$PreviewLog = Join-Path $DataDir "preview-mobile.log"
 	$PreviewErr = Join-Path $DataDir "preview-mobile.err.log"
 	$NodeExe = (Get-Command node).Source
-	Start-Process -FilePath $NodeExe -ArgumentList @($ViteBin, "preview", "--host", "127.0.0.1", "--port", "$PreviewPort", "--strictPort") -WorkingDirectory $WebDir -WindowStyle Hidden -RedirectStandardOutput $PreviewLog -RedirectStandardError $PreviewErr | Out-Null
+	Start-Process -FilePath $NodeExe -ArgumentList @($ViteBin, "preview", "--host", "127.0.0.1", "--port", "$SelectedPort", "--strictPort", "--bypass-lock") -WorkingDirectory $WebDir -WindowStyle Hidden -RedirectStandardOutput $PreviewLog -RedirectStandardError $PreviewErr | Out-Null
 
 	$deadline = (Get-Date).AddSeconds(15)
 	$ready = $false
@@ -147,8 +205,18 @@ if ($null -eq $TailscaleExe) {
 }
 
 Write-Host "[gtd-mobile] Configuring Tailscale Serve -> $PreviewUrl..."
-& $TailscaleExe serve --bg --https=443 $PreviewUrl
-if ($LASTEXITCODE -ne 0) {
+$serveOk = $false
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+	& $TailscaleExe serve --bg --https=443 $PreviewUrl
+	if ($LASTEXITCODE -eq 0) {
+		$serveOk = $true
+		break
+	}
+	if ($attempt -lt 3) {
+		Start-Sleep -Seconds 3
+	}
+}
+if (-not $serveOk) {
 	Write-Error "tailscale serve failed with exit code $LASTEXITCODE. Ensure tailscale is logged in and HTTPS is enabled in your tailnet."
 	exit $LASTEXITCODE
 }
